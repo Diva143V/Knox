@@ -1,5 +1,5 @@
 import api, { route } from '@forge/api';
-import type { ConfluencePageSummary, ConfluencePort } from '../domain/types.js';
+import type { ConfluencePageSummary, ConfluencePort } from '../domain/types';
 
 interface ConfluencePageApiResponse {
   id: string;

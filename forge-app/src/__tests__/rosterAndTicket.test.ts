@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { FakeJiraAdapter, InMemoryStorageAdapter } from './fakes.js';
-import { DecisionEngine } from '../domain/decisionEngine.js';
-import { RosterEngine } from '../domain/rosterEngine.js';
+import { FakeJiraAdapter, InMemoryStorageAdapter } from './fakes';
+import { DecisionEngine } from '../domain/decisionEngine';
+import { RosterEngine } from '../domain/rosterEngine';
 
 describe('RosterEngine & Jira ticket creation', () => {
   it('adds Jira users to the project roster and routes best assignee by file ownership', async () => {

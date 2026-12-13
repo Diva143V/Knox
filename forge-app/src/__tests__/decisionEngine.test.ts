@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { InMemoryStorageAdapter } from './fakes.js';
-import { DecisionEngine } from '../domain/decisionEngine.js';
-import { GuardrailMatcher } from '../domain/guardrailMatcher.js';
+import { InMemoryStorageAdapter } from './fakes';
+import { DecisionEngine } from '../domain/decisionEngine';
+import { GuardrailMatcher } from '../domain/guardrailMatcher';
 
 describe('DecisionEngine & GuardrailMatcher', () => {
   it('records a decision, supersedes an older one, and traces causal lineage', async () => {

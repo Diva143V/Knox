@@ -5,7 +5,7 @@ import type {
   JiraPort,
   JiraProjectSummary,
   JiraUserSummary,
-} from '../domain/types.js';
+} from '../domain/types';
 
 interface JiraAssignableUserApiItem {
   accountId: string;
@@ -139,6 +139,45 @@ export class ForgeJiraAdapter implements JiraPort {
       },
     );
   }
+
+  async issueCommentExists(issueKey: string, needle: string): Promise<boolean> {
+    const response = await api.asUser().requestJira(
+      route`/rest/api/3/issue/${issueKey}/comment`,
+      {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+      },
+    );
+
+    if (!response.ok) {
+      throw new Error(
+        `Jira comment lookup failed (${response.status} ${response.statusText})`,
+      );
+    }
+
+    const payload = (await response.json()) as {
+      comments?: Array<{
+        body?: { content?: Array<{ content?: Array<{ text?: string }> }> };
+      }>;
+    };
+
+    return (payload.comments ?? []).some((comment) =>
+      commentTextIncludes(comment.body, needle),
+    );
+  }
+}
+
+function commentTextIncludes(
+  body: { content?: Array<{ content?: Array<{ text?: string }> }> } | undefined,
+  needle: string,
+): boolean {
+  if (!body?.content) return false;
+  for (const block of body.content) {
+    for (const inline of block.content ?? []) {
+      if (inline.text?.includes(needle)) return true;
+    }
+  }
+  return false;
 }
 
 export function buildIssueAdfDescription(input: CreateJiraIssueInput): Record<string, unknown> {

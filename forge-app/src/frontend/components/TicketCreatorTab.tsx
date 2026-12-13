@@ -13,9 +13,9 @@ import type {
   CreatedJiraIssue,
   KnoxDecision,
   RosterMember,
-} from '../../domain/types.js';
-import { formatInvokeError } from './invokeError.js';
-import { knoxInvoke } from './knoxInvoke.js';
+} from '../../domain/types';
+import { formatInvokeError } from './invokeError';
+import { knoxInvoke } from './knoxInvoke';
 
 interface Props {
   projectKey: string;

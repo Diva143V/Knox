@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { FakeConfluenceAdapter, InMemoryStorageAdapter } from './fakes.js';
-import { DecisionEngine } from '../domain/decisionEngine.js';
-import { buildIssueAdfDescription } from '../adapters/forgeJiraAdapter.js';
+import { FakeConfluenceAdapter, InMemoryStorageAdapter } from './fakes';
+import { DecisionEngine } from '../domain/decisionEngine';
+import { buildIssueAdfDescription } from '../adapters/forgeJiraAdapter';
 
 describe('Confluence ADR import, demo seeder & Jira ADF builder', () => {
   it('imports a Confluence ADR page and extracts rationale and rejected alternatives', async () => {

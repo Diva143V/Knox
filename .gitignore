@@ -27,6 +27,11 @@ ui/dist/
 *.log
 *.tmp
 
+# Local secrets (Forge wizard / API tokens)
+.env
+**/.env
+!.env.example
+
 # Automated testing profiles & artifacts
 .edge_cdp_*/
 .chrome_cdp_*/

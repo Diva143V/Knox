@@ -11,7 +11,7 @@ import type {
   KnoxDecision,
   RosterMember,
   StoragePort,
-} from '../domain/types.js';
+} from '../domain/types';
 
 /**
  * In-memory StoragePort fake for fast, deterministic unit tests.
@@ -39,6 +39,17 @@ export class InMemoryStorageAdapter implements StoragePort {
   async getDecision(projectKey: string, id: string): Promise<KnoxDecision | null> {
     const found = this.decisions.get(this.key(projectKey, id));
     return found ? { ...found } : null;
+  }
+
+  async listIssueLinkedDecisions(): Promise<KnoxDecision[]> {
+    return Array.from(this.decisions.values())
+      .filter((d) => d.isCurrent && d.issueKey)
+      .map((d) => ({
+        ...d,
+        rejectedAlternatives: [...d.rejectedAlternatives],
+        files: [...d.files],
+        tags: [...d.tags],
+      }));
   }
 
   async listDecisions(filter: DecisionFilter): Promise<KnoxDecision[]> {
@@ -168,6 +179,12 @@ export class FakeJiraAdapter implements JiraPort {
 
   async addIssueComment(issueKey: string, bodyText: string): Promise<void> {
     this.comments.push({ issueKey, bodyText });
+  }
+
+  async issueCommentExists(issueKey: string, needle: string): Promise<boolean> {
+    return this.comments.some(
+      (c) => c.issueKey === issueKey && c.bodyText.includes(needle),
+    );
   }
 }
 

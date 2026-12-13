@@ -8,7 +8,7 @@ import type {
   RosterMember,
   RosterRole,
   StoragePort,
-} from '../domain/types.js';
+} from '../domain/types';
 
 interface DecisionRow {
   id: string;
@@ -117,6 +117,18 @@ export class ForgeSqlStorageAdapter implements StoragePort {
     return row ? mapDecisionRow(row) : null;
   }
 
+  async listIssueLinkedDecisions(): Promise<KnoxDecision[]> {
+    const result = await sql
+      .prepare<DecisionRow>(
+        `SELECT * FROM knox_decisions
+         WHERE issue_key IS NOT NULL AND issue_key != '' AND is_current = 1
+         ORDER BY created_at DESC`,
+      )
+      .execute();
+
+    return result.rows.map(mapDecisionRow);
+  }
+
   async listDecisions(filter: DecisionFilter): Promise<KnoxDecision[]> {
     const clauses: string[] = ['project_key = ?'];
     const params: Array<string | number> = [filter.projectKey];
@@ -136,10 +148,11 @@ export class ForgeSqlStorageAdapter implements StoragePort {
       clauses.push('is_resolved = 0');
     }
 
+    // Forge SQL rejects bound LIMIT placeholders (ER_WRONG_ARGUMENTS).
     let limitClause = '';
-    if (filter.limit !== undefined) {
-      limitClause = ' LIMIT ?';
-      params.push(Math.max(1, Math.min(200, filter.limit)));
+    if (filter.limit !== undefined && Number.isFinite(filter.limit)) {
+      const safeLimit = Math.floor(Math.max(1, Math.min(200, filter.limit)));
+      limitClause = ` LIMIT ${safeLimit}`;
     }
     const query = `SELECT * FROM knox_decisions WHERE ${clauses.join(' AND ')} ORDER BY created_at DESC${limitClause}`;
 

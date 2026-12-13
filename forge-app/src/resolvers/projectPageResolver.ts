@@ -1,9 +1,10 @@
 import Resolver from '@forge/resolver';
-import { ForgeConfluenceAdapter } from '../adapters/forgeConfluenceAdapter.js';
-import { ForgeJiraAdapter } from '../adapters/forgeJiraAdapter.js';
-import { ForgeSqlStorageAdapter } from '../adapters/forgeSqlStorage.js';
-import { DecisionEngine, type SeedDemoResult } from '../domain/decisionEngine.js';
-import { RosterEngine } from '../domain/rosterEngine.js';
+import { ForgeConfluenceAdapter } from '../adapters/forgeConfluenceAdapter';
+import { ForgeJiraAdapter } from '../adapters/forgeJiraAdapter';
+import { ForgeSqlStorageAdapter } from '../adapters/forgeSqlStorage';
+import { DecisionEngine, type SeedDemoResult } from '../domain/decisionEngine';
+import { RosterEngine } from '../domain/rosterEngine';
+import { linkTicketToDecision } from '../domain/ticketLink';
 import type {
   ConfluencePort,
   CreatedJiraIssue,
@@ -14,7 +15,7 @@ import type {
   RosterRole,
   StoragePort,
   TraceResult,
-} from '../domain/types.js';
+} from '../domain/types';
 
 export interface ProjectPageDeps {
   storage: StoragePort;
@@ -155,13 +156,32 @@ export function createProjectPageHandlers(deps: ProjectPageDeps) {
           ? payload.summaryOverride.trim()
           : undefined;
 
-      return deps.roster.draftAndCreateTicket({
+      const source = await deps.storage.getDecision(projectKey, decisionId);
+      if (!source) {
+        throw new Error(`Decision ${decisionId} not found in ${projectKey}`);
+      }
+
+      const created = await deps.roster.draftAndCreateTicket({
         projectKey,
         decisionId,
         issueType,
         assigneeAccountId,
         summaryOverride,
       });
+
+      const actor =
+        typeof payload.actor === 'string' && payload.actor.trim()
+          ? payload.actor.trim()
+          : 'forge-ui';
+
+      await linkTicketToDecision(deps.decisions, {
+        projectKey,
+        source,
+        created,
+        actor,
+      });
+
+      return created;
     },
 
     getProjectIssueTypes: async (

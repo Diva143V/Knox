@@ -1,10 +1,11 @@
-import { ForgeConfluenceAdapter } from '../adapters/forgeConfluenceAdapter.js';
-import { ForgeJiraAdapter } from '../adapters/forgeJiraAdapter.js';
-import { ForgeSqlStorageAdapter } from '../adapters/forgeSqlStorage.js';
-import { DecisionEngine } from '../domain/decisionEngine.js';
-import { GuardrailMatcher } from '../domain/guardrailMatcher.js';
-import { RosterEngine } from '../domain/rosterEngine.js';
-import type { ConfluencePort, RelationType } from '../domain/types.js';
+import { ForgeConfluenceAdapter } from '../adapters/forgeConfluenceAdapter';
+import { ForgeJiraAdapter } from '../adapters/forgeJiraAdapter';
+import { ForgeSqlStorageAdapter } from '../adapters/forgeSqlStorage';
+import { DecisionEngine } from '../domain/decisionEngine';
+import { GuardrailMatcher } from '../domain/guardrailMatcher';
+import { RosterEngine } from '../domain/rosterEngine';
+import { linkTicketToDecision, ticketRelationType } from '../domain/ticketLink';
+import type { ConfluencePort } from '../domain/types';
 import {
   optionalString,
   parseCsvOrJsonArray,
@@ -14,7 +15,7 @@ import {
   parseRelationType,
   parseRosterRole,
   requireString,
-} from './schemas.js';
+} from './schemas';
 
 export interface ForgeActionContext {
   accountId?: string;
@@ -54,10 +55,6 @@ function unwrapContext(event: unknown): ForgeActionContext {
 
 function resolveActor(payload: Record<string, unknown>, context: ForgeActionContext): string {
   return context.accountId?.trim() || requireString(payload.actor, 'actor');
-}
-
-function ticketRelationType(decisionKind: string): RelationType {
-  return decisionKind === 'doubt' ? 'resolves' : 'implements';
 }
 
 function formatMarkdown(title: string, lines: string[]): ActionResponse {
@@ -226,14 +223,11 @@ export function createKnoxActionHandlers(deps: KnoxActionDeps) {
     });
 
     const relationType = ticketRelationType(source.kind);
-    const linkDecision = await decisions.recordDecision({
+    const linkDecision = await linkTicketToDecision(decisions, {
       projectKey,
+      source,
+      created,
       actor: resolveActor(payload, context),
-      kind: 'note',
-      summary: `Jira follow-up ${created.key}`,
-      issueKey: created.key,
-      relatedToId: decisionId,
-      relationType,
     });
 
     return formatMarkdown('Jira ticket created', [

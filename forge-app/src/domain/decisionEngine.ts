@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { normalizeList, normalizePaths, tokenize } from './text.js';
+import { normalizeList, normalizePaths, tokenize } from './text';
 import type {
   AskResult,
   ConfluencePort,
@@ -9,7 +9,7 @@ import type {
   RecordDecisionInput,
   StoragePort,
   TraceResult,
-} from './types.js';
+} from './types';
 
 export interface SeedDemoResult {
   seededCount: number;

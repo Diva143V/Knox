@@ -9,9 +9,9 @@ import ForgeReconciler, {
   useProductContext,
 } from '@forge/react';
 import React from 'react';
-import { DecisionsLineageTab } from './components/DecisionsLineageTab.js';
-import { RosterTab } from './components/RosterTab.js';
-import { TicketCreatorTab } from './components/TicketCreatorTab.js';
+import { DecisionsLineageTab } from './components/DecisionsLineageTab';
+import { RosterTab } from './components/RosterTab';
+import { TicketCreatorTab } from './components/TicketCreatorTab';
 
 const App = () => {
   const ctx = useProductContext();

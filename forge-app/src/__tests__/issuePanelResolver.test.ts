@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { DecisionEngine } from '../domain/decisionEngine.js';
-import { GuardrailMatcher } from '../domain/guardrailMatcher.js';
-import { createIssuePanelHandlers } from '../resolvers/issuePanelResolver.js';
-import { FakeJiraAdapter, InMemoryStorageAdapter } from './fakes.js';
-import { RosterEngine } from '../domain/rosterEngine.js';
+import { DecisionEngine } from '../domain/decisionEngine';
+import { GuardrailMatcher } from '../domain/guardrailMatcher';
+import { createIssuePanelHandlers } from '../resolvers/issuePanelResolver';
+import { FakeJiraAdapter, InMemoryStorageAdapter } from './fakes';
+import { RosterEngine } from '../domain/rosterEngine';
 
 function createTestHandlers() {
   const storage = new InMemoryStorageAdapter();
@@ -91,7 +91,7 @@ describe('issuePanelResolver handlers', () => {
   });
 
   it('creates and assigns a follow-up ticket from an issue-linked doubt', async () => {
-    const { decisions, jira, roster, handlers } = createTestHandlers();
+    const { decisions, jira, roster, handlers, storage } = createTestHandlers();
 
     await roster.addMember({
       projectKey: 'DEMO',
@@ -122,5 +122,10 @@ describe('issuePanelResolver handlers', () => {
     expect(jira.createdIssues[0]?.input.assigneeAccountId).toBe('acc-roster');
     expect(jira.createdIssues[0]?.input.parentIssueKey).toBe('DEMO-42');
     expect(jira.createdIssues[0]?.input.sourceDecisionId).toBe(doubt.id);
+
+    const relations = await storage.listRelations('DEMO');
+    expect(
+      relations.some((rel) => rel.relationType === 'resolves' && rel.targetId === doubt.id),
+    ).toBe(true);
   });
 });
