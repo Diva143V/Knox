@@ -1,5 +1,5 @@
-import { normalizeList, normalizePaths } from '../domain/text.js';
-import type { DecisionKind, RelationType, RosterRole } from '../domain/types.js';
+import { normalizeList, normalizePaths } from '../domain/text';
+import type { DecisionKind, RelationType, RosterRole } from '../domain/types';
 
 const DECISION_KINDS: DecisionKind[] = ['decide', 'doubt', 'guardrail', 'note'];
 const ROSTER_ROLES: RosterRole[] = [

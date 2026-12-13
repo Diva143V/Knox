@@ -17,9 +17,9 @@ import type {
   GuardrailCheckResult,
   KnoxDecision,
   RosterMember,
-} from '../domain/types.js';
-import { formatInvokeError } from './components/invokeError.js';
-import { knoxInvoke } from './components/knoxInvoke.js';
+} from '../domain/types';
+import { formatInvokeError } from './components/invokeError';
+import { knoxInvoke } from './components/knoxInvoke';
 
 interface IssuePanelContext {
   decisions: KnoxDecision[];

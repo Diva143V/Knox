@@ -1,4 +1,4 @@
-import { normalizePaths } from './text.js';
+import { normalizePaths } from './text';
 import type {
   CreatedJiraIssue,
   DecisionKind,
@@ -7,7 +7,7 @@ import type {
   RosterMember,
   RosterRole,
   StoragePort,
-} from './types.js';
+} from './types';
 
 export interface AddRosterMemberInput {
   projectKey: string;

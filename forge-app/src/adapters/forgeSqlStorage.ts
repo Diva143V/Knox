@@ -8,7 +8,7 @@ import type {
   RosterMember,
   RosterRole,
   StoragePort,
-} from '../domain/types.js';
+} from '../domain/types';
 
 interface DecisionRow {
   id: string;

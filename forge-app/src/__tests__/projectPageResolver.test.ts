@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { DecisionEngine } from '../domain/decisionEngine.js';
-import { createProjectPageHandlers } from '../resolvers/projectPageResolver.js';
+import { DecisionEngine } from '../domain/decisionEngine';
+import { createProjectPageHandlers } from '../resolvers/projectPageResolver';
 import {
   FakeConfluenceAdapter,
   FakeJiraAdapter,
   InMemoryStorageAdapter,
-} from './fakes.js';
-import { RosterEngine } from '../domain/rosterEngine.js';
+} from './fakes';
+import { RosterEngine } from '../domain/rosterEngine';
 
 function createTestHandlers() {
   const storage = new InMemoryStorageAdapter();

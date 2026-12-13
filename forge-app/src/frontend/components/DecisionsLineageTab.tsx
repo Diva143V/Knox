@@ -10,9 +10,9 @@ import {
   Textfield,
 } from '@forge/react';
 import React, { useCallback, useEffect, useState } from 'react';
-import type { KnoxDecision, TraceResult } from '../../domain/types.js';
-import { formatInvokeError } from './invokeError.js';
-import { knoxInvoke } from './knoxInvoke.js';
+import type { KnoxDecision, TraceResult } from '../../domain/types';
+import { formatInvokeError } from './invokeError';
+import { knoxInvoke } from './knoxInvoke';
 
 interface Props {
   projectKey: string;

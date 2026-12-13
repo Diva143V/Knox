@@ -1,7 +1,7 @@
-import { ForgeJiraAdapter } from '../adapters/forgeJiraAdapter.js';
-import { ForgeSqlStorageAdapter } from '../adapters/forgeSqlStorage.js';
-import { syncKnoxIssueLinksToJira } from '../domain/issueLinkSync.js';
-import type { JiraPort, StoragePort } from '../domain/types.js';
+import { ForgeJiraAdapter } from '../adapters/forgeJiraAdapter';
+import { ForgeSqlStorageAdapter } from '../adapters/forgeSqlStorage';
+import { syncKnoxIssueLinksToJira } from '../domain/issueLinkSync';
+import type { JiraPort, StoragePort } from '../domain/types';
 
 export interface LifecycleHandlerDeps {
   storage: StoragePort;

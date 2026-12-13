@@ -11,9 +11,9 @@ import {
   Textfield,
 } from '@forge/react';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import type { JiraUserSummary, RosterMember, RosterRole } from '../../domain/types.js';
-import { formatInvokeError } from './invokeError.js';
-import { knoxInvoke } from './knoxInvoke.js';
+import type { JiraUserSummary, RosterMember, RosterRole } from '../../domain/types';
+import { formatInvokeError } from './invokeError';
+import { knoxInvoke } from './knoxInvoke';
 
 const ROLE_OPTIONS: Array<{ label: string; value: RosterRole }> = [
   { label: 'Guardrail owner', value: 'guardrail_owner' },

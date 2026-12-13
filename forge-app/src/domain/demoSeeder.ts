@@ -1,5 +1,5 @@
-import type { DecisionEngine } from './decisionEngine.js';
-import type { ConfluencePort, KnoxDecision, StoragePort } from './types.js';
+import type { DecisionEngine } from './decisionEngine';
+import type { ConfluencePort, KnoxDecision, StoragePort } from './types';
 
 export interface SeedDemoResult {
   seededCount: number;

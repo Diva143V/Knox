@@ -1,9 +1,9 @@
-import type { DecisionEngine } from './decisionEngine.js';
+import type { DecisionEngine } from './decisionEngine';
 import type {
   CreatedJiraIssue,
   KnoxDecision,
   RelationType,
-} from './types.js';
+} from './types';
 
 export function ticketRelationType(decisionKind: string): RelationType {
   return decisionKind === 'doubt' ? 'resolves' : 'implements';

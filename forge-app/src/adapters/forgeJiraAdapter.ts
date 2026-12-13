@@ -5,7 +5,7 @@ import type {
   JiraPort,
   JiraProjectSummary,
   JiraUserSummary,
-} from '../domain/types.js';
+} from '../domain/types';
 
 interface JiraAssignableUserApiItem {
   accountId: string;

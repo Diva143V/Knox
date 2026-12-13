@@ -1,10 +1,10 @@
-import { normalizePaths, tokenize } from './text.js';
+import { normalizePaths, tokenize } from './text';
 import type {
   GuardrailCheckResult,
   GuardrailFinding,
   KnoxDecision,
   StoragePort,
-} from './types.js';
+} from './types';
 
 /**
  * Evaluates proposed file edits and intent against active guardrails,

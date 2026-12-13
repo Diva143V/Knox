@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { FakeConfluenceAdapter, InMemoryStorageAdapter } from './fakes.js';
-import { DecisionEngine } from '../domain/decisionEngine.js';
-import { importConfluenceAdr, seedDemoProject } from '../domain/demoSeeder.js';
-import { buildIssueAdfDescription } from '../adapters/forgeJiraAdapter.js';
+import { FakeConfluenceAdapter, InMemoryStorageAdapter } from './fakes';
+import { DecisionEngine } from '../domain/decisionEngine';
+import { importConfluenceAdr, seedDemoProject } from '../domain/demoSeeder';
+import { buildIssueAdfDescription } from '../adapters/forgeJiraAdapter';
 
 describe('Confluence ADR import, demo seeder & Jira ADF builder', () => {
   it('imports a Confluence ADR page into Knox decisions', async () => {

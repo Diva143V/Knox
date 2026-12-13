@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import { DecisionEngine } from '../domain/decisionEngine.js';
-import { createLifecycleHandler } from '../resolvers/triggerHandler.js';
-import { FakeJiraAdapter, InMemoryStorageAdapter } from './fakes.js';
+import { DecisionEngine } from '../domain/decisionEngine';
+import { createLifecycleHandler } from '../resolvers/triggerHandler';
+import { FakeJiraAdapter, InMemoryStorageAdapter } from './fakes';
 
 describe('triggerHandler lifecycle', () => {
   it('runs storage migrations on app install and upgrade events', async () => {

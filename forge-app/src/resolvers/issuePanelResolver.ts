@@ -1,17 +1,17 @@
 import Resolver from '@forge/resolver';
-import { ForgeJiraAdapter } from '../adapters/forgeJiraAdapter.js';
-import { ForgeSqlStorageAdapter } from '../adapters/forgeSqlStorage.js';
-import { DecisionEngine } from '../domain/decisionEngine.js';
-import { GuardrailMatcher } from '../domain/guardrailMatcher.js';
-import { RosterEngine } from '../domain/rosterEngine.js';
-import { linkTicketToDecision } from '../domain/ticketLink.js';
+import { ForgeJiraAdapter } from '../adapters/forgeJiraAdapter';
+import { ForgeSqlStorageAdapter } from '../adapters/forgeSqlStorage';
+import { DecisionEngine } from '../domain/decisionEngine';
+import { GuardrailMatcher } from '../domain/guardrailMatcher';
+import { RosterEngine } from '../domain/rosterEngine';
+import { linkTicketToDecision } from '../domain/ticketLink';
 import type {
   CreatedJiraIssue,
   GuardrailCheckResult,
   JiraPort,
   KnoxDecision,
   StoragePort,
-} from '../domain/types.js';
+} from '../domain/types';
 
 export interface IssuePanelDeps {
   storage: StoragePort;

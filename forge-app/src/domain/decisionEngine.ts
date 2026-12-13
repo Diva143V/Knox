@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { normalizeList, normalizePaths, tokenize } from './text.js';
+import { normalizeList, normalizePaths, tokenize } from './text';
 import type {
   AskResult,
   DecisionFilter,
@@ -8,7 +8,7 @@ import type {
   RecordDecisionInput,
   StoragePort,
   TraceResult,
-} from './types.js';
+} from './types';
 
 /**
  * Deep module managing Knox decisions, doubts, supersession, causal lineage,

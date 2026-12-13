@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { createKnoxActionHandlers } from '../actions/index.js';
-import { DecisionEngine } from '../domain/decisionEngine.js';
-import { GuardrailMatcher } from '../domain/guardrailMatcher.js';
-import { RosterEngine } from '../domain/rosterEngine.js';
-import { FakeConfluenceAdapter, FakeJiraAdapter, InMemoryStorageAdapter } from './fakes.js';
+import { createKnoxActionHandlers } from '../actions/index';
+import { DecisionEngine } from '../domain/decisionEngine';
+import { GuardrailMatcher } from '../domain/guardrailMatcher';
+import { RosterEngine } from '../domain/rosterEngine';
+import { FakeConfluenceAdapter, FakeJiraAdapter, InMemoryStorageAdapter } from './fakes';
 
 function createTestHandlers() {
   const storage = new InMemoryStorageAdapter();

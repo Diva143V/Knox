@@ -11,7 +11,7 @@ import type {
   KnoxDecision,
   RosterMember,
   StoragePort,
-} from '../domain/types.js';
+} from '../domain/types';
 
 /**
  * In-memory StoragePort fake for fast, deterministic unit tests.

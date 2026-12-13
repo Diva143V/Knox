@@ -1,4 +1,4 @@
-import type { JiraPort, KnoxDecision, StoragePort } from './types.js';
+import type { JiraPort, KnoxDecision, StoragePort } from './types';
 
 export const KNOX_JIRA_ISSUE_LINK_MARKER = 'knox:issue-link';
 

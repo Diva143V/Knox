@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { DecisionEngine } from '../domain/decisionEngine.js';
-import { GuardrailMatcher } from '../domain/guardrailMatcher.js';
-import { createIssuePanelHandlers } from '../resolvers/issuePanelResolver.js';
-import { FakeJiraAdapter, InMemoryStorageAdapter } from './fakes.js';
-import { RosterEngine } from '../domain/rosterEngine.js';
+import { DecisionEngine } from '../domain/decisionEngine';
+import { GuardrailMatcher } from '../domain/guardrailMatcher';
+import { createIssuePanelHandlers } from '../resolvers/issuePanelResolver';
+import { FakeJiraAdapter, InMemoryStorageAdapter } from './fakes';
+import { RosterEngine } from '../domain/rosterEngine';
 
 function createTestHandlers() {
   const storage = new InMemoryStorageAdapter();

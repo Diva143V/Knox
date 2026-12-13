@@ -1,12 +1,12 @@
-import { ForgeConfluenceAdapter } from '../adapters/forgeConfluenceAdapter.js';
-import { ForgeJiraAdapter } from '../adapters/forgeJiraAdapter.js';
-import { ForgeSqlStorageAdapter } from '../adapters/forgeSqlStorage.js';
-import { DecisionEngine } from '../domain/decisionEngine.js';
-import { importConfluenceAdr } from '../domain/demoSeeder.js';
-import { GuardrailMatcher } from '../domain/guardrailMatcher.js';
-import { RosterEngine } from '../domain/rosterEngine.js';
-import { linkTicketToDecision, ticketRelationType } from '../domain/ticketLink.js';
-import type { ConfluencePort } from '../domain/types.js';
+import { ForgeConfluenceAdapter } from '../adapters/forgeConfluenceAdapter';
+import { ForgeJiraAdapter } from '../adapters/forgeJiraAdapter';
+import { ForgeSqlStorageAdapter } from '../adapters/forgeSqlStorage';
+import { DecisionEngine } from '../domain/decisionEngine';
+import { importConfluenceAdr } from '../domain/demoSeeder';
+import { GuardrailMatcher } from '../domain/guardrailMatcher';
+import { RosterEngine } from '../domain/rosterEngine';
+import { linkTicketToDecision, ticketRelationType } from '../domain/ticketLink';
+import type { ConfluencePort } from '../domain/types';
 import {
   optionalString,
   parseCsvOrJsonArray,
@@ -16,7 +16,7 @@ import {
   parseRelationType,
   parseRosterRole,
   requireString,
-} from './schemas.js';
+} from './schemas';
 
 export interface ForgeActionContext {
   accountId?: string;

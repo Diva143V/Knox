@@ -1,15 +1,15 @@
 import Resolver from '@forge/resolver';
-import { ForgeConfluenceAdapter } from '../adapters/forgeConfluenceAdapter.js';
-import { ForgeJiraAdapter } from '../adapters/forgeJiraAdapter.js';
-import { ForgeSqlStorageAdapter } from '../adapters/forgeSqlStorage.js';
-import { DecisionEngine } from '../domain/decisionEngine.js';
+import { ForgeConfluenceAdapter } from '../adapters/forgeConfluenceAdapter';
+import { ForgeJiraAdapter } from '../adapters/forgeJiraAdapter';
+import { ForgeSqlStorageAdapter } from '../adapters/forgeSqlStorage';
+import { DecisionEngine } from '../domain/decisionEngine';
 import {
   importConfluenceAdr,
   seedDemoProject,
   type SeedDemoResult,
-} from '../domain/demoSeeder.js';
-import { RosterEngine } from '../domain/rosterEngine.js';
-import { linkTicketToDecision } from '../domain/ticketLink.js';
+} from '../domain/demoSeeder';
+import { RosterEngine } from '../domain/rosterEngine';
+import { linkTicketToDecision } from '../domain/ticketLink';
 import type {
   ConfluencePort,
   CreatedJiraIssue,
@@ -20,7 +20,7 @@ import type {
   RosterRole,
   StoragePort,
   TraceResult,
-} from '../domain/types.js';
+} from '../domain/types';
 
 export interface ProjectPageDeps {
   storage: StoragePort;
