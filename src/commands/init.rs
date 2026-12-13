@@ -9,6 +9,7 @@ use crate::core::config::KnoxConfig;
 use crate::core::error::KnoxResult;
 use crate::core::ids::ProjectId;
 use crate::core::types::Project;
+use crate::open_knox_db;
 use crate::storage::db::KnoxDb;
 use crate::storage::nodes::{get_project_by_path, insert_project};
 
@@ -24,7 +25,7 @@ pub fn cmd_init(project_path: &Path, config: &KnoxConfig) -> KnoxResult<()> {
     let canonical_str = resolved_path.to_string_lossy().to_string();
 
     let db_path = determine_db_path(&resolved_path, config)?;
-    let db = KnoxDb::open(&db_path)?;
+    let db = open_knox_db(&db_path)?;
 
     let project = ensure_project_record(&db, &project_name, &canonical_str, &resolved_path)?;
     let knox_md_path = resolved_path.join("knox.md");

@@ -576,6 +576,25 @@ pub fn list_recent_sessions(db: &KnoxDb, limit: usize) -> KnoxResult<Vec<Session
     Ok(sessions)
 }
 
+/// Lists project rows whose `remote` column is still NULL (for Git remote backfill).
+pub fn list_projects_with_null_remote(db: &KnoxDb) -> KnoxResult<Vec<(String, String)>> {
+    let conn = db.conn();
+    let mut stmt = conn.prepare("SELECT id, path FROM projects WHERE remote IS NULL")?;
+    let rows = stmt
+        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+/// Sets the normalized Git remote URL for a project row.
+pub fn update_project_remote(db: &KnoxDb, project_id: &str, remote: &str) -> KnoxResult<()> {
+    db.conn().execute(
+        "UPDATE projects SET remote = ?1 WHERE id = ?2",
+        params![remote, project_id],
+    )?;
+    Ok(())
+}
+
 /// Counts the number of actions recorded under a given session identifier.
 pub fn count_session_actions(db: &KnoxDb, session_id: &SessionId) -> KnoxResult<usize> {
     let conn = db.conn();

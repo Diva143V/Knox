@@ -8,11 +8,13 @@ use crate::core::error::KnoxResult;
 use crate::storage::db::KnoxDb;
 
 pub fn handle_context(db: &KnoxDb, params: Value) -> KnoxResult<Value> {
-    crate::commands::context::cmd_context_compact(db, params)
+    let result = crate::commands::context::cmd_context_compact_from_value(db, params)?;
+    Ok(serde_json::to_value(result).map_err(crate::core::error::KnoxError::Json)?)
 }
 
 pub fn handle_get_context(db: &KnoxDb, params: Value) -> KnoxResult<Value> {
-    crate::commands::context::cmd_context(db, params)
+    let result = crate::commands::context::cmd_context_from_value(db, params)?;
+    Ok(serde_json::to_value(result).map_err(crate::core::error::KnoxError::Json)?)
 }
 
 #[cfg(test)]

@@ -119,7 +119,9 @@ impl KnoxDb {
                 Ok(value)
             }
             Err(err) => {
-                let _ = tx.rollback();
+                if let Err(rollback_err) = tx.rollback() {
+                    tracing::warn!(error = %rollback_err, "failed to roll back database transaction");
+                }
                 Err(err)
             }
         }
@@ -128,7 +130,6 @@ impl KnoxDb {
     /// Applies all pending database migrations.
     fn migrate(&self) -> KnoxResult<()> {
         migrations::run_migrations(&self.conn)?;
-        crate::git::backfill_project_remotes(&self.conn)?;
         Ok(())
     }
 
@@ -159,12 +160,16 @@ impl KnoxDb {
 
     /// Reclaims unused database pages and defragments storage via SQLite VACUUM after truncating WAL.
     pub fn vacuum(&self) -> KnoxResult<()> {
-        let _ = self.checkpoint_truncate();
+        if let Err(e) = self.checkpoint_truncate() {
+            tracing::warn!(error = %e, "WAL checkpoint before VACUUM failed");
+        }
         self.conn.execute("VACUUM", [])?;
         // VACUUM can renumber implicit rowids, which invalidates the external-content
         // FTS5 index keyed on content_rowid='rowid'. Rebuild it to keep search correct.
         self.conn.execute("INSERT INTO actions_fts(actions_fts) VALUES('rebuild')", [])?;
-        let _ = self.checkpoint_truncate();
+        if let Err(e) = self.checkpoint_truncate() {
+            tracing::warn!(error = %e, "WAL checkpoint after VACUUM failed");
+        }
         Ok(())
     }
 

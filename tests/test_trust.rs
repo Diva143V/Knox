@@ -3,13 +3,13 @@
 use chrono::{Duration as ChronoDuration, Utc};
 use serde_json::json;
 
-use knox::commands::begin::cmd_begin;
+use knox::commands::begin::cmd_begin_from_value;
 use knox::commands::check::cmd_check_from_value;
-use knox::commands::context::cmd_context;
+use knox::commands::context::cmd_context_from_value;
 use knox::commands::doctor::{cmd_doctor, format_doctor_report};
-use knox::commands::handoff::cmd_handoff;
+use knox::commands::handoff::cmd_handoff_from_value;
 use knox::commands::query::cmd_query;
-use knox::commands::trace::cmd_trace;
+use knox::commands::trace::cmd_trace_from_value;
 use knox::core::ids::{ActionId, ProjectId};
 use knox::core::types::KnoxAction;
 use knox::storage::db::KnoxDb;
@@ -32,7 +32,7 @@ fn test_c1_empty_reasons_on_read_tools() {
 
     // 1. knox_context empty reasons
     // 1a: out_of_scope (unregistered project)
-    let ctx_out = cmd_context(
+    let ctx_out = cmd_context_from_value(
         &db,
         json!({
             "project": "unregistered_proj_xyz",
@@ -40,10 +40,10 @@ fn test_c1_empty_reasons_on_read_tools() {
         }),
     )
     .unwrap();
-    assert_eq!(ctx_out.get("reason").and_then(|r| r.as_str()), Some("out_of_scope"));
+    assert_eq!(ctx_out.reason.as_deref(), Some("out_of_scope"));
 
     // 1b: no_records (registered project with 0 actions)
-    let ctx_no_rec = cmd_context(
+    let ctx_no_rec = cmd_context_from_value(
         &db,
         json!({
             "project": "registered_proj",
@@ -51,10 +51,10 @@ fn test_c1_empty_reasons_on_read_tools() {
         }),
     )
     .unwrap();
-    assert_eq!(ctx_no_rec.get("reason").and_then(|r| r.as_str()), Some("no_records"));
+    assert_eq!(ctx_no_rec.reason.as_deref(), Some("no_records"));
 
     // 1c: out_of_scope via path traversal
-    let ctx_trav = cmd_context(
+    let ctx_trav = cmd_context_from_value(
         &db,
         json!({
             "project": "demo",
@@ -63,7 +63,7 @@ fn test_c1_empty_reasons_on_read_tools() {
         }),
     )
     .unwrap();
-    assert_eq!(ctx_trav.get("reason").and_then(|r| r.as_str()), Some("out_of_scope"));
+    assert_eq!(ctx_trav.reason.as_deref(), Some("out_of_scope"));
 
     // Now insert an action for "registered_proj"
     let act = KnoxAction {
@@ -81,7 +81,7 @@ fn test_c1_empty_reasons_on_read_tools() {
     insert_action(&db, &act).unwrap();
 
     // 1d: no_match (actions exist, but filter doesn't match)
-    let ctx_no_match = cmd_context(
+    let ctx_no_match = cmd_context_from_value(
         &db,
         json!({
             "project": "registered_proj",
@@ -90,7 +90,7 @@ fn test_c1_empty_reasons_on_read_tools() {
         }),
     )
     .unwrap();
-    assert_eq!(ctx_no_match.get("reason").and_then(|r| r.as_str()), Some("no_match"));
+    assert_eq!(ctx_no_match.reason.as_deref(), Some("no_match"));
 
     // 2. knox_check empty reasons
     // 2a: out_of_scope via upward path
@@ -128,16 +128,16 @@ fn test_c1_empty_reasons_on_read_tools() {
 
     // 3. knox_trace empty reasons
     // 3a: out_of_scope via path
-    let trace_out = cmd_trace(&db, json!({ "file_path": "../outside.rs" })).unwrap();
-    assert_eq!(trace_out.get("reason").and_then(|r| r.as_str()), Some("out_of_scope"));
+    let trace_out = cmd_trace_from_value(&db, json!({ "file_path": "../outside.rs" })).unwrap();
+    assert_eq!(trace_out.reason.as_deref(), Some("out_of_scope"));
 
     // 3b: no_match on nonexistent file (since db has actions)
-    let trace_no_match = cmd_trace(&db, json!({ "file_path": "src/unknown.rs" })).unwrap();
-    assert_eq!(trace_no_match.get("reason").and_then(|r| r.as_str()), Some("no_match"));
+    let trace_no_match = cmd_trace_from_value(&db, json!({ "file_path": "src/unknown.rs" })).unwrap();
+    assert_eq!(trace_no_match.reason.as_deref(), Some("no_match"));
 
     // 4. knox_begin empty reasons
     // 4a: out_of_scope
-    let begin_out = cmd_begin(
+    let begin_out = cmd_begin_from_value(
         &db,
         json!({
             "actor": "claude",
@@ -145,10 +145,10 @@ fn test_c1_empty_reasons_on_read_tools() {
         }),
     )
     .unwrap();
-    assert_eq!(begin_out.get("reason").and_then(|r| r.as_str()), Some("out_of_scope"));
+    assert_eq!(begin_out.reason.as_deref(), Some("out_of_scope"));
 
     // 4b: no_records
-    let begin_no_rec = cmd_begin(
+    let begin_no_rec = cmd_begin_from_value(
         &db,
         json!({
             "actor": "claude",
@@ -156,10 +156,10 @@ fn test_c1_empty_reasons_on_read_tools() {
         }),
     )
     .unwrap();
-    assert_eq!(begin_no_rec.get("reason").and_then(|r| r.as_str()), Some("no_records"));
+    assert_eq!(begin_no_rec.reason.as_deref(), Some("no_records"));
 
     // 4c: no_match
-    let begin_no_match = cmd_begin(
+    let begin_no_match = cmd_begin_from_value(
         &db,
         json!({
             "actor": "claude",
@@ -168,7 +168,7 @@ fn test_c1_empty_reasons_on_read_tools() {
         }),
     )
     .unwrap();
-    assert_eq!(begin_no_match.get("reason").and_then(|r| r.as_str()), Some("no_match"));
+    assert_eq!(begin_no_match.reason.as_deref(), Some("no_match"));
 
     // 5. knox_query empty reasons
     // 5a: out_of_scope
@@ -185,8 +185,8 @@ fn test_c1_empty_reasons_on_read_tools() {
 
     // 6. knox_handoff empty reasons
     let sess = start_session(&db, "gemini", Some("demo")).unwrap();
-    let handoff_res = cmd_handoff(&db, json!({ "session_id": sess.id.to_string() })).unwrap();
-    assert_eq!(handoff_res.get("reason").and_then(|r| r.as_str()), Some("no_records"));
+    let handoff_res = cmd_handoff_from_value(&db, json!({ "session_id": sess.id.to_string() })).unwrap();
+    assert_eq!(handoff_res.reason.as_deref(), Some("no_records"));
 }
 
 #[test]
@@ -229,7 +229,7 @@ fn test_c2_telemetry_query_log_privacy_and_recording() {
     }
 
     // Execute read operations to populate query_log
-    let _ = cmd_context(
+    let _ = cmd_context_from_value(
         &db,
         json!({
             "project": "demo",
@@ -244,7 +244,7 @@ fn test_c2_telemetry_query_log_privacy_and_recording() {
             "project": "demo"
         }),
     );
-    let _ = cmd_trace(&db, json!({ "file_path": "src/main.rs" }));
+    let _ = cmd_trace_from_value(&db, json!({ "file_path": "src/main.rs" }));
 
     // Inspect the recorded query_log rows
     type QueryLogRow = (String, String, Option<String>, i64, Option<String>);
@@ -406,7 +406,7 @@ fn test_c5_project_name_vs_uuid_resolution() {
     .unwrap();
 
     // 1. Initially 0 actions: querying by project name should give "no_records"
-    let empty_ctx = cmd_context(
+    let empty_ctx = cmd_context_from_value(
         &db,
         json!({
             "project": project_name,
@@ -414,7 +414,7 @@ fn test_c5_project_name_vs_uuid_resolution() {
         }),
     )
     .unwrap();
-    assert_eq!(empty_ctx.get("reason").and_then(|r| r.as_str()), Some("no_records"));
+    assert_eq!(empty_ctx.reason.as_deref(), Some("no_records"));
 
     // 2. Insert action referencing project UUID
     let act = KnoxAction {
@@ -431,7 +431,7 @@ fn test_c5_project_name_vs_uuid_resolution() {
     insert_action(&db, &act).unwrap();
 
     // 3. Querying by project name for nonexistent file must return "no_match", NOT "no_records"
-    let no_match_ctx = cmd_context(
+    let no_match_ctx = cmd_context_from_value(
         &db,
         json!({
             "project": project_name,
@@ -440,10 +440,10 @@ fn test_c5_project_name_vs_uuid_resolution() {
         }),
     )
     .unwrap();
-    assert_eq!(no_match_ctx.get("reason").and_then(|r| r.as_str()), Some("no_match"));
+    assert_eq!(no_match_ctx.reason.as_deref(), Some("no_match"));
 
     // 4. Querying by project path for nonexistent file must also return "no_match"
-    let path_no_match = cmd_context(
+    let path_no_match = cmd_context_from_value(
         &db,
         json!({
             "project": project_path,
@@ -452,10 +452,10 @@ fn test_c5_project_name_vs_uuid_resolution() {
         }),
     )
     .unwrap();
-    assert_eq!(path_no_match.get("reason").and_then(|r| r.as_str()), Some("no_match"));
+    assert_eq!(path_no_match.reason.as_deref(), Some("no_match"));
 
     // 5. Querying by unregistered project must return "out_of_scope"
-    let oos_ctx = cmd_context(
+    let oos_ctx = cmd_context_from_value(
         &db,
         json!({
             "project": "unregistered_other_app",
@@ -463,7 +463,7 @@ fn test_c5_project_name_vs_uuid_resolution() {
         }),
     )
     .unwrap();
-    assert_eq!(oos_ctx.get("reason").and_then(|r| r.as_str()), Some("out_of_scope"));
+    assert_eq!(oos_ctx.reason.as_deref(), Some("out_of_scope"));
 
     // 6. Check doctor report when queried by project name
     let doc_report = cmd_doctor(&db, Some(project_name)).unwrap();

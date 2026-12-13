@@ -32,8 +32,17 @@ import {
 
 type ShowToastFn = (message: string, isError?: boolean) => void;
 
-function logStorageReadFailure(scope: string, err: unknown): void {
+/** Bound after the store is created so bootstrap reads can still toast. */
+let storageToast: ShowToastFn | undefined;
+
+function reportStorageReadFailure(scope: string, err: unknown): void {
   console.warn(`[Knox] Failed to read ${scope} from localStorage:`, err);
+  const message = `Could not read ${scope} from browser storage. Using defaults.`;
+  if (storageToast) {
+    storageToast(message, true);
+    return;
+  }
+  queueMicrotask(() => storageToast?.(message, true));
 }
 
 function reportStorageWriteFailure(
@@ -58,7 +67,7 @@ const getSavedUserSettings = (): UserSettings => {
     settings.theme = getStoredThemePreference();
     return settings;
   } catch (err) {
-    logStorageReadFailure("user settings", err);
+    reportStorageReadFailure("user settings", err);
   }
   return DEFAULT_USER_SETTINGS;
 };
@@ -78,7 +87,7 @@ export const isFirstRun = (): boolean => {
   try {
     return typeof window !== "undefined" && !localStorage.getItem("knox_onboarding_completed");
   } catch (err) {
-    logStorageReadFailure("onboarding flag", err);
+    reportStorageReadFailure("onboarding flag", err);
     return false;
   }
 };
@@ -90,7 +99,7 @@ export const isTourFirstRun = (): boolean => {
       localStorage.getItem("knox_has_completed_tour") !== "true"
     );
   } catch (err) {
-    logStorageReadFailure("tour completion flag", err);
+    reportStorageReadFailure("tour completion flag", err);
     return false;
   }
 };
@@ -103,7 +112,7 @@ const getSavedRecentProjects = (): RecentProject[] => {
     const raw = localStorage.getItem(STORAGE_KEY_RECENT_PROJECTS);
     if (raw) return JSON.parse(raw);
   } catch (err) {
-    logStorageReadFailure("recent projects", err);
+    reportStorageReadFailure("recent projects", err);
   }
   return [];
 };
@@ -112,7 +121,7 @@ const getSavedActiveProject = (): string | null => {
   try {
     return localStorage.getItem(STORAGE_KEY_ACTIVE_PROJECT);
   } catch (err) {
-    logStorageReadFailure("active project scope", err);
+    reportStorageReadFailure("active project scope", err);
     return null;
   }
 };
@@ -442,3 +451,7 @@ export const useKnoxStore = create<KnoxStore>((set, get) => ({
     }
   },
 }));
+
+storageToast = (message, isError) => {
+  useKnoxStore.getState().showToast(message, isError);
+};

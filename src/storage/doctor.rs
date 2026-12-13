@@ -38,3 +38,88 @@ pub fn relation_coverage_ratio(db: &KnoxDb) -> KnoxResult<f64> {
         Ok((connected_actions as f64) / (total_actions as f64))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::ids::{ActionId, ProjectId};
+    use crate::core::types::{Edge, KnoxAction, Project};
+    use crate::storage::edges::{ensure_ref, insert_edge};
+    use crate::storage::nodes::{insert_action, insert_project};
+    use chrono::Utc;
+
+    #[test]
+    fn test_list_distinct_actors_scoped_to_project() {
+        let db = KnoxDb::open_memory().unwrap();
+        let project = Project {
+            id: ProjectId::from("proj_a"),
+            name: "proj_a".to_string(),
+            path: "/tmp/proj_a".to_string(),
+            remote: None,
+            created_at: Utc::now(),
+        };
+        insert_project(&db, &project).unwrap();
+
+        for (actor, project_id) in [("alice", Some("proj_a")), ("bob", Some("other")), ("alice", None)]
+        {
+            let action = KnoxAction {
+                id: ActionId::new(),
+                actor: actor.to_string(),
+                action_type: "plan".to_string(),
+                summary: format!("work by {actor}"),
+                project_id: project_id.map(ProjectId::from),
+                timestamp: Utc::now(),
+                ..Default::default()
+            };
+            insert_action(&db, &action).unwrap();
+        }
+
+        let actors = list_distinct_actors(&db, Some("proj_a"), "proj_a").unwrap();
+        assert_eq!(actors, vec!["alice".to_string()]);
+    }
+
+    #[test]
+    fn test_relation_coverage_ratio() {
+        let db = KnoxDb::open_memory().unwrap();
+
+        assert!((relation_coverage_ratio(&db).unwrap() - 0.0).abs() < f64::EPSILON);
+
+        let a1 = KnoxAction {
+            id: ActionId::new(),
+            actor: "human".to_string(),
+            action_type: "plan".to_string(),
+            summary: "isolated".to_string(),
+            timestamp: Utc::now(),
+            ..Default::default()
+        };
+        let a2 = KnoxAction {
+            id: ActionId::new(),
+            actor: "human".to_string(),
+            action_type: "decision".to_string(),
+            summary: "linked".to_string(),
+            timestamp: Utc::now(),
+            ..Default::default()
+        };
+        insert_action(&db, &a1).unwrap();
+        insert_action(&db, &a2).unwrap();
+
+        let ref_id = "file:src/lib.rs";
+        ensure_ref(&db, ref_id, "file", "src/lib.rs", None).unwrap();
+        insert_edge(
+            &db,
+            &Edge {
+                id: format!("{}:{ref_id}:depends_on", a2.id),
+                from_action_id: a2.id.clone(),
+                to_id: ref_id.to_string(),
+                edge_type: "depends_on".to_string(),
+                created_at: Utc::now(),
+                label: None,
+                provenance: None,
+                note: None,
+            },
+        )
+        .unwrap();
+
+        assert!((relation_coverage_ratio(&db).unwrap() - 0.5).abs() < f64::EPSILON);
+    }
+}

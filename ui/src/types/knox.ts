@@ -1,13 +1,19 @@
 //! IPC / domain DTOs mirroring Knox Rust types (UI presets live in `./ui.ts`).
 
-import type { KnoxSignificance } from "./domain";
+import type {
+  KnoxSignificance,
+  KnoxActionType,
+  KnownKnoxActor,
+} from "./domain";
 
 export type { KnoxSignificance, KnoxActionType, KnownKnoxActor } from "./domain";
 export {
   normalizeActionType,
+  parseActionType,
   normalizeActor,
   normalizeSignificance,
   isKnoxSignificance,
+  isKnoxActionType,
   isKnownKnoxActor,
   actionTypeSemantic,
   isOpenQuestionActionType,
@@ -20,8 +26,10 @@ export interface ActionRelation {
 
 export interface KnoxAction {
   id: string;
-  actor: string;
-  action_type: string;
+  /** Wire value may be any agent string; narrow with `isKnownKnoxActor` / `normalizeActor`. */
+  actor: string | KnownKnoxActor;
+  /** Prefer known types; unknown values remain as normalized strings from the API. */
+  action_type: KnoxActionType | string;
   summary: string;
   files: string[];
   tags: string[];

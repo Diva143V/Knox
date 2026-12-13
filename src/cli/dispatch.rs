@@ -10,18 +10,19 @@ use crate::cli::args::{
 use crate::commands::{
     cmd_ask_from_value, cmd_check_from_value, cmd_doctor, cmd_export, cmd_hook_install, cmd_hook_uninstall, cmd_ingest,
     cmd_init, cmd_metrics,
-    cmd_query, cmd_scan, cmd_status, cmd_trace, export_to_file, format_ask_response, format_doctor_report, format_ingest_report,
+    cmd_query, cmd_scan, cmd_status, cmd_trace_from_value, export_to_file, format_ask_response, format_doctor_report, format_ingest_report,
     format_metrics_report, format_query_results_json, format_query_results_table,
     format_scan_report, format_status_json, format_status_report, import_from_file,
     migration_apply, migration_check, migration_consolidate, migration_restore, migration_split,
 };
 use crate::core::config::KnoxConfig;
+use crate::open_knox_db;
 use crate::storage::db::KnoxDb;
 
 /// Opens the Knox SQLite database with user-friendly error context.
 pub fn open_db(config: &KnoxConfig) -> anyhow::Result<KnoxDb> {
     let db_path = config.resolve_db_path();
-    KnoxDb::open(&db_path).with_context(|| {
+    open_knox_db(&db_path).with_context(|| {
         format!(
             "Failed to open database at {}. Run 'knox init' to initialize your workspace.",
             db_path.display()
@@ -150,11 +151,11 @@ pub fn handle_trace(args: TraceArgs, db: &KnoxDb) -> anyhow::Result<()> {
     if let Some(file) = args.file {
         params["file_path"] = serde_json::json!(file);
     }
-    let res = cmd_trace(db, params).context("Failed to execute knox trace")?;
+    let res = cmd_trace_from_value(db, params).context("Failed to execute knox trace")?;
     if args.json {
         println!("{}", serde_json::to_string_pretty(&res)?);
-    } else if let Some(md) = res.get("markdown").and_then(serde_json::Value::as_str) {
-        println!("{md}");
+    } else if !res.markdown.is_empty() {
+        println!("{}", res.markdown);
     } else {
         println!("{}", serde_json::to_string_pretty(&res)?);
     }
@@ -183,7 +184,7 @@ pub fn handle_migrate(args: MigrationArgs, config: &KnoxConfig) -> anyhow::Resul
             }
         }
         MigrationAction::Consolidate { path: source_path } => {
-            let target_db = KnoxDb::open(&path)?;
+            let target_db = open_knox_db(&path)?;
             let report = migration_consolidate(&target_db, &source_path)?;
             println!("{}", serde_json::to_string_pretty(&report)?);
         }
@@ -368,7 +369,7 @@ pub fn print_welcome_guide(config: &KnoxConfig) -> anyhow::Result<()> {
 
     let db_path = config.resolve_db_path();
     if db_path.exists() {
-        if let Ok(db) = KnoxDb::open(&db_path) {
+        if let Ok(db) = open_knox_db(&db_path) {
             if let Ok(report) = crate::commands::cmd_status(&db) {
                 println!("Current Database Status ({}):", db_path.display());
                 println!("  • Total Actions:    {}", report.total_actions);

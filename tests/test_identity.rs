@@ -9,9 +9,9 @@ use serde_json::json;
 use tempfile::tempdir;
 
 use knox::commands::check::cmd_check_from_value;
-use knox::commands::context::cmd_context;
+use knox::commands::context::cmd_context_from_value;
 use knox::commands::init::cmd_init;
-use knox::commands::record::cmd_record;
+use knox::commands::record::cmd_record_from_value;
 use knox::core::config::KnoxConfig;
 use knox::core::ids::ProjectId;
 use knox::core::types::Project;
@@ -140,7 +140,8 @@ fn test_e1_migrations_backfill_remote_from_git_config() {
 
     // 2. Run migrations (applies v9 schema) then Git remote backfill (as KnoxDb::open does)
     knox::storage::migrations::run_migrations(&conn).unwrap();
-    knox::git::backfill_project_remotes(&conn).unwrap();
+    let db = KnoxDb::open(&db_path).unwrap();
+    knox::git::backfill_project_remotes(&db).unwrap();
 
     // 3. Verify projects.remote was backfilled from .git/config
     let updated_remote: Option<String> = conn
@@ -294,7 +295,7 @@ fn test_e4_same_remote_different_path_shared_memory() {
     )
     .unwrap();
 
-    let record_res = cmd_record(
+    let record_res = cmd_record_from_value(
         &db,
         json!({
             "session_id": session_clone1.id.to_string(),
@@ -310,10 +311,10 @@ fn test_e4_same_remote_different_path_shared_memory() {
         }),
     )
     .unwrap();
-    assert_eq!(record_res["count"].as_u64().unwrap(), 1);
+    assert_eq!(record_res.count, 1);
 
     // 2. Query context from clone 2 using clone 2's filesystem path as scope
-    let ctx_clone2 = cmd_context(
+    let ctx_clone2 = cmd_context_from_value(
         &db,
         json!({
             "project": clone2.to_string_lossy().to_string(),
@@ -322,7 +323,7 @@ fn test_e4_same_remote_different_path_shared_memory() {
     )
     .unwrap();
 
-    let results = ctx_clone2["results"]["results"].as_array().unwrap();
+    let results = ctx_clone2.results["results"].as_array().unwrap();
     assert_eq!(results.len(), 1);
     assert_eq!(
         results[0]["summary"],

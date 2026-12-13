@@ -3,7 +3,7 @@
 use chrono::Utc;
 use serde_json::json;
 
-use knox::commands::record::cmd_record;
+use knox::commands::record::cmd_record_from_value;
 use knox::core::error::KnoxError;
 use knox::core::ids::{ActionId, ProjectId};
 use knox::core::types::{ActionRelation, KnoxAction, Project, Ref, RelationType};
@@ -336,7 +336,7 @@ fn test_direction_validation_and_rejection_telemetry() {
     let db = KnoxDb::open_memory().unwrap();
 
     // 1. Reversed implements is rejected with teaching error and logged in edge_rejections
-    let res = cmd_record(
+    let res = cmd_record_from_value(
         &db,
         json!({
             "actor": "gemini",
@@ -359,7 +359,7 @@ fn test_direction_validation_and_rejection_telemetry() {
     }
 
     // 2. Unknown relation type is rejected and logged
-    let res_unknown = cmd_record(
+    let res_unknown = cmd_record_from_value(
         &db,
         json!({
             "actor": "gemini",

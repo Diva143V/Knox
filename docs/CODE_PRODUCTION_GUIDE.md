@@ -71,7 +71,8 @@ Knox/
 │       ├── main.tsx              # React DOM root
 │       ├── App.tsx               # AppShell, CustomTitlebar, Router, OnboardingWizard, OnboardingTourModal
 │       ├── globals.css           # Tailwind v4 OKLCH design tokens
-│       ├── services/api.ts       # Typed KnoxAPI invoke adapter
+│       ├── services/api.ts       # KnoxAPI facade over knox-transport
+│       ├── services/knox-transport/  # Tauri/Demo adapters (sole invoke site)
 │       ├── types/                # knox.ts, tour.ts
 │       ├── store/useKnoxStore.ts # Zustand global state
 │       ├── hooks/                # Layout, keyboard, useLivePhysics, and useTour hooks
@@ -96,7 +97,7 @@ Knox/
 | `src/commands` | Core, storage, graph, ingest | MCP, Tauri, UI, CLI |
 | `src/mcp`, `src/cli` | Commands and lower layers | Tauri, UI |
 | `src-tauri` | Public Knox library APIs | Private Knox internals, UI implementation |
-| `ui` | `services/api.ts`, UI types/components | Rust source, SQLite, filesystem, shell APIs directly |
+| `ui` | `services/api.ts` + `services/knox-transport/`, UI types/components | Rust source, SQLite, filesystem, shell APIs directly |
 
 Additional rules:
 
@@ -298,8 +299,8 @@ Rules:
 
 - Tauri command names are `snake_case`; UI wrapper methods are `camelCase`.
 - Rust response structs and TypeScript interfaces must have matching serialized field names and nullability.
-- Make changes in this order: Rust domain DTO/API → Tauri command → `ui/src/types/knox.ts` → `ui/src/services/api.ts` → view/hook.
-- Never call `invoke()` outside `ui/src/services/api.ts`. This preserves one searchable IPC boundary.
+- Make changes in this order: Rust domain DTO/API → Tauri command → `ui/src/types/knox.ts` → `ui/src/services/knox-transport/` (+ `api.ts` facade) → view/hook.
+- Never call `invoke()` outside `ui/src/services/knox-transport/` (consumed via `KnoxAPI` in `api.ts`). This preserves one searchable IPC boundary.
 - Return actionable, safe errors. Frontend code must surface async failures via the standard toast/error state; never swallow them.
 
 ### Required Desktop Command Surface
@@ -380,7 +381,7 @@ Use React 19, TypeScript, Vite, Tailwind CSS v4, shadcn/ui primitives, Zustand, 
 - Use the `@/` alias for `ui/src` imports.
 - Use `type` imports for values used only in type position.
 - Put all Knox DTO mirrors in `ui/src/types/knox.ts`; do not redefine them separately per component.
-- Put all invoke wrappers in `ui/src/services/api.ts` as `KnoxAPI` methods.
+- Put all invoke wrappers in `ui/src/services/knox-transport/` and expose them through `KnoxAPI` in `api.ts`.
 - Zustand stores global UI state only: active view, loaded status, selected action, palette/modal visibility, and other cross-view state. Keep transient field input local to the relevant component.
 - Prefer composition of shadcn primitives and shared Knox components over copy/pasted markup.
 - Use Lucide icons; do not introduce an uncoordinated icon library.
@@ -442,7 +443,7 @@ export interface KnoxAction {
 
 `Session`, `StatusReport`, `QueryResult`, `ScanReport`, and `IngestReport` belong in this same file. Do not use `any`, broad index signatures, or UI-only substitutes for a known IPC shape.
 
-`ui/src/services/api.ts` is the only invoke adapter. Its methods return typed promises and retain the Rust snake-case argument keys used by Tauri:
+`ui/src/services/knox-transport/tauri-adapter.ts` performs `invoke`; `api.ts` exposes the stable `KnoxAPI` facade. Methods return typed promises and retain the Rust snake-case argument keys used by Tauri:
 
 ```ts
 export const KnoxAPI = {
@@ -678,7 +679,7 @@ Before finishing any Knox change, verify:
 
 | Anti-pattern | Required alternative |
 |---|---|
-| React calling `invoke` directly in arbitrary components | Add a typed method to `services/api.ts`. |
+| React calling `invoke` directly in arbitrary components | Add a typed method to `services/knox-transport/` and expose it via `KnoxAPI`. |
 | UI querying SQLite, parsing transcripts, or calculating causal graphs | Add/expose a Rust command and consume its typed result. |
 | Tauri command with 200 lines of business logic | Delegate to a public Knox command; extract narrow adapter code only. |
 | Reintroducing the `src/gui/` tree or eframe dependencies | Implement the experience in `ui/` and bridge it with Tauri. |

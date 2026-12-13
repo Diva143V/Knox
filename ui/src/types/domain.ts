@@ -31,11 +31,21 @@ export const KNOWN_KNOX_ACTORS = [
 
 export type KnownKnoxActor = (typeof KNOWN_KNOX_ACTORS)[number];
 
+export function isKnoxActionType(value: string): value is KnoxActionType {
+  return (KNOX_ACTION_TYPES as readonly string[]).includes(value);
+}
+
 export function normalizeActionType(raw: string): string {
   const lower = raw.trim().toLowerCase();
   if (lower === "decision") return "decide";
   if (lower === "question") return "doubt";
   return lower;
+}
+
+/** Normalize then narrow to a known action type when possible. */
+export function parseActionType(raw: string): KnoxActionType | string {
+  const normalized = normalizeActionType(raw);
+  return isKnoxActionType(normalized) ? normalized : normalized;
 }
 
 export function isKnoxSignificance(

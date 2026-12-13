@@ -5,7 +5,7 @@
 //! response in the requested format.
 
 use chrono::{DateTime, Utc};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::core::budget::{
@@ -72,16 +72,32 @@ pub struct ContextParams {
     pub view: Option<String>,
 }
 
+/// Budgeted context response for `knox_context`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ContextResult {
+    pub view: String,
+    pub results: Value,
+    pub total_count: usize,
+    pub has_more: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub markdown: Option<String>,
+    pub budget: usize,
+    pub budget_used: usize,
+    pub truncated: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
+}
+
 /// Runs the context query for `knox_context`.
 ///
 /// Builds a `QueryFilter` from params, executes the search, ranks results,
 /// packs within the token budget, and renders in the requested format.
-pub fn cmd_context(db: &KnoxDb, params: Value) -> KnoxResult<Value> {
+pub fn cmd_context(db: &KnoxDb, input: ContextParams) -> KnoxResult<ContextResult> {
     let start_instant = std::time::Instant::now();
-    let input: ContextParams = serde_json::from_value(params)
-        .map_err(|e| crate::core::error::KnoxError::InvalidInput(format!(
-            "Invalid context params: {e}"
-        )))?;
 
     // Early budget validation
     let budget = input.budget.unwrap_or(DEFAULT_CONTEXT_BUDGET);
@@ -238,20 +254,19 @@ pub fn cmd_context(db: &KnoxDb, params: Value) -> KnoxResult<Value> {
                     reason: result.reason.clone(),
                 },
             );
-            let mut val = serde_json::json!({
-                "view": view_mode,
-                "results": structured,
-                "total_count": result.total_count,
-                "has_more": result.has_more,
-                "next": result.next,
-                "budget": budget,
-                "budget_used": structured_tokens,
-                "truncated": false
+            return Ok(ContextResult {
+                view: view_mode.to_string(),
+                results: structured,
+                total_count: result.total_count,
+                has_more: result.has_more,
+                next: result.next,
+                markdown: None,
+                budget,
+                budget_used: structured_tokens,
+                truncated: false,
+                reason: result.reason.clone(),
+                mode: None,
             });
-            if let Some(ref r) = result.reason {
-                val["reason"] = serde_json::Value::String(r.clone());
-            }
-            return Ok(val);
         }
     }
 
@@ -275,23 +290,27 @@ pub fn cmd_context(db: &KnoxDb, params: Value) -> KnoxResult<Value> {
     } else {
         result.next.clone()
     };
-    let mut response = serde_json::json!({
-        "view": view_mode,
-        "results": if truncated { serde_json::Value::Null } else { serde_json::to_value(&result.results)? },
-        "total_count": result.total_count,
-        "has_more": result.has_more || packed_truncated || truncated,
-        "next": next_cursor,
-        "markdown": md,
-        "budget": budget,
-        "budget_used": budget_used,
-        "truncated": truncated
-    });
-    if let Some(ref r) = result.reason {
-        response["reason"] = serde_json::Value::String(r.clone());
-    }
-    if is_grouped {
-        response["mode"] = serde_json::Value::String("grouped".to_string());
-    }
+    let response = ContextResult {
+        view: view_mode.to_string(),
+        results: if truncated {
+            Value::Null
+        } else {
+            serde_json::to_value(&result.results)?
+        },
+        total_count: result.total_count,
+        has_more: result.has_more || packed_truncated || truncated,
+        next: next_cursor,
+        markdown: Some(md),
+        budget,
+        budget_used,
+        truncated,
+        reason: result.reason.clone(),
+        mode: if is_grouped {
+            Some("grouped".to_string())
+        } else {
+            None
+        },
+    };
 
     let latency_ms = start_instant.elapsed().as_millis() as u64;
     crate::storage::record_query_log_best_effort(
@@ -315,16 +334,30 @@ pub fn cmd_context(db: &KnoxDb, params: Value) -> KnoxResult<Value> {
 ///
 /// Sets `format` to `"compact"` and `budget` to `DEFAULT_CONTEXT_BUDGET`
 /// when not already present, then delegates to `cmd_context`.
-pub fn cmd_context_compact(db: &KnoxDb, mut params: Value) -> KnoxResult<Value> {
-    if let Value::Object(ref mut object) = params {
-        object
-            .entry("format")
-            .or_insert_with(|| Value::String("compact".to_string()));
-        object
-            .entry("budget")
-            .or_insert_with(|| Value::from(DEFAULT_CONTEXT_BUDGET));
+pub fn cmd_context_compact(db: &KnoxDb, mut input: ContextParams) -> KnoxResult<ContextResult> {
+    if input.format.is_none() {
+        input.format = Some("compact".to_string());
     }
-    cmd_context(db, params)
+    if input.budget.is_none() {
+        input.budget = Some(DEFAULT_CONTEXT_BUDGET);
+    }
+    cmd_context(db, input)
+}
+
+/// JSON adapter used by CLI and MCP transport boundaries.
+pub fn cmd_context_from_value(db: &KnoxDb, params: Value) -> KnoxResult<ContextResult> {
+    let input: ContextParams = serde_json::from_value(params).map_err(|e| {
+        crate::core::error::KnoxError::InvalidInput(format!("Invalid context params: {e}"))
+    })?;
+    cmd_context(db, input)
+}
+
+/// JSON adapter for the compact context surface.
+pub fn cmd_context_compact_from_value(db: &KnoxDb, params: Value) -> KnoxResult<ContextResult> {
+    let input: ContextParams = serde_json::from_value(params).map_err(|e| {
+        crate::core::error::KnoxError::InvalidInput(format!("Invalid context params: {e}"))
+    })?;
+    cmd_context_compact(db, input)
 }
 
 #[cfg(test)]
@@ -376,9 +409,8 @@ mod tests {
         };
         crate::storage::nodes::insert_action(&db, &new_act).unwrap();
 
-        let res = cmd_context(&db, json!({ "project": "demo" })).unwrap();
-        let total = res.get("total_count").unwrap().as_u64().unwrap();
-        assert_eq!(total, 1);
+        let res = cmd_context_from_value(&db, json!({ "project": "demo" })).unwrap();
+        assert_eq!(res.total_count, 1);
     }
 
     #[test]
@@ -396,16 +428,18 @@ mod tests {
         };
         crate::storage::nodes::insert_action(&db, &action).unwrap();
 
-        let result = cmd_context_compact(&db, json!({ "project": "demo" })).unwrap();
-        assert_eq!(result["budget"], DEFAULT_CONTEXT_BUDGET);
-        assert!(!result["markdown"].as_str().unwrap().contains("###"));
-        assert_eq!(result["truncated"], false);
+        let result =
+            cmd_context_compact_from_value(&db, json!({ "project": "demo" })).unwrap();
+        assert_eq!(result.budget, DEFAULT_CONTEXT_BUDGET);
+        assert!(!result.markdown.as_deref().unwrap().contains("###"));
+        assert!(!result.truncated);
     }
 
     #[test]
     fn context_rejects_invalid_budget() {
         let db = KnoxDb::open_memory().unwrap();
-        let error = cmd_context(&db, json!({ "project": "demo", "budget": 0 })).unwrap_err();
+        let error =
+            cmd_context_from_value(&db, json!({ "project": "demo", "budget": 0 })).unwrap_err();
         assert!(error.to_string().contains("between 1 and"));
     }
 
@@ -433,9 +467,13 @@ mod tests {
             crate::storage::nodes::insert_action(&db, &action).unwrap();
         }
 
-        let result = cmd_context(&db, json!({ "project": "demo", "format": "json", "budget": 20 })).unwrap();
-        assert_eq!(result["truncated"], true);
-        assert!(result["results"].is_null());
-        assert!(result["budget_used"].as_u64().unwrap() <= 20);
+        let result = cmd_context_from_value(
+            &db,
+            json!({ "project": "demo", "format": "json", "budget": 20 }),
+        )
+        .unwrap();
+        assert!(result.truncated);
+        assert!(result.results.is_null());
+        assert!(result.budget_used <= 20);
     }
 }

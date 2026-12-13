@@ -8,7 +8,8 @@ use crate::core::error::KnoxResult;
 use crate::storage::db::KnoxDb;
 
 pub fn handle_record(db: &KnoxDb, params: Value) -> KnoxResult<Value> {
-    crate::commands::record::cmd_record(db, params)
+    let result = crate::commands::record::cmd_record_from_value(db, params)?;
+    Ok(serde_json::to_value(result).map_err(crate::core::error::KnoxError::Json)?)
 }
 
 #[cfg(test)]

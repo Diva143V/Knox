@@ -178,7 +178,7 @@ pub fn relocate_database(
         })?;
     }
 
-    *db = KnoxDb::open(&new_path).map_err(|e| {
+    *db = crate::open_knox_db(&new_path).map_err(|e| {
         KnoxError::Database(format!(
             "Failed to open database at {}: {e}",
             new_path.display()

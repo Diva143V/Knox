@@ -9,7 +9,7 @@ use knox::storage::nodes::insert_project;
 use knox::core::types::Project;
 use knox::core::ids::ProjectId;
 use knox::commands::update::cmd_update;
-use knox::commands::begin::cmd_begin;
+use knox::commands::begin::cmd_begin_from_value;
 
 fn sample_transcript_content() -> &'static str {
     r#"{"type":"USER_INPUT","content":"Please add authentication"}
@@ -138,19 +138,22 @@ fn test_begin_discovery_fallback_soft_fail() {
     let transcript = temp.path().join("transcript.jsonl");
     fs::write(&transcript, sample_transcript_content()).unwrap();
 
-    let begin_res = cmd_begin(&db, json!({
+    let begin_res = cmd_begin_from_value(&db, json!({
         "actor": "gemini",
         "workspace": "demo"
     })).unwrap();
 
-    assert!(begin_res.get("scope").is_some());
+    assert!(!begin_res.scope.session_id.is_empty());
 
     // Case 2: Ambiguous transcripts -> knox_begin fails soft (succeeds without error)
     fs::write(temp.path().join("transcript_extra.jsonl"), sample_transcript_content()).unwrap();
-    let begin_res2 = cmd_begin(&db, json!({
+    let begin_res2 = cmd_begin_from_value(&db, json!({
         "actor": "claude",
         "workspace": "demo"
     })).unwrap();
 
-    assert!(begin_res2.get("scope").is_some(), "knox_begin must not fail when discovery is ambiguous");
+    assert!(
+        !begin_res2.scope.session_id.is_empty(),
+        "knox_begin must not fail when discovery is ambiguous"
+    );
 }

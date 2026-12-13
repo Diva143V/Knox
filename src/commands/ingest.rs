@@ -261,12 +261,18 @@ pub fn persist_actions_to_db(
 
         if router.is_enabled() {
             if let Ok(vec) = router.embed(&action.summary) {
-                let _ = crate::storage::embeddings::insert_embedding_conn(
+                if let Err(e) = crate::storage::embeddings::insert_embedding_conn(
                     conn,
                     &current_id,
                     &vec,
                     &router.profile.embedding_model,
-                );
+                ) {
+                    tracing::warn!(
+                        error = %e,
+                        action_id = %current_id,
+                        "failed to persist embedding for ingested action"
+                    );
+                }
             }
         }
         record_ingest_log_imported(

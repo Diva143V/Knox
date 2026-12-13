@@ -2,8 +2,6 @@
 
 use std::path::Path;
 
-use rusqlite::{Connection, params};
-
 use crate::core::error::KnoxResult;
 use crate::core::ids::ProjectId;
 use crate::core::remote::normalize_remote_url;
@@ -42,11 +40,8 @@ pub fn resolve_or_create_project(db: &KnoxDb, project_path: &Path) -> KnoxResult
 }
 
 /// Backfills `projects.remote` from local `.git/config` for rows that still have NULL remote.
-pub fn backfill_project_remotes(conn: &Connection) -> KnoxResult<()> {
-    let mut stmt = conn.prepare("SELECT id, path FROM projects WHERE remote IS NULL")?;
-    let rows = stmt
-        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
-        .collect::<Result<Vec<_>, _>>()?;
+pub fn backfill_project_remotes(db: &KnoxDb) -> KnoxResult<()> {
+    let rows = crate::storage::sessions::list_projects_with_null_remote(db)?;
 
     for (proj_id, proj_path) in rows {
         let clean_path = proj_path
@@ -57,10 +52,7 @@ pub fn backfill_project_remotes(conn: &Connection) -> KnoxResult<()> {
         if p.exists()
             && let Some(normalized_remote) = detect_remote(p)
         {
-            conn.execute(
-                "UPDATE projects SET remote = ?1 WHERE id = ?2",
-                params![normalized_remote, proj_id],
-            )?;
+            crate::storage::sessions::update_project_remote(db, &proj_id, &normalized_remote)?;
         }
     }
     Ok(())

@@ -329,12 +329,10 @@ fn test_h2_semantic_deduplication_in_record() {
         ]
     });
 
-    let resp1 = knox::commands::cmd_record(&db, payload1).unwrap();
-    let ids1 = resp1.get("ids").and_then(|v| v.as_array()).unwrap();
-    assert_eq!(ids1.len(), 1);
-    let id1 = ids1[0].as_str().unwrap().to_string();
-    let deduped1 = resp1.get("deduped").and_then(|v| v.as_array()).unwrap();
-    assert_eq!(deduped1.len(), 0, "First record must not be deduped");
+    let resp1 = knox::commands::cmd_record_from_value(&db, payload1).unwrap();
+    assert_eq!(resp1.ids.len(), 1);
+    let id1 = resp1.ids[0].clone();
+    assert_eq!(resp1.deduped.len(), 0, "First record must not be deduped");
 
     // Verify embedding was created and stored for the new action
     let emb = get_embedding(&db, &ActionId::from(id1.clone())).unwrap();
@@ -353,14 +351,12 @@ fn test_h2_semantic_deduplication_in_record() {
         ]
     });
 
-    let resp2 = knox::commands::cmd_record(&db, payload2).unwrap();
-    let ids2 = resp2.get("ids").and_then(|v| v.as_array()).unwrap();
-    assert_eq!(ids2.len(), 1);
-    let id2 = ids2[0].as_str().unwrap();
+    let resp2 = knox::commands::cmd_record_from_value(&db, payload2).unwrap();
+    assert_eq!(resp2.ids.len(), 1);
+    let id2 = resp2.ids[0].as_str();
     assert_eq!(id1, id2, "Near-identical entry must dedupe to existing action ID");
-    let deduped2 = resp2.get("deduped").and_then(|v| v.as_array()).unwrap();
-    assert_eq!(deduped2.len(), 1, "Second record must be counted in deduped");
-    assert_eq!(deduped2[0].as_str().unwrap(), id1);
+    assert_eq!(resp2.deduped.len(), 1, "Second record must be counted in deduped");
+    assert_eq!(resp2.deduped[0], id1);
 
     unsafe {
         std::env::remove_var("KNOX_MODEL_PROFILE");

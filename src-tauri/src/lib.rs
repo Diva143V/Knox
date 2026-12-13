@@ -33,7 +33,7 @@ fn write_fatal_error(msg: &str) {
 
 /// Initializes the SQLite database or exits cleanly on fatal error.
 fn init_db(kg_path: &std::path::Path) -> KnoxDb {
-    match KnoxDb::open(kg_path) {
+    match knox::open_knox_db(kg_path) {
         Ok(db) => db,
         Err(e) => {
             let msg = format!("Failed to initialize Knox SQLite database: {e}");

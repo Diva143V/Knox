@@ -118,7 +118,9 @@ fn uninstall_hook_file(hook_path: &Path) -> KnoxResult<()> {
         fs::write(hook_path, &remaining)?;
         make_executable(hook_path)?;
         if backup.exists() {
-            let _ = fs::remove_file(&backup);
+            if let Err(e) = fs::remove_file(&backup) {
+                tracing::warn!(path = %backup.display(), error = %e, "failed to remove hook backup file");
+            }
         }
     }
     Ok(())

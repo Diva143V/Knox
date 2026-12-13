@@ -7,9 +7,9 @@
 
 use std::collections::{HashMap, HashSet};
 
-use chrono::{Duration, Utc};
-use serde::Deserialize;
-use serde_json::{Map, Value, json};
+use chrono::Utc;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 
 use crate::core::error::{KnoxError, KnoxResult};
 use crate::core::ids::{ActionId, ProjectId};
@@ -79,6 +79,21 @@ pub struct RecordEntry {
     pub resolution_note: Option<String>,
     #[serde(default)]
     pub link_to_previous: Option<bool>,
+}
+
+/// Acknowledgment returned by `knox_record`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RecordResult {
+    pub status: String,
+    pub count: usize,
+    pub recorded_count: usize,
+    pub ids: Vec<String>,
+    pub refs: HashMap<String, String>,
+    pub deduped: Vec<String>,
+    pub warnings: Vec<Value>,
+    pub session_id: String,
+    pub session_implicit: bool,
+    pub dry_run: bool,
 }
 
 /// A semantic relation to another action within a `knox_record` entry.
@@ -727,7 +742,7 @@ pub fn commit_record_batch(
     db: &KnoxDb,
     batch: &PreparedRecordBatch,
     payload_hash: &str,
-) -> KnoxResult<Value> {
+) -> KnoxResult<RecordResult> {
     let dry_run = batch.dry_run;
     let config = crate::core::config::KnoxConfig::from_env();
     let project_id = batch.prepared.first().and_then(|e| e.action.project_id.as_ref().map(|p| p.as_str()));
@@ -807,7 +822,7 @@ pub fn commit_record_batch(
                     conn,
                     key,
                     payload_hash,
-                    &response,
+                    &serde_json::to_value(&response).map_err(KnoxError::Json)?,
                 )?;
             }
         }
@@ -818,13 +833,18 @@ pub fn commit_record_batch(
 /// Records a batch of actions against an open or implicit session.
 /// Validates entries, resolves parent and supersedes references, dedupes against existing actions,
 /// inserts new actions, and builds the acknowledgment response.
-pub fn cmd_record(db: &KnoxDb, params: Value) -> KnoxResult<Value> {
+pub fn cmd_record(db: &KnoxDb, input: RecordParams, payload_hash: &str) -> KnoxResult<RecordResult> {
+    let prepared_batch = prepare_record_entries(db, &input)?;
+    commit_record_batch(db, &prepared_batch, payload_hash)
+}
+
+/// JSON adapter used by CLI and MCP transport boundaries.
+pub fn cmd_record_from_value(db: &KnoxDb, params: Value) -> KnoxResult<RecordResult> {
     let (input, payload_hash, cached) = validate_record_input(db, &params)?;
     if let Some(resp) = cached {
-        return Ok(resp);
+        return serde_json::from_value(resp).map_err(KnoxError::Json);
     }
-    let prepared_batch = prepare_record_entries(db, &input)?;
-    commit_record_batch(db, &prepared_batch, &payload_hash)
+    cmd_record(db, input, &payload_hash)
 }
 
 fn build_ack(
@@ -833,49 +853,54 @@ fn build_ack(
     warnings: &[Value],
     dry_run: bool,
     session_implicit: bool,
-) -> Value {
+) -> RecordResult {
     let ids: Vec<String> = recorded.iter().map(|r| r.id.to_string()).collect();
     let deduped: Vec<String> = recorded
         .iter()
         .filter(|r| r.deduped)
         .map(|r| r.id.to_string())
         .collect();
-    let refs: Map<String, Value> = recorded
+    let refs: HashMap<String, String> = recorded
         .iter()
         .filter_map(|r| {
             r.local_ref
                 .as_ref()
-                .map(|local_ref| (local_ref.clone(), Value::String(r.id.to_string())))
+                .map(|local_ref| (local_ref.clone(), r.id.to_string()))
         })
         .collect();
 
-    json!({
-        "status": if dry_run { "dry_run" } else { "recorded" },
-        "count": recorded.len(),
-        "recorded_count": recorded.len() - deduped.len(),
-        "ids": ids,
-        "refs": Value::Object(refs),
-        "deduped": deduped,
-        "warnings": warnings,
-        "session_id": session_id.to_string(),
-        "session_implicit": session_implicit,
-        "dry_run": dry_run
-    })
+    RecordResult {
+        status: if dry_run {
+            "dry_run".to_string()
+        } else {
+            "recorded".to_string()
+        },
+        count: recorded.len(),
+        recorded_count: recorded.len() - deduped.len(),
+        ids,
+        refs,
+        deduped,
+        warnings: warnings.to_vec(),
+        session_id: session_id.to_string(),
+        session_implicit,
+        dry_run,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::Duration;
     use serde_json::json;
 
-    fn record(db: &KnoxDb, entries: Value) -> KnoxResult<Value> {
-        cmd_record(db, json!({ "actor": "gemini", "project": "demo", "entries": entries }))
+    fn record(db: &KnoxDb, entries: Value) -> KnoxResult<RecordResult> {
+        cmd_record_from_value(db, json!({ "actor": "gemini", "project": "demo", "entries": entries }))
     }
 
     #[test]
     fn requires_entries() {
         let db = KnoxDb::open_memory().unwrap();
-        assert!(cmd_record(&db, json!({"actor": "agent", "project": "demo"})).is_err());
+        assert!(cmd_record_from_value(&db, json!({"actor": "agent", "project": "demo"})).is_err());
     }
 
     #[test]
@@ -889,10 +914,10 @@ mod tests {
         }]);
         let first = record(&db, entry.clone()).unwrap();
         let second = record(&db, entry).unwrap();
-        assert_eq!(first["ids"][0], second["ids"][0]);
-        assert_eq!(second["deduped"].as_array().unwrap().len(), 1);
+        assert_eq!(first.ids[0], second.ids[0]);
+        assert_eq!(second.deduped.len(), 1);
 
-        let id = ActionId::from(second["ids"][0].as_str().unwrap());
+        let id = ActionId::from(second.ids[0].as_str());
         let action = crate::storage::nodes::get_action(&db, &id)
             .unwrap()
             .unwrap();
@@ -911,7 +936,7 @@ mod tests {
             }]),
         )
         .unwrap();
-        let id = ActionId::from(first["ids"][0].as_str().unwrap());
+        let id = ActionId::from(first.ids[0].as_str());
 
         // Move the original outside the 24h window.
         crate::storage::record::set_action_timestamp_ms_for_test(
@@ -930,8 +955,8 @@ mod tests {
             }]),
         )
         .unwrap();
-        assert_ne!(first["ids"][0], second["ids"][0]);
-        assert!(second["deduped"].as_array().unwrap().is_empty());
+        assert_ne!(first.ids[0], second.ids[0]);
+        assert!(second.deduped.is_empty());
     }
 
     #[test]
@@ -953,17 +978,17 @@ mod tests {
         )
         .unwrap();
 
-        let e2 = ActionId::from(result["refs"]["e2"].as_str().unwrap());
+        let e2 = ActionId::from(result.refs["e2"].as_str());
         let action = crate::storage::nodes::get_action(&db, &e2)
             .unwrap()
             .unwrap();
         assert_eq!(
             action.parent_action_id.unwrap().as_str(),
-            result["refs"]["e1"].as_str().unwrap()
+            result.refs["e1"].as_str()
         );
         assert_eq!(
             action.relations[0].target_id.as_str(),
-            result["refs"]["e1"].as_str().unwrap()
+            result.refs["e1"].as_str()
         );
     }
 
@@ -976,9 +1001,9 @@ mod tests {
             "idem": "turn-1",
             "entries": [{"kind": "plan", "summary": "Plan once"}]
         });
-        let first = cmd_record(&db, params.clone()).unwrap();
-        let second = cmd_record(&db, params).unwrap();
-        assert_eq!(first["ids"], second["ids"]);
+        let first = cmd_record_from_value(&db, params.clone()).unwrap();
+        let second = cmd_record_from_value(&db, params).unwrap();
+        assert_eq!(first.ids, second.ids);
 
         let conflicting = json!({
             "actor": "gemini",
@@ -987,7 +1012,7 @@ mod tests {
             "entries": [{"kind": "plan", "summary": "Plan twice"}]
         });
         assert!(matches!(
-            cmd_record(&db, conflicting),
+            cmd_record_from_value(&db, conflicting),
             Err(KnoxError::IdemConflict(_))
         ));
     }
@@ -1043,7 +1068,7 @@ mod tests {
             ]),
         )
         .unwrap();
-        let warnings = result["warnings"].as_array().unwrap();
+        let warnings = &result.warnings;
         assert!(warnings.iter().any(|w| w["code"] == "low_value"));
         assert!(warnings.iter().any(|w| w["code"] == "no_guardrail"));
     }
@@ -1061,7 +1086,7 @@ mod tests {
             }]),
         )
         .unwrap();
-        let existing = first["ids"][0].as_str().unwrap().to_string();
+        let existing = first.ids[0].clone();
 
         let second = record(
             &db,
@@ -1083,8 +1108,8 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(second["refs"]["same-plan"], existing);
-        let work = ActionId::from(second["refs"]["work"].as_str().unwrap());
+        assert_eq!(second.refs.get("same-plan").unwrap(), &existing);
+        let work = ActionId::from(second.refs["work"].as_str());
         let action = crate::storage::nodes::get_action(&db, &work)
             .unwrap()
             .unwrap();
@@ -1094,7 +1119,7 @@ mod tests {
     #[test]
     fn dry_run_reports_but_writes_nothing() {
         let db = KnoxDb::open_memory().unwrap();
-        let result = cmd_record(
+        let result = cmd_record_from_value(
             &db,
             json!({
                 "actor": "gemini",
@@ -1104,8 +1129,8 @@ mod tests {
             }),
         )
         .unwrap();
-        assert_eq!(result["status"], "dry_run");
-        assert_eq!(result["count"], 1);
+        assert_eq!(result.status, "dry_run");
+        assert_eq!(result.count, 1);
         let count = crate::storage::record::count_actions(&db).unwrap();
         assert_eq!(count, 0);
     }
@@ -1150,7 +1175,7 @@ mod tests {
 
         let beta_session =
             crate::storage::sessions::start_session(&db, "gemini", Some("beta")).unwrap();
-        let beta = cmd_record(
+        let beta = cmd_record_from_value(
             &db,
             json!({
                 "actor": "gemini",
@@ -1160,11 +1185,11 @@ mod tests {
             }),
         )
         .unwrap();
-        let beta_id = beta["ids"][0].as_str().unwrap().to_string();
+        let beta_id = beta.ids[0].clone();
 
         let alpha_session =
             crate::storage::sessions::start_session(&db, "claude", Some("alpha")).unwrap();
-        let result = cmd_record(
+        let result = cmd_record_from_value(
             &db,
             json!({
                 "actor": "claude",
@@ -1273,7 +1298,7 @@ mod tests {
         )
         .unwrap();
 
-        let action_id = res["ids"][0].as_str().unwrap();
+        let action_id = res.ids[0].as_str();
         let ref_entry = crate::storage::edges::get_ref(&db, "file:src/db.rs").unwrap().unwrap();
         assert_eq!(ref_entry.id, "file:src/db.rs");
         assert_eq!(ref_entry.kind, "file");

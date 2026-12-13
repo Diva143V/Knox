@@ -9,7 +9,7 @@ use knox::core::LISTED_TOOL_NAMES;
 use knox::core::format::format_markdown_digest;
 use knox::commands::init::render_knox_md;
 use knox::commands::check::cmd_check_from_value;
-use knox::commands::context::cmd_context;
+use knox::commands::context::cmd_context_from_value;
 
 #[test]
 fn test_check_response_has_no_confidence_field() {
@@ -85,7 +85,7 @@ fn test_grouped_context_heading_and_mode() {
     assert!(!md.contains("Synthesized Context"), "Heading must not contain 'Synthesized Context'");
 
     // 2. cmd_context mode verification
-    let ctx_res = cmd_context(
+    let ctx_res = cmd_context_from_value(
         &db,
         json!({
             "project": "test-proj",
@@ -94,8 +94,8 @@ fn test_grouped_context_heading_and_mode() {
         }),
     )
     .unwrap();
-    assert_eq!(ctx_res["mode"], "grouped");
-    let ctx_md = ctx_res["markdown"].as_str().unwrap();
+    assert_eq!(ctx_res.mode.as_deref(), Some("grouped"));
+    let ctx_md = ctx_res.markdown.as_deref().unwrap();
     assert!(
         ctx_md.contains(" — Grouped Context\n\n"),
         "Context markdown should contain grouped heading: {ctx_md}"

@@ -9,8 +9,8 @@
 use std::time::Instant;
 
 use chrono::{Duration, Utc};
-use knox::commands::context::cmd_context;
-use knox::commands::trace::cmd_trace;
+use knox::commands::context::cmd_context_from_value;
+use knox::commands::trace::cmd_trace_from_value;
 use knox::core::ids::ActionId;
 use knox::core::types::QueryFilter;
 use knox::graph::loader::{DEFAULT_MAX_NODES, SubgraphDirection, load_subgraph_bounded};
@@ -190,7 +190,7 @@ fn test_d2_keyset_cursor_pagination_reassembly() {
     let _ = seed_scale_db(&db);
 
     // 1. Fetch first page of 5 items
-    let page1_res = cmd_context(
+    let page1_res = cmd_context_from_value(
         &db,
         json!({
             "project": PROJECT_NAME,
@@ -201,22 +201,22 @@ fn test_d2_keyset_cursor_pagination_reassembly() {
     )
     .unwrap();
 
-    assert_eq!(page1_res["has_more"], true);
-    let cursor1 = page1_res["next"].as_str().expect("page1 next must be present");
+    assert!(page1_res.has_more);
+    let cursor1 = page1_res.next.as_deref().expect("page1 next must be present");
     assert!(!cursor1.is_empty());
 
     let (ts, id) = decode_cursor(cursor1).expect("cursor must decode successfully");
     assert!(ts > 0);
     assert!(!id.is_empty());
 
-    let page1_items = page1_res["results"]["results"]
+    let page1_items = page1_res.results["results"]
         .as_array()
         .unwrap()
         .clone();
     assert_eq!(page1_items.len(), 5);
 
     // 2. Fetch second page of 5 items using cursor1
-    let page2_res = cmd_context(
+    let page2_res = cmd_context_from_value(
         &db,
         json!({
             "project": PROJECT_NAME,
@@ -228,14 +228,14 @@ fn test_d2_keyset_cursor_pagination_reassembly() {
     )
     .unwrap();
 
-    let page2_items = page2_res["results"]["results"]
+    let page2_items = page2_res.results["results"]
         .as_array()
         .unwrap()
         .clone();
     assert_eq!(page2_items.len(), 5);
 
     // 3. Fetch single page of 10 items directly
-    let direct10_res = cmd_context(
+    let direct10_res = cmd_context_from_value(
         &db,
         json!({
             "project": PROJECT_NAME,
@@ -246,7 +246,7 @@ fn test_d2_keyset_cursor_pagination_reassembly() {
     )
     .unwrap();
 
-    let direct10_items = direct10_res["results"]["results"]
+    let direct10_items = direct10_res.results["results"]
         .as_array()
         .unwrap()
         .clone();
@@ -293,7 +293,7 @@ fn test_d2_keyset_cursor_pagination_reassembly() {
     }
 
     // 5. Verify malformed cursor rejection
-    let malformed_res = cmd_context(
+    let malformed_res = cmd_context_from_value(
         &db,
         json!({
             "project": PROJECT_NAME,
@@ -363,7 +363,7 @@ fn test_d3_bounded_connected_component_traversal() {
     );
 
     // 2. Test trace command on the tip
-    let trace_res = cmd_trace(
+    let trace_res = cmd_trace_from_value(
         &db,
         json!({
             "from": tip.as_str(),
@@ -374,13 +374,15 @@ fn test_d3_bounded_connected_component_traversal() {
     )
     .unwrap();
 
-    assert_eq!(trace_res["truncated"], true);
-    let frontier = trace_res["frontier"]
-        .as_array()
+    assert!(trace_res.truncated);
+    let frontier = trace_res
+        .frontier
+        .as_ref()
+        .and_then(|v| v.as_array())
         .expect("frontier array must be present");
     assert!(!frontier.is_empty(), "frontier must report boundary nodes");
 
-    let md = trace_res["markdown"].as_str().unwrap();
+    let md = trace_res.markdown.as_str();
     assert!(
         md.contains("*Traversal truncated at 100 nodes. Frontier:"),
         "markdown must display traversal truncation note with frontier"
@@ -411,7 +413,7 @@ fn test_d4_scale_latency_benchmarks_on_10k_records() {
     for i in 0..20 {
         let file_filter = format!("src/module_{}.rs", (i * 3) % 100);
         let start = Instant::now();
-        let res = cmd_context(
+        let res = cmd_context_from_value(
             &db,
             json!({
                 "project": PROJECT_NAME,
@@ -423,7 +425,7 @@ fn test_d4_scale_latency_benchmarks_on_10k_records() {
         .unwrap();
         let elapsed = start.elapsed().as_millis() as u64;
         context_latencies.push(elapsed);
-        assert!(res["results"].is_array() || res["markdown"].is_string());
+        assert!(res.results.is_array() || res.markdown.is_some());
     }
 
     context_latencies.sort_unstable();
@@ -440,7 +442,7 @@ fn test_d4_scale_latency_benchmarks_on_10k_records() {
     let mut trace_latencies = Vec::with_capacity(20);
     for _ in 0..20 {
         let start = Instant::now();
-        let res = cmd_trace(
+        let res = cmd_trace_from_value(
             &db,
             json!({
                 "from": tip.as_str(),
@@ -452,7 +454,7 @@ fn test_d4_scale_latency_benchmarks_on_10k_records() {
         .unwrap();
         let elapsed = start.elapsed().as_millis() as u64;
         trace_latencies.push(elapsed);
-        assert_eq!(res["truncated"], true);
+        assert!(res.truncated);
     }
 
     trace_latencies.sort_unstable();

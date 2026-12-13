@@ -4,9 +4,10 @@
 //! it to the previous session for the same actor/project, computes budgeted
 //! context, and returns the scope + context for the turn.
 
-use serde::Deserialize;
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
+use crate::commands::context::{ContextParams, ContextResult, cmd_context};
 use crate::core::budget::DEFAULT_CONTEXT_BUDGET;
 use crate::core::error::{KnoxError, KnoxResult};
 use crate::storage::db::KnoxDb;
@@ -28,15 +29,34 @@ pub struct BeginParams {
     pub transcript_path: Option<String>,
 }
 
+/// Session scope metadata returned by `knox_begin`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BeginScope {
+    pub session_id: String,
+    pub project: Option<String>,
+    pub actor: String,
+    pub resumed: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent_session_id: Option<String>,
+    pub actions_captured: usize,
+}
+
+/// Full response for `knox_begin`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BeginResult {
+    pub scope: BeginScope,
+    pub context: ContextResult,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
 /// Runs the session begin workflow for `knox_begin`.
 ///
 /// Finds the most recent open session for the actor/workspace, or creates a
 /// new one linked to the previous session for the same actor/project.
 /// Returns `scope` (session metadata) and `context` (budgeted task context).
-pub fn cmd_begin(db: &KnoxDb, params: Value) -> KnoxResult<Value> {
+pub fn cmd_begin(db: &KnoxDb, input: BeginParams) -> KnoxResult<BeginResult> {
     let start_instant = std::time::Instant::now();
-    let input: BeginParams = serde_json::from_value(params)
-        .map_err(|e| KnoxError::InvalidInput(format!("Invalid begin params: {e}")))?;
     let actor = input.actor.trim();
     if actor.is_empty() {
         return Err(KnoxError::InvalidInput(
@@ -167,32 +187,21 @@ pub fn cmd_begin(db: &KnoxDb, params: Value) -> KnoxResult<Value> {
         }
     }
 
-    let mut context = json!({
-        "session_id": session.id.to_string(),
-        "project": input.workspace,
-        "actor": actor,
-        "task": input.task,
-        "current_only": true,
-        "budget": input.budget.unwrap_or(DEFAULT_CONTEXT_BUDGET),
-        "format": "compact"
-    });
-    if let Some(task) = context.get("task").and_then(Value::as_str) {
-        context["query"] = Value::String(task.to_string());
-    }
+    let context_params = ContextParams {
+        session_id: Some(session.id.to_string()),
+        project: Some(input.workspace.clone()),
+        actor: Some(actor.to_string()),
+        query: input.task.clone(),
+        current_only: Some(true),
+        budget: input.budget.or(Some(DEFAULT_CONTEXT_BUDGET)),
+        format: Some("compact".to_string()),
+        ..Default::default()
+    };
 
-    let context = crate::commands::context::cmd_context(db, context)?;
-    let reason = context.get("reason").and_then(Value::as_str);
+    let context = cmd_context(db, context_params)?;
+    let reason = context.reason.clone();
 
     let latency_ms = start_instant.elapsed().as_millis() as u64;
-    let budget_used = context
-        .get("budget_used")
-        .and_then(Value::as_u64)
-        .unwrap_or(0) as usize;
-    let rows = context
-        .get("results")
-        .and_then(Value::as_array)
-        .map(|a| a.len())
-        .unwrap_or(0);
 
     crate::storage::record_query_log_best_effort(
         db,
@@ -201,29 +210,36 @@ pub fn cmd_begin(db: &KnoxDb, params: Value) -> KnoxResult<Value> {
             ts_ms: chrono::Utc::now().timestamp_millis(),
             tool: "knox_begin".to_string(),
             project_id: Some(input.workspace.clone()),
-            rows,
-            tokens: budget_used,
+            rows: if context.results.is_array() {
+                context.results.as_array().map(|a| a.len()).unwrap_or(0)
+            } else {
+                0
+            },
+            tokens: context.budget_used,
             latency_ms,
-            reason: reason.map(String::from),
+            reason: reason.clone(),
         },
     );
 
-    let mut response = json!({
-        "scope": {
-            "session_id": session.id.to_string(),
-            "project": session.project,
-            "actor": actor,
-            "resumed": resumed,
-            "parent_session_id": parent_session.map(|id| id.to_string()),
-            "actions_captured": actions_captured
+    Ok(BeginResult {
+        scope: BeginScope {
+            session_id: session.id.to_string(),
+            project: session.project,
+            actor: actor.to_string(),
+            resumed,
+            parent_session_id: parent_session.map(|id| id.to_string()),
+            actions_captured,
         },
-        "context": context
-    });
-    if let Some(r) = reason {
-        response["reason"] = json!(r);
-    }
+        context,
+        reason,
+    })
+}
 
-    Ok(response)
+/// JSON adapter used by CLI and MCP transport boundaries.
+pub fn cmd_begin_from_value(db: &KnoxDb, params: Value) -> KnoxResult<BeginResult> {
+    let input: BeginParams = serde_json::from_value(params)
+        .map_err(|e| KnoxError::InvalidInput(format!("Invalid begin params: {e}")))?;
+    cmd_begin(db, input)
 }
 
 #[cfg(test)]
@@ -234,44 +250,44 @@ mod tests {
     #[test]
     fn resumes_same_open_actor_and_project_session() {
         let db = KnoxDb::open_memory().unwrap();
-        let first = cmd_begin(
+        let first = cmd_begin_from_value(
             &db,
             json!({"actor": "gemini", "workspace": "knox", "task": "inspect storage"}),
         )
         .unwrap();
-        let second = cmd_begin(
+        let second = cmd_begin_from_value(
             &db,
             json!({"actor": "gemini", "workspace": "knox", "task": "inspect storage"}),
         )
         .unwrap();
-        assert_eq!(first["scope"]["session_id"], second["scope"]["session_id"]);
-        assert_eq!(second["scope"]["resumed"], true);
+        assert_eq!(first.scope.session_id, second.scope.session_id);
+        assert!(second.scope.resumed);
     }
 
     #[test]
     fn isolates_open_sessions_by_actor() {
         let db = KnoxDb::open_memory().unwrap();
-        let first = cmd_begin(&db, json!({"actor": "gemini", "workspace": "demo"})).unwrap();
-        let second = cmd_begin(&db, json!({"actor": "claude", "workspace": "demo"})).unwrap();
-        assert_ne!(first["scope"]["session_id"], second["scope"]["session_id"]);
+        let first = cmd_begin_from_value(&db, json!({"actor": "gemini", "workspace": "demo"})).unwrap();
+        let second = cmd_begin_from_value(&db, json!({"actor": "claude", "workspace": "demo"})).unwrap();
+        assert_ne!(first.scope.session_id, second.scope.session_id);
     }
 
     #[test]
     fn new_session_links_to_the_previous_one() {
         let db = KnoxDb::open_memory().unwrap();
-        let first = cmd_begin(&db, json!({"actor": "gemini", "workspace": "demo"})).unwrap();
-        let first_id = first["scope"]["session_id"].as_str().unwrap().to_string();
-        crate::commands::handoff::cmd_handoff(
+        let first = cmd_begin_from_value(&db, json!({"actor": "gemini", "workspace": "demo"})).unwrap();
+        let first_id = first.scope.session_id.clone();
+        crate::commands::handoff::cmd_handoff_from_value(
             &db,
             json!({"session_id": first_id}),
         )
         .unwrap();
 
-        let second = cmd_begin(&db, json!({"actor": "gemini", "workspace": "demo"})).unwrap();
-        assert_eq!(second["scope"]["resumed"], false);
+        let second = cmd_begin_from_value(&db, json!({"actor": "gemini", "workspace": "demo"})).unwrap();
+        assert!(!second.scope.resumed);
         assert_eq!(
-            second["scope"]["parent_session_id"].as_str().unwrap(),
-            first_id
+            second.scope.parent_session_id.as_deref(),
+            Some(first.scope.session_id.as_str())
         );
     }
 }

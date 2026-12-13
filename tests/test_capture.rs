@@ -13,8 +13,8 @@ use tempfile::tempdir;
 
 use serde_json::json;
 
-use knox::commands::begin::cmd_begin;
-use knox::commands::context::cmd_context;
+use knox::commands::begin::cmd_begin_from_value;
+use knox::commands::context::cmd_context_from_value;
 use knox::commands::hook::{cmd_hook_install, cmd_hook_record_commit, cmd_hook_uninstall};
 use knox::commands::init::cmd_init;
 use knox::core::config::KnoxConfig;
@@ -78,7 +78,7 @@ fn test_g1_session_with_zero_records_produces_memory_from_transcript() {
     fs::write(&transcript_path, transcript_lines.join("\n")).unwrap();
 
     // Call knox_begin WITH configured transcript_path
-    let begin_res = cmd_begin(
+    let begin_res = cmd_begin_from_value(
         &db,
         json!({
             "workspace": project_dir.to_str().unwrap(),
@@ -89,7 +89,7 @@ fn test_g1_session_with_zero_records_produces_memory_from_transcript() {
     )
     .unwrap();
 
-    let actions_captured = begin_res["scope"]["actions_captured"].as_u64().unwrap_or(0);
+    let actions_captured = begin_res.scope.actions_captured;
     assert!(
         actions_captured >= 1,
         "knox_begin must capture actions from the transcript"
@@ -121,7 +121,7 @@ fn test_g1_session_with_zero_records_produces_memory_from_transcript() {
     );
 
     // Verify context retrieval incorporates the captured memory
-    let ctx = cmd_context(
+    let ctx = cmd_context_from_value(
         &db,
         json!({
             "project": project_dir.to_str().unwrap(),
@@ -130,7 +130,7 @@ fn test_g1_session_with_zero_records_produces_memory_from_transcript() {
     )
     .unwrap();
 
-    let markdown = ctx["markdown"].as_str().unwrap_or_default();
+    let markdown = ctx.markdown.as_deref().unwrap_or_default();
     assert!(
         markdown.contains("failover") || markdown.contains("failover.rs"),
         "knox_context must return context captured automatically from transcript"
@@ -170,7 +170,7 @@ fn test_g1_transcript_incremental_offset_tracking() {
     fs::write(&transcript_path, lines_phase1.join("\n") + "\n").unwrap();
 
     // Turn 1 begin
-    let turn1 = cmd_begin(
+    let turn1 = cmd_begin_from_value(
         &db,
         json!({
             "workspace": project_dir.to_str().unwrap(),
@@ -179,11 +179,11 @@ fn test_g1_transcript_incremental_offset_tracking() {
         }),
     )
     .unwrap();
-    let captured_turn1 = turn1["scope"]["actions_captured"].as_u64().unwrap();
+    let captured_turn1 = turn1.scope.actions_captured;
     assert!(captured_turn1 >= 1);
 
     // Turn 2 begin without file changes -> 0 new actions
-    let turn2 = cmd_begin(
+    let turn2 = cmd_begin_from_value(
         &db,
         json!({
             "workspace": project_dir.to_str().unwrap(),
@@ -192,7 +192,7 @@ fn test_g1_transcript_incremental_offset_tracking() {
         }),
     )
     .unwrap();
-    let captured_turn2 = turn2["scope"]["actions_captured"].as_u64().unwrap();
+    let captured_turn2 = turn2.scope.actions_captured;
     assert_eq!(
         captured_turn2, 0,
         "No actions should be re-ingested without transcript updates"
@@ -228,7 +228,7 @@ fn test_g1_transcript_incremental_offset_tracking() {
         .unwrap();
 
     // Turn 3 begin: only the newly appended lines are captured
-    let turn3 = cmd_begin(
+    let turn3 = cmd_begin_from_value(
         &db,
         json!({
             "workspace": project_dir.to_str().unwrap(),
@@ -237,7 +237,7 @@ fn test_g1_transcript_incremental_offset_tracking() {
         }),
     )
     .unwrap();
-    let captured_turn3 = turn3["scope"]["actions_captured"].as_u64().unwrap();
+    let captured_turn3 = turn3.scope.actions_captured;
     assert!(
         captured_turn3 >= 1,
         "Appended transcript lines must be incrementally captured"
