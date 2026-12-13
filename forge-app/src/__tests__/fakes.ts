@@ -41,6 +41,17 @@ export class InMemoryStorageAdapter implements StoragePort {
     return found ? { ...found } : null;
   }
 
+  async listIssueLinkedDecisions(): Promise<KnoxDecision[]> {
+    return Array.from(this.decisions.values())
+      .filter((d) => d.isCurrent && d.issueKey)
+      .map((d) => ({
+        ...d,
+        rejectedAlternatives: [...d.rejectedAlternatives],
+        files: [...d.files],
+        tags: [...d.tags],
+      }));
+  }
+
   async listDecisions(filter: DecisionFilter): Promise<KnoxDecision[]> {
     const matches = Array.from(this.decisions.values()).filter((d) => {
       if (d.projectKey !== filter.projectKey) return false;
@@ -161,6 +172,12 @@ export class FakeJiraAdapter implements JiraPort {
 
   async addIssueComment(issueKey: string, bodyText: string): Promise<void> {
     this.comments.push({ issueKey, bodyText });
+  }
+
+  async issueCommentExists(issueKey: string, needle: string): Promise<boolean> {
+    return this.comments.some(
+      (c) => c.issueKey === issueKey && c.bodyText.includes(needle),
+    );
   }
 }
 

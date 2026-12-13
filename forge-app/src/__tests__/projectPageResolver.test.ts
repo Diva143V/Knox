@@ -115,7 +115,7 @@ describe('projectPageResolver handlers', () => {
   });
 
   it('suggests roster assignee and creates a Jira ticket from a decision', async () => {
-    const { decisions, jira, handlers } = createTestHandlers();
+    const { decisions, jira, handlers, storage } = createTestHandlers();
 
     await handlers.addRosterMember({
       projectKey: 'DEMO',
@@ -150,5 +150,10 @@ describe('projectPageResolver handlers', () => {
     expect(jira.createdIssues).toHaveLength(1);
     expect(jira.createdIssues[0]?.input.assigneeAccountId).toBe('acc-9');
     expect(jira.createdIssues[0]?.input.sourceDecisionId).toBe(doubt.id);
+
+    const relations = await storage.listRelations('DEMO');
+    expect(
+      relations.some((rel) => rel.relationType === 'resolves' && rel.targetId === doubt.id),
+    ).toBe(true);
   });
 });
