@@ -11,13 +11,6 @@ export function createLifecycleHandler(storage: StoragePort) {
 
 export const onAppLifecycle = createLifecycleHandler(new ForgeSqlStorageAdapter());
 
-/** Placeholder until T-B2 wires domain action handlers. */
-export async function stubAction(): Promise<{ body: string }> {
-  return {
-    body: 'Knox Forge action handlers are not implemented yet (ticket T-B2).',
-  };
-}
-
 function createEmptyUiResolver(): ReturnType<Resolver['getDefinitions']> {
   const resolver = new Resolver();
   resolver.define('health', async () => ({ ok: true, module: 'knox-issue-panel' }));

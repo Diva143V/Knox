@@ -313,19 +313,19 @@ modules:
     - key: knox-lifecycle-fn
       handler: resolvers/triggerHandler.onAppLifecycle
     - key: knox-record-decision-fn
-      handler: resolvers/triggerHandler.stubAction
+      handler: actions/index.knoxRecordDecision
     - key: knox-check-guardrails-fn
-      handler: resolvers/triggerHandler.stubAction
+      handler: actions/index.knoxCheckGuardrails
     - key: knox-ask-fn
-      handler: resolvers/triggerHandler.stubAction
+      handler: actions/index.knoxAsk
     - key: knox-trace-fn
-      handler: resolvers/triggerHandler.stubAction
+      handler: actions/index.knoxTrace
     - key: knox-add-roster-user-fn
-      handler: resolvers/triggerHandler.stubAction
+      handler: actions/index.knoxAddRosterUser
     - key: knox-create-ticket-fn
-      handler: resolvers/triggerHandler.stubAction
+      handler: actions/index.knoxCreateTicket
     - key: knox-import-confluence-adr-fn
-      handler: resolvers/triggerHandler.stubAction
+      handler: actions/index.knoxImportConfluenceAdr
     - key: knox-project-page-resolver
       handler: resolvers/projectPageResolver.handler
     - key: knox-issue-panel-resolver
