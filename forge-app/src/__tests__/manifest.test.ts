@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { stubAction } from '../resolvers/triggerHandler.js';
+import { knoxRecordDecision } from '../actions/index.js';
 
 const manifestDir = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const manifest = readFileSync(resolve(manifestDir, 'manifest.yml'), 'utf8');
@@ -80,9 +80,9 @@ describe('manifest.yml (structural)', () => {
   });
 });
 
-describe('triggerHandler wiring', () => {
-  it('exports a stub action handler that resolves safely', async () => {
-    const result = await stubAction();
-    expect(result.body).toContain('T-B2');
+describe('manifest action handler wiring', () => {
+  it('points Knox record-decision at the actions module export', () => {
+    expect(manifest).toContain('handler: actions/index.knoxRecordDecision');
+    expect(typeof knoxRecordDecision).toBe('function');
   });
 });
