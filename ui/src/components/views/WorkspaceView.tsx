@@ -188,11 +188,12 @@ export const WorkspaceView: React.FC = () => {
           setCurrentStep(1);
         }
       }
-    } catch {
+    } catch (err) {
       setKnoxMdContent(null);
       setHookInstalled(false);
+      showToast(`Could not load workspace status: ${String(err)}`, true);
     }
-  }, []);
+  }, [showToast]);
 
   const isFirstMountRef = useRef(true);
 
@@ -219,10 +220,11 @@ export const WorkspaceView: React.FC = () => {
             setCurrentStep(1);
           }
         }
-      } catch {
+      } catch (err) {
         if (!cancelled) {
           setKnoxMdContent(null);
           setHookInstalled(false);
+          showToast(`Could not load workspace status: ${String(err)}`, true);
         }
       }
     };
@@ -230,7 +232,7 @@ export const WorkspaceView: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [workspacePath]);
+  }, [workspacePath, showToast]);
 
   useEffect(() => {
     let cancelled = false;
@@ -242,13 +244,16 @@ export const WorkspaceView: React.FC = () => {
           setCustomTimeoutInput(String(cfg.session_timeout_seconds));
         }
       })
-      .catch(() => {
-        if (!cancelled) setConfig(null);
+      .catch((err) => {
+        if (!cancelled) {
+          setConfig(null);
+          showToast(`Could not load Knox config: ${String(err)}`, true);
+        }
       });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [showToast]);
 
   const handleBrowseFolder = async () => {
     try {

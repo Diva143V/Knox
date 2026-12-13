@@ -53,8 +53,10 @@ export const ModelTab: React.FC = () => {
   useEffect(() => {
     KnoxAPI.getProjects()
       .then(setProjects)
-      .catch((e) => console.warn("Failed to load projects for egress:", e));
-  }, []);
+      .catch((e) => {
+        showToast(`Failed to load projects for egress settings: ${String(e)}`, true);
+      });
+  }, [showToast]);
 
   const scanDaemons = async () => {
     try {
@@ -62,7 +64,7 @@ export const ModelTab: React.FC = () => {
       const res = await KnoxAPI.checkLocalDaemons();
       setDaemons(res);
     } catch (e) {
-      console.debug("Failed daemon check:", e);
+      showToast(`Failed to scan local model daemons: ${String(e)}`, true);
     } finally {
       setIsScanningDaemons(false);
     }
@@ -109,7 +111,7 @@ export const ModelTab: React.FC = () => {
       });
       showToast(`Model profile updated to ${newProfile.toUpperCase()}`);
     } catch (e) {
-      console.warn("Failed to auto-save profile:", e);
+      showToast(`Failed to save model profile: ${String(e)}`, true);
     }
   };
 
@@ -155,7 +157,7 @@ export const ModelTab: React.FC = () => {
         chatModel: chatModel.trim() || null,
       });
     } catch (e) {
-      console.warn("Failed to auto-save model coordinates:", e);
+      showToast(`Failed to save model settings: ${String(e)}`, true);
     }
   };
 
@@ -421,7 +423,9 @@ export const ModelTab: React.FC = () => {
                       size="sm"
                       onClick={() => {
                         setApiKey("");
-                        updateConfig({ modelApiKey: null }).catch((e) => console.warn(e));
+                        updateConfig({ modelApiKey: null }).catch((e) => {
+                          showToast(`Failed to clear API key: ${String(e)}`, true);
+                        });
                       }}
                       className="absolute right-1 top-1 h-6 text-2xs text-muted-foreground hover:text-danger px-2"
                     >

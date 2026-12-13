@@ -124,7 +124,7 @@ export const IngestView: React.FC = () => {
           }
         })
         .catch((err) => {
-          console.warn("Scan failed:", err);
+          showToast(`Failed to scan for local transcripts: ${String(err)}`, true);
         })
         .finally(() => {
           if (!cancelled) {
@@ -147,7 +147,7 @@ export const IngestView: React.FC = () => {
         addQueuedFile(selected);
       }
     } catch (err) {
-      console.warn("File dialog fallback:", err);
+      showToast(String(err), true);
       const promptPath = window.prompt(
         "Enter transcript file path:",
         "fixtures/transcript_antigravity.jsonl"
@@ -329,7 +329,7 @@ export const IngestView: React.FC = () => {
         showToast(`Discovered ${found.length} local agent transcripts.`, "info");
       }
     } catch (err) {
-      console.warn("Scan failed:", err);
+      showToast(`Failed to scan for local transcripts: ${String(err)}`, true);
     } finally {
       setIsScanning(false);
     }

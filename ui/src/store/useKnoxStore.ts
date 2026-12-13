@@ -23,6 +23,22 @@ import {
   type ResolvedTheme,
 } from "@/lib/theme";
 
+type ShowToastFn = (message: string, isError?: boolean) => void;
+
+function logStorageReadFailure(scope: string, err: unknown): void {
+  console.warn(`[Knox] Failed to read ${scope} from localStorage:`, err);
+}
+
+function reportStorageWriteFailure(
+  scope: string,
+  err: unknown,
+  showToast?: ShowToastFn
+): void {
+  const detail = err instanceof Error ? err.message : String(err);
+  console.warn(`[Knox] Failed to write ${scope} to localStorage:`, err);
+  showToast?.(`Could not save ${scope} to browser storage: ${detail}`, true);
+}
+
 const getSavedUserSettings = (): UserSettings => {
   try {
     const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
@@ -34,8 +50,8 @@ const getSavedUserSettings = (): UserSettings => {
     // Synchronize with authoritative theme preference
     settings.theme = getStoredThemePreference();
     return settings;
-  } catch {
-    // fallback
+  } catch (err) {
+    logStorageReadFailure("user settings", err);
   }
   return DEFAULT_USER_SETTINGS;
 };
@@ -54,7 +70,8 @@ const getInitialTab = (): ViewTab => {
 export const isFirstRun = (): boolean => {
   try {
     return typeof window !== "undefined" && !localStorage.getItem("knox_onboarding_completed");
-  } catch {
+  } catch (err) {
+    logStorageReadFailure("onboarding flag", err);
     return false;
   }
 };
@@ -65,7 +82,8 @@ export const isTourFirstRun = (): boolean => {
       typeof window !== "undefined" &&
       localStorage.getItem("knox_has_completed_tour") !== "true"
     );
-  } catch {
+  } catch (err) {
+    logStorageReadFailure("tour completion flag", err);
     return false;
   }
 };
@@ -82,8 +100,8 @@ const getSavedRecentProjects = (): RecentProject[] => {
   try {
     const raw = localStorage.getItem(STORAGE_KEY_RECENT_PROJECTS);
     if (raw) return JSON.parse(raw);
-  } catch {
-    // ignore
+  } catch (err) {
+    logStorageReadFailure("recent projects", err);
   }
   return [];
 };
@@ -91,7 +109,8 @@ const getSavedRecentProjects = (): RecentProject[] => {
 const getSavedActiveProject = (): string | null => {
   try {
     return localStorage.getItem(STORAGE_KEY_ACTIVE_PROJECT);
-  } catch {
+  } catch (err) {
+    logStorageReadFailure("active project scope", err);
     return null;
   }
 };
@@ -205,8 +224,8 @@ export const useKnoxStore = create<KnoxStore>((set, get) => ({
     const updated = { ...current, ...patch };
     try {
       localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(updated));
-    } catch {
-      // ignore
+    } catch (err) {
+      reportStorageWriteFailure("user settings", err, get().showToast);
     }
     if (patch.theme && patch.theme !== current.theme) {
       get().setTheme(patch.theme);
@@ -219,8 +238,8 @@ export const useKnoxStore = create<KnoxStore>((set, get) => ({
     try {
       localStorage.removeItem(SETTINGS_STORAGE_KEY);
       localStorage.removeItem(THEME_STORAGE_KEY);
-    } catch {
-      // ignore
+    } catch (err) {
+      reportStorageWriteFailure("user settings reset", err, get().showToast);
     }
     const defaultPref = DEFAULT_USER_SETTINGS.theme;
     const resolved = resolveTheme(defaultPref);
@@ -242,8 +261,8 @@ export const useKnoxStore = create<KnoxStore>((set, get) => ({
       } else {
         localStorage.removeItem(STORAGE_KEY_ACTIVE_PROJECT);
       }
-    } catch {
-      // ignore
+    } catch (err) {
+      reportStorageWriteFailure("active project scope", err, get().showToast);
     }
     set({ activeProjectScope: scope });
     get().refreshData();
@@ -260,8 +279,8 @@ export const useKnoxStore = create<KnoxStore>((set, get) => ({
     const updated = [{ name, path: normalized }, ...existing].slice(0, 8);
     try {
       localStorage.setItem(STORAGE_KEY_RECENT_PROJECTS, JSON.stringify(updated));
-    } catch {
-      // ignore
+    } catch (err) {
+      reportStorageWriteFailure("recent projects", err, get().showToast);
     }
     set({ recentProjects: updated });
     get().setProjectScope(normalized);
@@ -273,8 +292,8 @@ export const useKnoxStore = create<KnoxStore>((set, get) => ({
     );
     try {
       localStorage.setItem(STORAGE_KEY_RECENT_PROJECTS, JSON.stringify(updated));
-    } catch {
-      // ignore
+    } catch (err) {
+      reportStorageWriteFailure("recent projects", err, get().showToast);
     }
     set({ recentProjects: updated });
     if (get().activeProjectScope?.toLowerCase() === path.toLowerCase()) {
@@ -367,16 +386,16 @@ export const useKnoxStore = create<KnoxStore>((set, get) => ({
 
     try {
       localStorage.setItem(THEME_STORAGE_KEY, themePreference);
-    } catch {
-      // ignore
+    } catch (err) {
+      reportStorageWriteFailure("theme preference", err, get().showToast);
     }
 
     const currentSettings = get().userSettings;
     const updatedSettings: UserSettings = { ...currentSettings, theme: themePreference };
     try {
       localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(updatedSettings));
-    } catch {
-      // ignore
+    } catch (err) {
+      reportStorageWriteFailure("user settings", err, get().showToast);
     }
 
     set({
@@ -394,7 +413,10 @@ export const useKnoxStore = create<KnoxStore>((set, get) => ({
         KnoxAPI.getStatus(),
         KnoxAPI.getGraphData(get().currentOnly, 350),
         KnoxAPI.getConfig(),
-        KnoxAPI.getProjects().catch(() => []),
+        KnoxAPI.getProjects().catch((err) => {
+          get().showToast(`Could not load projects: ${String(err)}`, true);
+          return [];
+        }),
       ]);
 
       // Filter out temporary / scratch test directories
@@ -476,7 +498,10 @@ export const useKnoxStore = create<KnoxStore>((set, get) => ({
       const [status, queryRes, rawProjects] = await Promise.all([
         KnoxAPI.getStatus(),
         KnoxAPI.queryActions({ limit: 1000 }),
-        KnoxAPI.getProjects().catch(() => []),
+        KnoxAPI.getProjects().catch((err) => {
+          get().showToast(`Could not load projects: ${String(err)}`, true);
+          return [];
+        }),
       ]);
 
       const allActions = queryRes.results || [];
@@ -533,7 +558,8 @@ export const useKnoxStore = create<KnoxStore>((set, get) => ({
         selectedAction: updatedSelected,
       });
     } catch (err) {
-      console.debug("Quiet refresh skipped or failed:", err);
+      console.warn("Quiet refresh failed:", err);
+      get().showToast(`Background refresh failed: ${String(err)}`, true);
     }
   },
 

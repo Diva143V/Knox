@@ -1,0 +1,1 @@
+export type KnoxTransport = typeof import("../demo").DemoAPI;

@@ -36,6 +36,10 @@ import {
 } from "lucide-react";
 import type { KnoxAction, Project } from "@/types/knox";
 
+function warnGraphStorage(scope: string, err: unknown): void {
+  console.warn(`[KnoxGraph] localStorage ${scope}:`, err);
+}
+
 const NODE_DIMENSIONS: Record<string, { width: number; height: number }> = {
   projectRootNode: { width: 288, height: 150 },
   actionNode: { width: 240, height: 130 },
@@ -150,14 +154,18 @@ export const KnoxGraphCanvas: React.FC = () => {
     try {
       const saved = localStorage.getItem("knox_graph_show_legend");
       if (saved !== null) return saved === "true";
-    } catch {}
+    } catch (err) {
+      warnGraphStorage("read show_legend", err);
+    }
     return true;
   });
   const [showMinimap, setShowMinimap] = useState<boolean>(() => {
     try {
       const saved = localStorage.getItem("knox_graph_show_minimap");
       if (saved !== null) return saved === "true";
-    } catch {}
+    } catch (err) {
+      warnGraphStorage("read show_minimap", err);
+    }
     return true;
   });
   const handleToggleLegend = () => {
@@ -165,7 +173,9 @@ export const KnoxGraphCanvas: React.FC = () => {
       const next = !prev;
       try {
         localStorage.setItem("knox_graph_show_legend", String(next));
-      } catch {}
+      } catch (err) {
+        warnGraphStorage("write show_legend", err);
+      }
       return next;
     });
   };
@@ -174,7 +184,9 @@ export const KnoxGraphCanvas: React.FC = () => {
       const next = !prev;
       try {
         localStorage.setItem("knox_graph_show_minimap", String(next));
-      } catch {}
+      } catch (err) {
+        warnGraphStorage("write show_minimap", err);
+      }
       return next;
     });
   };
@@ -225,7 +237,9 @@ export const KnoxGraphCanvas: React.FC = () => {
     try {
       const saved = localStorage.getItem("knox_graph_view_mode");
       if (saved === "cosmos" || saved === "cards") return saved;
-    } catch {}
+    } catch (err) {
+      warnGraphStorage("read view_mode", err);
+    }
     return "cards";
   });
 
@@ -233,7 +247,9 @@ export const KnoxGraphCanvas: React.FC = () => {
     try {
       const saved = localStorage.getItem("knox_graph_live_physics");
       if (saved !== null) return saved === "true";
-    } catch {}
+    } catch (err) {
+      warnGraphStorage("read live_physics", err);
+    }
     return true;
   });
 
@@ -241,12 +257,16 @@ export const KnoxGraphCanvas: React.FC = () => {
     setViewMode(mode);
     try {
       localStorage.setItem("knox_graph_view_mode", mode);
-    } catch {}
+    } catch (err) {
+      warnGraphStorage("write view_mode", err);
+    }
     if (mode === "cosmos" && !livePhysics) {
       setLivePhysics(true);
       try {
         localStorage.setItem("knox_graph_live_physics", "true");
-      } catch {}
+      } catch (err) {
+        warnGraphStorage("write live_physics", err);
+      }
     }
   };
 
@@ -255,7 +275,9 @@ export const KnoxGraphCanvas: React.FC = () => {
       const next = !prev;
       try {
         localStorage.setItem("knox_graph_live_physics", String(next));
-      } catch {}
+      } catch (err) {
+        warnGraphStorage("write live_physics", err);
+      }
       return next;
     });
   };

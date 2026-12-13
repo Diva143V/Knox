@@ -191,8 +191,11 @@ export const QueryView: React.FC = () => {
       KnoxAPI.getAction(actionId)
         .then((act) => {
           if (act) setSelectedAction(act);
+          else showToast(`Action ${actionId} was not found in the graph.`, true);
         })
-        .catch(() => {});
+        .catch((err) => {
+          showToast(`Could not load action ${actionId}: ${String(err)}`, true);
+        });
     }
   };
 

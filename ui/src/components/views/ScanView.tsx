@@ -36,12 +36,13 @@ export const ScanView: React.FC = () => {
     try {
       const isInstalled = await KnoxAPI.getHookStatus(path);
       setHookInstalled(isInstalled);
-    } catch {
+    } catch (err) {
       setHookInstalled(false);
+      showToast(`Could not check git hook status: ${String(err)}`, true);
     } finally {
       setIsCheckingHook(false);
     }
-  }, []);
+  }, [showToast]);
 
   useEffect(() => {
     let cancelled = false;
@@ -50,8 +51,11 @@ export const ScanView: React.FC = () => {
       .then((isInstalled) => {
         if (!cancelled) setHookInstalled(isInstalled);
       })
-      .catch(() => {
-        if (!cancelled) setHookInstalled(false);
+      .catch((err) => {
+        if (!cancelled) {
+          setHookInstalled(false);
+          showToast(`Could not check git hook status: ${String(err)}`, true);
+        }
       })
       .finally(() => {
         if (!cancelled) setIsCheckingHook(false);
@@ -59,7 +63,7 @@ export const ScanView: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [projectPath]);
+  }, [projectPath, showToast]);
 
   const handleBrowseFolder = async () => {
     try {
