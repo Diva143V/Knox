@@ -24,6 +24,7 @@ import type {
   AskResultDto,
   DoctorReport,
 } from "@/types/knox";
+import type { QueryActionsInput, UpdateConfigInput } from "../api";
 import type { KnoxTransport } from "./types";
 import { ensureRuntime, formatTransportError, isTauri } from "./runtime";
 
@@ -33,27 +34,24 @@ export const tauriAdapter: KnoxTransport = {
     return invoke<StatusReport>("get_status");
   },
 
-  async queryActions(params) {
+  async queryActions(params: QueryActionsInput) {
     ensureRuntime("queryActions");
-    const filePath = params.filePath || params.file_path || null;
-    const actionType = params.actionType || params.action_type || null;
-    const currentOnly = params.currentOnly ?? params.current_only ?? true;
-
     return invoke<QueryResult>("query_actions", {
-      search: params.search || null,
-      project: params.project || null,
-      filePath: filePath,
-      file_path: filePath,
-      actor: params.actor || null,
-      actionType: actionType,
-      action_type: actionType,
-      since: params.since || null,
-      currentOnly: currentOnly,
-      current_only: currentOnly,
-      limit: params.limit ?? 50,
-      significance: params.significance || null,
-      isResolved: typeof params.is_resolved === "boolean" ? params.is_resolved : null,
-      is_resolved: typeof params.is_resolved === "boolean" ? params.is_resolved : null,
+      params: {
+        search: params.search ?? null,
+        project: params.project ?? null,
+        filePath: params.filePath ?? params.file_path ?? null,
+        actor: params.actor ?? null,
+        actionType: params.actionType ?? params.action_type ?? null,
+        since: params.since ?? null,
+        currentOnly: params.currentOnly ?? params.current_only ?? true,
+        limit: params.limit ?? 50,
+        significance: params.significance ?? null,
+        isResolved:
+          typeof (params.isResolved ?? params.is_resolved) === "boolean"
+            ? (params.isResolved ?? params.is_resolved)!
+            : null,
+      },
     });
   },
 
@@ -211,29 +209,22 @@ export const tauriAdapter: KnoxTransport = {
     return invoke<KnoxConfig>("get_config");
   },
 
-  async updateConfig(params) {
+  async updateConfig(params: UpdateConfigInput) {
     ensureRuntime("updateConfig");
     return invoke<KnoxConfig>("update_config", {
-      sessionTimeoutSeconds: params.sessionTimeoutSeconds,
-      session_timeout_seconds: params.sessionTimeoutSeconds,
-      globalMode: params.globalMode,
-      global_mode: params.globalMode,
-      kgPath: params.kgPath,
-      kg_path: params.kgPath,
-      modelProfile: params.modelProfile,
-      model_profile: params.modelProfile,
-      modelEndpoint: params.modelEndpoint,
-      model_endpoint: params.modelEndpoint,
-      modelApiKey: params.modelApiKey,
-      model_api_key: params.modelApiKey,
-      embeddingModel: params.embeddingModel,
-      embedding_model: params.embeddingModel,
-      chatModel: params.chatModel,
-      chat_model: params.chatModel,
-      allowCloudEgress: params.allowCloudEgress,
-      allow_cloud_egress: params.allowCloudEgress,
-      strayDbPrompted: params.strayDbPrompted,
-      stray_db_prompted: params.strayDbPrompted,
+      params: {
+        sessionTimeoutSeconds:
+          params.sessionTimeoutSeconds ?? params.session_timeout_seconds,
+        globalMode: params.globalMode ?? params.global_mode,
+        kgPath: params.kgPath ?? params.kg_path,
+        modelProfile: params.modelProfile ?? params.model_profile,
+        modelEndpoint: params.modelEndpoint ?? params.model_endpoint,
+        modelApiKey: params.modelApiKey ?? params.model_api_key,
+        embeddingModel: params.embeddingModel ?? params.embedding_model,
+        chatModel: params.chatModel ?? params.chat_model,
+        allowCloudEgress: params.allowCloudEgress ?? params.allow_cloud_egress,
+        strayDbPrompted: params.strayDbPrompted ?? params.stray_db_prompted,
+      },
     });
   },
 

@@ -1,7 +1,9 @@
 //! Knox Desktop Tauri IPC command handlers.
 
 pub mod config;
+pub mod db_maintenance;
 pub mod dialog;
+pub mod dto;
 pub mod doctor;
 pub mod graph;
 pub mod ingest;

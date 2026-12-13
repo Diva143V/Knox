@@ -1,6 +1,7 @@
 //! Knox Desktop Tauri application library.
 
 pub mod commands;
+pub mod util;
 
 use knox::core::config::KnoxConfig;
 use knox::storage::db::KnoxDb;
@@ -202,13 +203,13 @@ pub fn run() {
             commands::config::get_config,
             commands::config::update_config,
             commands::config::save_config,
-            commands::config::get_db_stats,
-            commands::config::run_db_integrity,
-            commands::config::run_db_vacuum,
-            commands::config::reveal_db_folder,
-            commands::config::scan_stray_databases,
-            commands::config::consolidate_stray_database,
-            commands::config::relocate_database,
+            commands::db_maintenance::get_db_stats,
+            commands::db_maintenance::run_db_integrity,
+            commands::db_maintenance::run_db_vacuum,
+            commands::db_maintenance::reveal_db_folder,
+            commands::db_maintenance::scan_stray_databases,
+            commands::db_maintenance::consolidate_stray_database,
+            commands::db_maintenance::relocate_database,
             commands::model::test_model_connection,
             commands::model::check_local_daemons,
             commands::model::ask_knox,

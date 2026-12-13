@@ -99,33 +99,20 @@ pub async fn get_projects(
     let db = state.db.clone();
     tokio::task::spawn_blocking(move || {
         let db = db.blocking_lock();
-        db.with_conn(|conn| {
-            let mut stmt = conn
-                .prepare("SELECT id, name, path, remote, created_at, egress FROM projects ORDER BY created_at ASC")
-                .map_err(|e| knox::core::error::KnoxError::Database(e.to_string()))?;
-            let rows = stmt
-                .query_map([], |r| {
-                    let mut path: String = r.get(2)?;
-                    if let Some(stripped) = path.strip_prefix(r"\\?\") {
-                        path = stripped.to_string();
-                    }
-                    Ok(ProjectDto {
-                        id: r.get(0)?,
-                        name: r.get(1)?,
-                        path,
-                        remote: r.get(3)?,
-                        created_at: r.get(4)?,
-                        egress: r.get::<_, i64>(5).unwrap_or(0) == 1,
+        knox::commands::list_projects_with_egress(&db)
+            .map(|rows| {
+                rows.into_iter()
+                    .map(|row| ProjectDto {
+                        id: row.project.id.to_string(),
+                        name: row.project.name,
+                        path: row.project.path,
+                        remote: row.project.remote,
+                        created_at: row.project.created_at.to_rfc3339(),
+                        egress: row.egress,
                     })
-                })
-                .map_err(|e| knox::core::error::KnoxError::Database(e.to_string()))?;
-            let mut projs = Vec::new();
-            for r in rows {
-                projs.push(r.map_err(|e| knox::core::error::KnoxError::Database(e.to_string()))?);
-            }
-            Ok(projs)
-        })
-        .map_err(|e| e.to_string())
+                    .collect()
+            })
+            .map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -141,7 +128,7 @@ pub async fn set_project_egress(
     let db = state.db.clone();
     tokio::task::spawn_blocking(move || {
         let db = db.blocking_lock();
-        knox::storage::set_project_egress(&db, &project_id, allowed)
+        knox::commands::set_project_egress_flag(&db, &project_id, allowed)
             .map_err(|e| e.to_string())
     })
     .await
