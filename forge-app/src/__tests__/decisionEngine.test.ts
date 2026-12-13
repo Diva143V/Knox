@@ -100,6 +100,38 @@ describe('DecisionEngine & GuardrailMatcher', () => {
     );
   });
 
+  it('respects path segment boundaries and allows warning-only checks to pass', async () => {
+    const storage = new InMemoryStorageAdapter();
+    const engine = new DecisionEngine(storage);
+    const matcher = new GuardrailMatcher(storage);
+
+    await engine.recordDecision({
+      projectKey: 'KNOX',
+      actor: 'alice',
+      kind: 'guardrail',
+      summary: 'Protect src/app directory',
+      files: ['src/app'],
+    });
+
+    await engine.recordDecision({
+      projectKey: 'KNOX',
+      actor: 'bob',
+      kind: 'doubt',
+      summary: 'Confirm caching TTL',
+      rejectedAlternatives: ['Infinite cache TTL'],
+      files: ['src/cache/store.ts'],
+    });
+
+    const unrelated = await matcher.checkFiles('KNOX', ['src/apple.ts']);
+    expect(unrelated.passed).toBe(true);
+    expect(unrelated.findings).toHaveLength(0);
+
+    const warningOnly = await matcher.checkFiles('KNOX', ['src/cache/store.ts']);
+    expect(warningOnly.passed).toBe(true);
+    expect(warningOnly.findings).toHaveLength(1);
+    expect(warningOnly.findings[0].severity).toBe('warning');
+  });
+
   it('answers architectural questions with grounded citations', async () => {
     const storage = new InMemoryStorageAdapter();
     const engine = new DecisionEngine(storage);

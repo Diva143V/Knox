@@ -1,4 +1,4 @@
-import { normalizePaths } from './text.js';
+import { matchesPathPrefix, normalizePaths } from './text.js';
 import type {
   CreatedJiraIssue,
   DecisionKind,
@@ -89,7 +89,7 @@ export class RosterEngine {
     for (const member of members) {
       let score = member.role === preferredRole ? 5 : 1;
       for (const file of files) {
-        if (member.ownedPaths.some((pattern) => matchesPathPattern(file, pattern))) {
+        if (member.ownedPaths.some((pattern) => matchesPathPrefix(file, pattern))) {
           score += 10;
         }
       }
@@ -142,10 +142,4 @@ export class RosterEngine {
 
     return created;
   }
-}
-
-function matchesPathPattern(filePath: string, pattern: string): boolean {
-  const normalizedFile = filePath.replace(/\\/g, '/');
-  const cleanPattern = pattern.replace(/\*+$/, '');
-  return normalizedFile === cleanPattern || normalizedFile.startsWith(cleanPattern);
 }

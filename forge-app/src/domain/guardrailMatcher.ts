@@ -1,4 +1,4 @@
-import { normalizePaths, tokenize } from './text.js';
+import { matchesPathPrefix, normalizePaths, tokenize } from './text.js';
 import type {
   GuardrailCheckResult,
   GuardrailFinding,
@@ -65,7 +65,7 @@ export class GuardrailMatcher {
 
     const hasBlocker = findings.some((f) => f.severity === 'blocker');
     return {
-      passed: !hasBlocker && findings.length === 0,
+      passed: !hasBlocker,
       findings,
     };
   }
@@ -75,7 +75,7 @@ function findOverlappingFiles(decisionFiles: string[], targetFiles: string[]): s
   const matches: string[] = [];
   for (const target of targetFiles) {
     for (const pattern of decisionFiles) {
-      if (target === pattern || target.startsWith(pattern) || pattern.startsWith(target)) {
+      if (matchesPathPrefix(target, pattern) || matchesPathPrefix(pattern, target)) {
         matches.push(target);
         break;
       }
@@ -105,7 +105,8 @@ function buildReason(
     parts.push(`Matches rejected alternative(s): ${matchedRejected.join('; ')}`);
   }
   if (isOpenDoubt) {
-    parts.push(`Open doubt on ${matchedFiles.join(', ')}: ${decision.summary}`);
+    const scope = matchedFiles.length > 0 ? ` on ${matchedFiles.join(', ')}` : '';
+    parts.push(`Open doubt${scope}: ${decision.summary}`);
   } else if (matchedFiles.length > 0) {
     parts.push(`Active ${decision.kind} covers ${matchedFiles.join(', ')}: ${decision.summary}`);
   }

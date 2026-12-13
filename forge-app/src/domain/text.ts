@@ -1,4 +1,4 @@
-/** Shared pure normalization and tokenization helpers for Knox domain modules. */
+/** Shared pure normalization, tokenization, and path-matching helpers for Knox domain modules. */
 
 export function normalizeList(items?: string[]): string[] {
   if (!items) return [];
@@ -21,4 +21,15 @@ export function tokenize(text: string, minLength = 2): string[] {
     .toLowerCase()
     .split(/[^a-z0-9_./-]+/)
     .filter((token) => token.length >= minLength);
+}
+
+/**
+ * Checks whether `filePath` matches `pattern` on a path-segment boundary
+ * (e.g. `src/app` matches `src/app/index.ts`, not `src/apple.ts`).
+ */
+export function matchesPathPrefix(filePath: string, pattern: string): boolean {
+  const file = filePath.trim().replace(/\\/g, '/').replace(/\/+$/, '');
+  const cleanPattern = pattern.trim().replace(/\\/g, '/').replace(/\*+$/, '').replace(/\/+$/, '');
+  if (!file || !cleanPattern) return false;
+  return file === cleanPattern || file.startsWith(`${cleanPattern}/`);
 }
