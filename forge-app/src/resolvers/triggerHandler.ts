@@ -1,4 +1,3 @@
-import Resolver from '@forge/resolver';
 import { ForgeSqlStorageAdapter } from '../adapters/forgeSqlStorage.js';
 import type { StoragePort } from '../domain/types.js';
 
@@ -10,12 +9,3 @@ export function createLifecycleHandler(storage: StoragePort) {
 }
 
 export const onAppLifecycle = createLifecycleHandler(new ForgeSqlStorageAdapter());
-
-function createEmptyUiResolver(): ReturnType<Resolver['getDefinitions']> {
-  const resolver = new Resolver();
-  resolver.define('health', async () => ({ ok: true, module: 'knox-issue-panel' }));
-  return resolver.getDefinitions();
-}
-
-/** UI Kit resolver wiring placeholder until T-B4 issue panel resolver ships. */
-export const issuePanelHandler = createEmptyUiResolver();

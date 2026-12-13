@@ -1,0 +1,126 @@
+import { describe, expect, it } from 'vitest';
+import { DecisionEngine } from '../domain/decisionEngine.js';
+import { GuardrailMatcher } from '../domain/guardrailMatcher.js';
+import { createIssuePanelHandlers } from '../resolvers/issuePanelResolver.js';
+import { FakeJiraAdapter, InMemoryStorageAdapter } from './fakes.js';
+import { RosterEngine } from '../domain/rosterEngine.js';
+
+function createTestHandlers() {
+  const storage = new InMemoryStorageAdapter();
+  const jira = new FakeJiraAdapter();
+  const decisions = new DecisionEngine(storage);
+  const guardrails = new GuardrailMatcher(storage);
+  const roster = new RosterEngine(storage, jira);
+  return {
+    storage,
+    jira,
+    decisions,
+    roster,
+    handlers: createIssuePanelHandlers({ storage, jira, decisions, guardrails, roster }),
+  };
+}
+
+describe('issuePanelResolver handlers', () => {
+  it('loads linked decisions, open doubts, and guardrail findings for the active issue', async () => {
+    const { decisions, handlers } = createTestHandlers();
+
+    await decisions.recordDecision({
+      projectKey: 'DEMO',
+      issueKey: 'DEMO-10',
+      actor: 'dev',
+      kind: 'decide',
+      summary: 'Keep Forge SQL migrations',
+      rationale: 'Idempotent schema via migrationRunner.',
+      rejectedAlternatives: ['Raw SQL outside storage adapter'],
+      files: ['forge-app/src/adapters/forgeSqlStorage.ts'],
+    });
+
+    const doubt = await decisions.recordDecision({
+      projectKey: 'DEMO',
+      issueKey: 'DEMO-10',
+      actor: 'dev',
+      kind: 'doubt',
+      summary: 'Should install hook call ensureReady?',
+      files: ['forge-app/src/resolvers/triggerHandler.ts'],
+    });
+
+    await decisions.recordDecision({
+      projectKey: 'DEMO',
+      issueKey: 'DEMO-99',
+      actor: 'dev',
+      kind: 'decide',
+      summary: 'Unrelated issue decision',
+    });
+
+    const ctx = await handlers.loadIssueContext({
+      projectKey: 'DEMO',
+      issueKey: 'DEMO-10',
+    });
+
+    expect(ctx.decisions).toHaveLength(2);
+    expect(ctx.openDoubts).toHaveLength(1);
+    expect(ctx.openDoubts[0]?.id).toBe(doubt.id);
+    expect(ctx.guardrails.findings.some((f) => f.decision.kind === 'doubt')).toBe(true);
+  });
+
+  it('resolves an open doubt with a resolution note', async () => {
+    const { decisions, handlers } = createTestHandlers();
+
+    const doubt = await decisions.recordDecision({
+      projectKey: 'DEMO',
+      issueKey: 'DEMO-7',
+      actor: 'dev',
+      kind: 'doubt',
+      summary: 'Need roster fallback assignee?',
+    });
+
+    const resolved = await handlers.resolveDoubt({
+      projectKey: 'DEMO',
+      decisionId: doubt.id,
+      resolutionNote: 'Fallback to reviewer role when no path match.',
+    });
+
+    expect(resolved.isResolved).toBe(true);
+    expect(resolved.resolutionNote).toContain('reviewer role');
+
+    const ctx = await handlers.loadIssueContext({
+      projectKey: 'DEMO',
+      issueKey: 'DEMO-7',
+    });
+    expect(ctx.openDoubts).toHaveLength(0);
+  });
+
+  it('creates and assigns a follow-up ticket from an issue-linked doubt', async () => {
+    const { decisions, jira, roster, handlers } = createTestHandlers();
+
+    await roster.addMember({
+      projectKey: 'DEMO',
+      accountId: 'acc-roster',
+      displayName: 'Dana Resolver',
+      role: 'doubt_resolver',
+      ownedPaths: ['forge-app/src/resolvers'],
+    });
+
+    const doubt = await decisions.recordDecision({
+      projectKey: 'DEMO',
+      issueKey: 'DEMO-42',
+      actor: 'dev',
+      kind: 'doubt',
+      summary: 'Wire issue panel resolver separately?',
+      rationale: 'Avoid shared UI resolver exports.',
+      files: ['forge-app/src/resolvers/issuePanelResolver.ts'],
+    });
+
+    const created = await handlers.createFollowUpTicket({
+      projectKey: 'DEMO',
+      decisionId: doubt.id,
+      issueType: 'Task',
+    });
+
+    expect(created.key).toMatch(/^DEMO-\d+$/);
+    expect(jira.createdIssues).toHaveLength(1);
+    expect(jira.createdIssues[0]?.input.assigneeAccountId).toBe('acc-roster');
+    expect(jira.createdIssues[0]?.input.parentIssueKey).toBe('DEMO-42');
+    expect(jira.createdIssues[0]?.input.sourceDecisionId).toBe(doubt.id);
+  });
+});
