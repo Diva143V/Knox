@@ -23,7 +23,7 @@ describe('RosterEngine & Jira ticket creation', () => {
     ];
 
     const roster = new RosterEngine(storage, jira);
-    const searchHits = await roster.searchJiraUsers('KNOX', 'priya');
+    const searchHits = await jira.searchAssignableUsers('KNOX', 'priya');
     expect(searchHits.map((u) => u.accountId)).toEqual(['acc-storage']);
 
     await roster.addMember({

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { normalizeList, normalizePaths, tokenize } from './text.js';
 import type {
   AskResult,
+  ConfluencePort,
   DecisionFilter,
   DecisionRelation,
   KnoxDecision,
@@ -9,6 +10,11 @@ import type {
   StoragePort,
   TraceResult,
 } from './types.js';
+
+export interface SeedDemoResult {
+  seededCount: number;
+  alreadySeeded: boolean;
+}
 
 /**
  * Deep module managing Knox decisions, doubts, supersession, causal lineage,
@@ -164,6 +170,135 @@ export class DecisionEngine {
       citations: ranked,
     };
   }
+
+  /** Imports a Confluence ADR page, extracting Decision/Rationale/Rejected sections. */
+  async importConfluenceAdr(
+    projectKey: string,
+    pageId: string,
+    actor: string,
+    confluence: ConfluencePort,
+  ): Promise<KnoxDecision> {
+    const page = await confluence.getPage(pageId);
+    const parsed = parseAdrSections(page.bodyText);
+
+    return this.recordDecision({
+      projectKey,
+      actor,
+      kind: 'decide',
+      summary: `ADR: ${page.title}`,
+      rationale: parsed.rationale || `Imported from Confluence page ${page.id}`,
+      rejectedAlternatives: parsed.rejectedAlternatives,
+      tags: ['adr', 'confluence'],
+      confluencePageId: page.id,
+    });
+  }
+
+  /** Idempotently populates a 6-node Decision Intelligence graph for live demos. */
+  async seedDemoProject(projectKey: string): Promise<SeedDemoResult> {
+    await this.storage.ensureReady();
+    const existing = await this.storage.listDecisions({ projectKey, limit: 1 });
+    if (existing.length > 0) {
+      return { seededCount: 0, alreadySeeded: true };
+    }
+
+    const d1 = await this.recordDecision({
+      projectKey,
+      actor: 'architect',
+      kind: 'decide',
+      summary: 'Run 100% Forge-Hosted with Forge SQL for Decision Graph',
+      rationale:
+        'Keeps all customer data inside Atlassian ("Runs on Atlassian") and avoids external server ops during judging.',
+      rejectedAlternatives: ['Forge Remote external server', 'Store entire graph in single 240 KiB KVS blob'],
+      files: ['forge-app/src/adapters/forgeSqlStorage.ts', 'forge-app/manifest.yml'],
+      tags: ['architecture', 'forge-sql'],
+    });
+
+    const d2 = await this.recordDecision({
+      projectKey,
+      actor: 'architect',
+      kind: 'guardrail',
+      summary: 'Contain all @forge/sql queries inside ForgeSqlStorageAdapter',
+      rationale: 'Preserves a swappable StoragePort seam for fast Vitest unit tests without Forge runtime.',
+      rejectedAlternatives: ['Raw SQL outside storage', 'Inline sql.prepare calls in UI resolvers'],
+      files: ['forge-app/src/adapters/forgeSqlStorage.ts', 'forge-app/src/domain/types.ts'],
+      tags: ['guardrail', 'seams'],
+      relatedToId: d1.id,
+      relationType: 'implements',
+    });
+
+    const d3 = await this.recordDecision({
+      projectKey,
+      actor: 'security-lead',
+      kind: 'guardrail',
+      summary: 'Use api.asUser() for Jira issue creation and user search',
+      rationale: 'Respects invoking user permissions and attributes created tickets to the real developer.',
+      rejectedAlternatives: ['Use api.asApp() for user-triggered ticket creation'],
+      files: ['forge-app/src/adapters/forgeJiraAdapter.ts'],
+      tags: ['jira', 'security'],
+      relatedToId: d1.id,
+      relationType: 'depends_on',
+    });
+
+    await this.recordDecision({
+      projectKey,
+      actor: 'rovo-mcp',
+      kind: 'doubt',
+      summary: 'Verify Jira Cloud 429 retry backoff on bulk follow-up ticket creation',
+      rationale: 'Multiple guardrail findings created concurrently could trigger Jira REST rate limits.',
+      rejectedAlternatives: ['Silently drop failed issue creation requests'],
+      files: ['forge-app/src/adapters/forgeJiraAdapter.ts'],
+      tags: ['jira', 'resilience'],
+      relatedToId: d3.id,
+      relationType: 'relates_to',
+    });
+
+    await this.recordDecision({
+      projectKey,
+      actor: 'knox-bot',
+      kind: 'doubt',
+      summary: 'Confirm manual edge cleanup when deleting decisions in Forge SQL',
+      rationale: 'Forge SQL omits ON DELETE CASCADE so storage must clean up child knox_relations rows.',
+      files: ['forge-app/src/adapters/forgeSqlStorage.ts'],
+      tags: ['forge-sql', 'integrity'],
+      relatedToId: d2.id,
+      relationType: 'relates_to',
+    });
+
+    await this.recordDecision({
+      projectKey,
+      actor: 'dev-lead',
+      kind: 'decide',
+      summary: 'Expose unified action handlers to both rovo:agent and rovo:mcp',
+      rationale: 'Avoids drift between in-Jira Rovo chat and external IDE MCP clients.',
+      rejectedAlternatives: ['Maintain separate MCP and Rovo handler implementations'],
+      files: ['forge-app/src/actions/index.ts', 'forge-app/manifest.yml'],
+      tags: ['rovo', 'mcp'],
+      relatedToId: d1.id,
+      relationType: 'implements',
+    });
+
+    return { seededCount: 6, alreadySeeded: false };
+  }
+}
+
+function parseAdrSections(bodyText: string): {
+  rationale: string;
+  rejectedAlternatives: string[];
+} {
+  const rationaleMatch = bodyText.match(
+    /(?:^|\n)(?:Decision|Rationale|Context)\s*:?\s*\n?([\s\S]*?)(?=\n(?:Rejected Alternatives|Consequences|Alternatives)\b|$)/i,
+  );
+  const rejectedMatch = bodyText.match(
+    /(?:^|\n)(?:Rejected Alternatives|Alternatives)\s*:?\s*\n?([\s\S]*?)(?=\n(?:Consequences|Decision|Rationale)\b|$)/i,
+  );
+
+  const rationale = (rationaleMatch?.[1] ?? bodyText).trim().slice(0, 1500);
+  const rejectedAlternatives = (rejectedMatch?.[1] ?? '')
+    .split('\n')
+    .map((line) => line.replace(/^[-*•]\s*/, '').trim())
+    .filter(Boolean);
+
+  return { rationale, rejectedAlternatives };
 }
 
 function scoreRelevance(decision: KnoxDecision, terms: string[]): number {

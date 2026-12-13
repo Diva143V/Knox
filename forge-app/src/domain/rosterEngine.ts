@@ -3,7 +3,6 @@ import type {
   CreatedJiraIssue,
   DecisionKind,
   JiraPort,
-  JiraUserSummary,
   RosterMember,
   RosterRole,
   StoragePort,
@@ -35,10 +34,6 @@ export class RosterEngine {
     private readonly storage: StoragePort,
     private readonly jira: JiraPort,
   ) {}
-
-  async searchJiraUsers(projectKey: string, query: string): Promise<JiraUserSummary[]> {
-    return this.jira.searchAssignableUsers(projectKey, query);
-  }
 
   async addMember(input: AddRosterMemberInput): Promise<RosterMember> {
     await this.storage.ensureReady();

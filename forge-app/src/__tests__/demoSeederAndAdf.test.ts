@@ -1,11 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { FakeConfluenceAdapter, InMemoryStorageAdapter } from './fakes.js';
 import { DecisionEngine } from '../domain/decisionEngine.js';
-import { importConfluenceAdr, seedDemoProject } from '../domain/demoSeeder.js';
 import { buildIssueAdfDescription } from '../adapters/forgeJiraAdapter.js';
 
 describe('Confluence ADR import, demo seeder & Jira ADF builder', () => {
-  it('imports a Confluence ADR page into Knox decisions', async () => {
+  it('imports a Confluence ADR page and extracts rationale and rejected alternatives', async () => {
     const storage = new InMemoryStorageAdapter();
     const confluence = new FakeConfluenceAdapter();
     const decisions = new DecisionEngine(storage);
@@ -14,19 +13,31 @@ describe('Confluence ADR import, demo seeder & Jira ADF builder', () => {
       id: '98765',
       title: 'ADR-004: Adopt Forge SQL',
       spaceId: 'ENG',
-      bodyText: 'We chose Forge SQL to store relational decision graphs.',
+      bodyText: [
+        'Decision',
+        'We chose Forge SQL to store relational decision graphs.',
+        'Rejected Alternatives',
+        '- Store entire graph in KVS blobs',
+        '- Use Forge Remote external DB',
+      ].join('\n'),
     });
 
-    const imported = await importConfluenceAdr(
+    const imported = await decisions.importConfluenceAdr(
       'KNOX',
       '98765',
       'architect',
       confluence,
-      decisions,
     );
 
     expect(imported.summary).toBe('ADR: ADR-004: Adopt Forge SQL');
     expect(imported.confluencePageId).toBe('98765');
+    expect(imported.rationale).toBe(
+      'We chose Forge SQL to store relational decision graphs.',
+    );
+    expect(imported.rejectedAlternatives).toEqual([
+      'Store entire graph in KVS blobs',
+      'Use Forge Remote external DB',
+    ]);
     expect(imported.tags).toContain('adr');
   });
 
@@ -34,10 +45,10 @@ describe('Confluence ADR import, demo seeder & Jira ADF builder', () => {
     const storage = new InMemoryStorageAdapter();
     const decisions = new DecisionEngine(storage);
 
-    const first = await seedDemoProject('KNOX', storage, decisions);
+    const first = await decisions.seedDemoProject('KNOX');
     expect(first).toEqual({ seededCount: 6, alreadySeeded: false });
 
-    const second = await seedDemoProject('KNOX', storage, decisions);
+    const second = await decisions.seedDemoProject('KNOX');
     expect(second).toEqual({ seededCount: 0, alreadySeeded: true });
 
     const all = await storage.listDecisions({ projectKey: 'KNOX' });
