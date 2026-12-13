@@ -527,7 +527,7 @@ mod tests {
     #[test]
     fn test_parse_tool_arguments() {
         let args = json!({
-            "Path": "\"d:\\\\Knox\\\\src\\\\parser.rs\"",
+            "Path": "src/parser.rs",
             "Target": "fn parse()",
             "Replacement": "fn parse()\nfn parse_stream()"
         });

@@ -332,52 +332,26 @@ pub fn cmd_hook_record_commit(
     }
 
     // 6. Resolve project scope
-    let project_id = Some(crate::storage::sessions::resolve_or_create_project(
-        db,
-        project_path,
-    )?);
+    let project_id = Some(crate::git::resolve_or_create_project(db, project_path)?);
 
     // 7. Check if a recent staged human edit action exists to enhance
     // rather than duplicating the record
-    let conn = db.conn();
     let cutoff_ms = chrono::Utc::now().timestamp_millis() - 15 * 60 * 1000;
-    let proj_str = project_id.as_ref().map(|p| p.as_str());
 
-    let recent_staged_id: Option<String> = conn
-        .query_row(
-            "SELECT a.id FROM actions a
-             WHERE a.actor = 'human'
-               AND (?1 IS NULL OR a.project_id = ?1)
-               AND a.id IN (SELECT at.action_id FROM action_tags at WHERE at.tag = 'staged')
-               AND a.timestamp_ms > ?2
-             ORDER BY a.timestamp_ms DESC LIMIT 1",
-            rusqlite::params![proj_str, cutoff_ms],
-            |row| row.get(0),
-        )
-        .ok();
-
-    if let Some(existing_id) = recent_staged_id {
-        conn.execute(
-            "UPDATE actions
-             SET summary = ?1,
-                 rationale = COALESCE(?2, rationale),
-                 commit_sha = COALESCE(?3, commit_sha)
-             WHERE id = ?4",
-            rusqlite::params![subject, body, commit_sha, existing_id],
+    if let Some(existing_id) = crate::storage::hook::find_recent_staged_human_action(
+        db,
+        project_id.as_ref(),
+        cutoff_ms,
+    )? {
+        crate::storage::hook::enhance_staged_commit_action(
+            db,
+            &existing_id,
+            subject,
+            body.as_deref(),
+            commit_sha.as_deref(),
+            &files,
         )?;
-
-        conn.execute(
-            "INSERT OR IGNORE INTO action_tags (action_id, tag) VALUES (?1, 'commit')",
-            rusqlite::params![existing_id],
-        )?;
-        for file in &files {
-            conn.execute(
-                "INSERT OR IGNORE INTO action_files (action_id, file_path) VALUES (?1, ?2)",
-                rusqlite::params![existing_id, file],
-            )?;
-        }
-
-        return Ok(Some(crate::core::ids::ActionId::from(existing_id)));
+        return Ok(Some(existing_id));
     }
 
     let action_id = crate::core::ids::ActionId::new();

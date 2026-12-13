@@ -89,7 +89,7 @@ pub fn handle_ask(args: AskArgs, db: &KnoxDb) -> anyhow::Result<()> {
     let project_arg = match args.project {
         Some(p) => Some(p),
         None => {
-            if let Ok(Some(proj)) = crate::storage::sessions::resolve_project_identifier(db, ".") {
+            if let Ok(Some(proj)) = crate::git::resolve_project_identifier(db, ".") {
                 Some(proj)
             } else {
                 None

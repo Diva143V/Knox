@@ -18,7 +18,8 @@ use knox::core::types::Project;
 use knox::git::normalize_remote_url;
 use knox::storage::db::KnoxDb;
 use knox::storage::nodes::insert_project;
-use knox::storage::sessions::{resolve_project_identifier, start_session};
+use knox::git::resolve_project_identifier;
+use knox::storage::sessions::start_session;
 
 /// Helper to write a mock `.git/config` with the given remote URL.
 fn setup_git_repo_with_remote(repo_path: &Path, remote_url: &str) {
@@ -137,8 +138,9 @@ fn test_e1_migrations_backfill_remote_from_git_config() {
     )
     .unwrap();
 
-    // 2. Run migrations (which applies v9 and backfills remote)
+    // 2. Run migrations (applies v9 schema) then Git remote backfill (as KnoxDb::open does)
     knox::storage::migrations::run_migrations(&conn).unwrap();
+    knox::git::backfill_project_remotes(&conn).unwrap();
 
     // 3. Verify projects.remote was backfilled from .git/config
     let updated_remote: Option<String> = conn

@@ -552,16 +552,8 @@ pub fn cmd_metrics(
     // 384 dimensions * 4 bytes per f32 = 1,536 bytes per vector
     let vector_scan_memory_mb = (vector_count as f64 * 384.0 * 4.0) / (1024.0 * 1024.0);
 
-    let semantic_latencies: Vec<i64> = db
-        .conn()
-        .prepare(
-            "SELECT latency_ms FROM query_log WHERE tool = 'knox_ask' AND (?1 IS NULL OR project_id = ?1) ORDER BY latency_ms ASC",
-        )
-        .and_then(|mut s| {
-            let rows = s.query_map(rusqlite::params![project], |r| r.get(0))?;
-            rows.collect::<Result<Vec<i64>, _>>()
-        })
-        .unwrap_or_default();
+    let semantic_latencies =
+        crate::storage::list_ask_query_latencies_ms(db, project).unwrap_or_default();
 
     let semantic_latency_p95_ms = if semantic_latencies.is_empty() {
         None

@@ -2,7 +2,6 @@
 
 use knox::commands::migrate::migration_consolidate;
 use knox::core::config::{DEFAULT_DB_FILENAME, detect_project_db};
-use knox::rusqlite::{self, Connection};
 use knox::storage::db::{KnoxDb, StorageStats};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -206,17 +205,7 @@ pub async fn scan_stray_databases(state: State<'_, AppState>) -> Result<Vec<Stra
                 .unwrap_or_else(|| std::fs::canonicalize(&kg_path).unwrap_or_else(|_| kg_path.clone()));
 
             let paths: Vec<String> = global_db
-                .with_conn(|conn| {
-                    let mut stmt = conn
-                        .prepare("SELECT DISTINCT path FROM projects WHERE path IS NOT NULL AND path != ''")
-                        .map_err(knox::core::error::KnoxError::Database)?;
-                    let rows = stmt
-                        .query_map([], |r| r.get::<_, String>(0))
-                        .map_err(knox::core::error::KnoxError::Database)?
-                        .filter_map(|res| res.ok())
-                        .collect();
-                    Ok(rows)
-                })
+                .list_distinct_project_paths()
                 .map_err(|e| e.to_string())?;
 
             (canonical, paths)
@@ -230,15 +219,8 @@ pub async fn scan_stray_databases(state: State<'_, AppState>) -> Result<Vec<Stra
                     continue;
                 }
                 // Count actions in the stray db
-                let action_count = match Connection::open_with_flags(
-                    &candidate,
-                    rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-                ) {
-                    Ok(conn) => conn
-                        .query_row("SELECT COUNT(*) FROM actions", [], |r| r.get::<_, usize>(0))
-                        .unwrap_or(0),
-                    Err(_) => 0,
-                };
+                let action_count =
+                    KnoxDb::count_actions_at_path(&candidate).unwrap_or(0);
                 strays.push(StrayDatabaseDto {
                     project_path: proj_path_str,
                     db_path: candidate.display().to_string(),
@@ -295,8 +277,7 @@ pub async fn relocate_database(
         let old_path = cfg.kg_path.clone();
         if old_path.exists() && old_path != new_path && !new_path.exists() {
             let new_path_str = new_path.to_string_lossy().replace('\\', "/");
-            db.conn()
-                .execute("VACUUM INTO ?1", rusqlite::params![new_path_str])
+            db.vacuum_into(&new_path_str)
                 .map_err(|e| format!("Failed to copy database: {e}"))?;
         }
 

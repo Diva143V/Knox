@@ -8,17 +8,25 @@ use std::time::Duration;
 use super::db::KnoxDb;
 use crate::core::error::{KnoxError, KnoxResult};
 use crate::core::ids::{ProjectId, SessionId};
+use crate::core::remote::normalize_remote_url;
 use crate::core::types::{Project, Session};
 
 /// Resolves a project identifier (id, canonical path, or unique display name)
 /// to a project id without ever guessing between two projects that share a name.
-pub fn resolve_project_identifier(db: &KnoxDb, identifier: &str) -> KnoxResult<Option<String>> {
-    resolve_project_identifier_conn(db.conn(), identifier)
+///
+/// Pass `remote_hint` when the identifier is a local repo path (from Git remote detection).
+pub fn resolve_project_identifier(
+    db: &KnoxDb,
+    identifier: &str,
+    remote_hint: Option<&str>,
+) -> KnoxResult<Option<String>> {
+    resolve_project_identifier_conn(db.conn(), identifier, remote_hint)
 }
 
 fn resolve_project_identifier_conn(
     conn: &rusqlite::Connection,
     identifier: &str,
+    remote_hint: Option<&str>,
 ) -> KnoxResult<Option<String>> {
     let identifier = identifier.trim();
     if identifier.is_empty() {
@@ -43,20 +51,21 @@ fn resolve_project_identifier_conn(
         return Ok(by_id);
     }
 
-    // 2. Remote URL (normalized): matches when clean_path is a remote URL or a repo path with a remote.
-    let maybe_remote = crate::git::normalize_remote_url(clean_path).or_else(|| {
-        let p = std::path::Path::new(clean_path);
-        if p.exists() {
-            crate::git::detect_remote(p)
-        } else {
-            None
+    // 2. Remote URL (normalized identifier or caller-provided Git remote hint).
+    let mut remote_candidates: Vec<String> = Vec::new();
+    if let Some(normalized) = normalize_remote_url(clean_path) {
+        remote_candidates.push(normalized);
+    }
+    if let Some(hint) = remote_hint {
+        if !remote_candidates.iter().any(|r| r == hint) {
+            remote_candidates.push(hint.to_string());
         }
-    });
-
-    if let Some(ref remote) = maybe_remote {
-        let mut stmt = conn.prepare("SELECT id FROM projects WHERE remote = ?1 ORDER BY created_at ASC")?;
+    }
+    for remote in remote_candidates {
+        let mut stmt =
+            conn.prepare("SELECT id FROM projects WHERE remote = ?1 ORDER BY created_at ASC")?;
         let matches = stmt
-            .query_map(params![remote], |r| r.get::<_, String>(0))?
+            .query_map(params![remote.as_str()], |r| r.get::<_, String>(0))?
             .collect::<Result<Vec<_>, _>>()?;
         if let Some(first) = matches.into_iter().next() {
             return Ok(Some(first));
@@ -141,8 +150,9 @@ fn resolve_project_id(
     conn: &rusqlite::Connection,
     proj_identifier: &str,
     started_at: DateTime<Utc>,
+    remote_hint: Option<&str>,
 ) -> KnoxResult<String> {
-    if let Some(existing) = resolve_project_identifier_conn(conn, proj_identifier)? {
+    if let Some(existing) = resolve_project_identifier_conn(conn, proj_identifier, remote_hint)? {
         return Ok(existing);
     }
 
@@ -171,14 +181,7 @@ fn resolve_project_id(
         None
     };
 
-    let remote = crate::git::normalize_remote_url(clean_path).or_else(|| {
-        let p = std::path::Path::new(clean_path);
-        if p.exists() {
-            crate::git::detect_remote(p)
-        } else {
-            None
-        }
-    });
+    let remote = normalize_remote_url(clean_path).or_else(|| remote_hint.map(str::to_string));
 
     let name = std::path::Path::new(clean_path)
         .file_name()
@@ -214,14 +217,20 @@ fn resolve_project_id(
 
 /// Resolves the project identifier for the given project path, creating and persisting
 /// a new project record in the database if one does not already exist.
-pub fn resolve_or_create_project(
+pub fn resolve_or_create_project_with_remote(
     db: &KnoxDb,
     project_path: &Path,
+    remote_hint: Option<&str>,
 ) -> KnoxResult<ProjectId> {
     let canonical = project_path
         .canonicalize()
         .unwrap_or_else(|_| project_path.to_path_buf());
-    let id_str = resolve_project_id(db.conn(), &canonical.to_string_lossy(), Utc::now())?;
+    let id_str = resolve_project_id(
+        db.conn(),
+        &canonical.to_string_lossy(),
+        Utc::now(),
+        remote_hint,
+    )?;
     Ok(ProjectId::from(id_str))
 }
 
@@ -258,7 +267,13 @@ pub fn start_session(db: &KnoxDb, actor: &str, project: Option<&str>) -> KnoxRes
     let started_at = Utc::now();
 
     let resolved_project_id = if let Some(proj_identifier) = project {
-        Some(resolve_project_id(conn, proj_identifier, started_at)?)
+        let remote_hint = normalize_remote_url(proj_identifier);
+        Some(resolve_project_id(
+            conn,
+            proj_identifier,
+            started_at,
+            remote_hint.as_deref(),
+        )?)
     } else {
         None
     };
@@ -296,7 +311,10 @@ pub fn find_open_session(
     project: Option<&str>,
 ) -> KnoxResult<Option<Session>> {
     let project_id = project
-        .map(|identifier| resolve_project_identifier(db, identifier))
+        .map(|identifier| {
+            let hint = normalize_remote_url(identifier);
+            resolve_project_identifier(db, identifier, hint.as_deref())
+        })
         .transpose()?
         .flatten();
     let conn = db.conn();

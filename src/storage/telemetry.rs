@@ -71,7 +71,11 @@ pub struct QueryTelemetryStats {
 pub fn get_query_log_stats(db: &KnoxDb, project_id: Option<&str>) -> KnoxResult<QueryTelemetryStats> {
     let conn = db.conn();
     let resolved_id = project_id.and_then(|p| {
-        crate::storage::sessions::resolve_project_identifier(db, p)
+        crate::storage::sessions::resolve_project_identifier(
+            db,
+            p,
+            crate::core::remote::normalize_remote_url(p).as_deref(),
+        )
             .ok()
             .flatten()
     });
@@ -113,7 +117,11 @@ pub fn get_query_log_stats(db: &KnoxDb, project_id: Option<&str>) -> KnoxResult<
 pub fn get_query_latencies(db: &KnoxDb, project_id: Option<&str>) -> KnoxResult<Vec<i64>> {
     let conn = db.conn();
     let resolved_id = project_id.and_then(|p| {
-        crate::storage::sessions::resolve_project_identifier(db, p)
+        crate::storage::sessions::resolve_project_identifier(
+            db,
+            p,
+            crate::core::remote::normalize_remote_url(p).as_deref(),
+        )
             .ok()
             .flatten()
     });
@@ -132,6 +140,16 @@ pub fn get_query_latencies(db: &KnoxDb, project_id: Option<&str>) -> KnoxResult<
     Ok(latencies)
 }
 
+/// Latencies for `knox_ask` tool invocations, sorted ascending.
+pub fn list_ask_query_latencies_ms(db: &KnoxDb, project: Option<&str>) -> KnoxResult<Vec<i64>> {
+    let conn = db.conn();
+    let mut stmt = conn.prepare(
+        "SELECT latency_ms FROM query_log WHERE tool = 'knox_ask' AND (?1 IS NULL OR project_id = ?1) ORDER BY latency_ms ASC",
+    )?;
+    let rows = stmt.query_map(params![project], |r| r.get(0))?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+}
+
 /// Returns `(successful_queries_count, total_tokens_successful)`.
 pub fn get_successful_query_token_stats(
     db: &KnoxDb,
@@ -139,7 +157,11 @@ pub fn get_successful_query_token_stats(
 ) -> KnoxResult<(usize, usize)> {
     let conn = db.conn();
     let resolved_id = project_id.and_then(|p| {
-        crate::storage::sessions::resolve_project_identifier(db, p)
+        crate::storage::sessions::resolve_project_identifier(
+            db,
+            p,
+            crate::core::remote::normalize_remote_url(p).as_deref(),
+        )
             .ok()
             .flatten()
     });
@@ -163,7 +185,11 @@ pub fn get_action_duplicate_stats(
 ) -> KnoxResult<(usize, usize)> {
     let conn = db.conn();
     let resolved_id = project_id.and_then(|p| {
-        crate::storage::sessions::resolve_project_identifier(db, p)
+        crate::storage::sessions::resolve_project_identifier(
+            db,
+            p,
+            crate::core::remote::normalize_remote_url(p).as_deref(),
+        )
             .ok()
             .flatten()
     });
@@ -251,7 +277,11 @@ pub fn determine_empty_reason(
         }
 
         // Check if project is recognized (exists in `projects` table or has any action)
-        let resolved_id = crate::storage::sessions::resolve_project_identifier(db, clean_proj)
+        let resolved_id = crate::storage::sessions::resolve_project_identifier(
+            db,
+            clean_proj,
+            crate::core::remote::normalize_remote_url(clean_proj).as_deref(),
+        )
             .ok()
             .flatten();
 

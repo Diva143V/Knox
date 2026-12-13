@@ -664,29 +664,6 @@ fn apply_v9(conn: &Connection) -> KnoxResult<()> {
     }
 
     conn.execute_batch(V9_SCHEMA_SQL)?;
-
-    // Backfill projects.remote from .git/config for existing projects with NULL remote
-    let mut stmt = conn.prepare("SELECT id, path FROM projects WHERE remote IS NULL")?;
-    let rows = stmt
-        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
-        .collect::<Result<Vec<_>, _>>()?;
-
-    for (proj_id, proj_path) in rows {
-        let clean_path = proj_path
-            .strip_prefix(r"\\?\")
-            .unwrap_or(&proj_path)
-            .trim_end_matches(['\\', '/']);
-        let p = std::path::Path::new(clean_path);
-        if p.exists() {
-            if let Some(normalized_remote) = crate::git::detect_remote(p) {
-                conn.execute(
-                    "UPDATE projects SET remote = ?1 WHERE id = ?2",
-                    rusqlite::params![normalized_remote, proj_id],
-                )?;
-            }
-        }
-    }
-
     Ok(())
 }
 

@@ -5,7 +5,7 @@ use knox::core::ids::{ActionId, ProjectId};
 use knox::core::types::KnoxAction;
 use knox::storage::db::KnoxDb;
 use knox::storage::nodes::{insert_action, resolve_doubt as db_resolve_doubt};
-use knox::storage::sessions::resolve_project_identifier;
+use knox::git::resolve_project_identifier;
 use tauri::State;
 
 use crate::AppState;

@@ -98,6 +98,20 @@ pub fn get_embedding(db: &KnoxDb, action_id: &ActionId) -> KnoxResult<Option<Vec
     }
 }
 
+/// Returns the raw embedding blob for an action, if present.
+pub fn get_embedding_blob_conn(
+    conn: &rusqlite::Connection,
+    action_id: &ActionId,
+) -> KnoxResult<Option<Vec<u8>>> {
+    let mut stmt = conn.prepare("SELECT vector FROM embeddings WHERE action_id = ?1")?;
+    let mut rows = stmt.query(params![action_id.as_str()])?;
+    if let Some(row) = rows.next()? {
+        Ok(Some(row.get(0)?))
+    } else {
+        Ok(None)
+    }
+}
+
 /// Retrieves multiple embeddings in chunks for high-throughput batch operations.
 pub fn get_embeddings_batch(
     db: &KnoxDb,

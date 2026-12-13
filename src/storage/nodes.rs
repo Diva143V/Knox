@@ -5,7 +5,7 @@ use rusqlite::params;
 
 use super::db::KnoxDb;
 use crate::core::error::KnoxResult;
-use crate::core::ids::{ActionId, ProjectId, SessionId};
+use crate::core::ids::{ActionId, ProjectId};
 use crate::core::types::{
     ActionDelta, ActionRelation, DeltaChangeType, DeltaSummary, KnoxAction, Project, RelationType,
     UpdateActionParams,
@@ -236,136 +236,23 @@ fn insert_action_relations_and_symbols(
     Ok(())
 }
 
-/// Fetches associated files and tags for an action ID.
-fn fetch_action_files_and_tags(
-    conn: &rusqlite::Connection,
-    id: &ActionId,
-) -> KnoxResult<(Vec<String>, Vec<String>)> {
-    let mut file_stmt = conn.prepare_cached(
-        "SELECT file_path FROM action_files WHERE action_id = ?1 ORDER BY file_path",
-    )?;
-    let files = file_stmt
-        .query_map(params![id.as_str()], |r| r.get::<_, String>(0))?
-        .collect::<Result<Vec<String>, _>>()?;
-
-    let mut tag_stmt =
-        conn.prepare_cached("SELECT tag FROM action_tags WHERE action_id = ?1 ORDER BY tag")?;
-    let tags = tag_stmt
-        .query_map(params![id.as_str()], |r| r.get::<_, String>(0))?
-        .collect::<Result<Vec<String>, _>>()?;
-
-    Ok((files, tags))
-}
-
-/// Fetches associated relations and symbols for an action ID.
-fn fetch_action_relations_and_symbols(
-    conn: &rusqlite::Connection,
-    id: &ActionId,
-) -> KnoxResult<(Vec<ActionRelation>, Vec<String>)> {
-    let mut rel_stmt = conn.prepare_cached(
-        "SELECT to_action_id, relation_type FROM action_relations WHERE from_action_id = ?1 ORDER BY to_action_id",
-    )?;
-    let relations = rel_stmt
-        .query_map(params![id.as_str()], |r| {
-            let target_str: String = r.get(0)?;
-            let rel_type_str: String = r.get(1)?;
-            let rel_type = rel_type_str
-                .parse::<RelationType>()
-                .unwrap_or(RelationType::RelatesTo);
-            Ok(ActionRelation {
-                target_id: ActionId::from(target_str),
-                relation_type: rel_type,
-            })
-        })?
-        .collect::<Result<Vec<ActionRelation>, _>>()?;
-
-    let mut sym_stmt = conn
-        .prepare_cached("SELECT symbol FROM action_symbols WHERE action_id = ?1 ORDER BY symbol")?;
-    let symbols = sym_stmt
-        .query_map(params![id.as_str()], |r| r.get::<_, String>(0))?
-        .collect::<Result<Vec<String>, _>>()?;
-
-    Ok((relations, symbols))
-}
-
 /// Retrieves an action by its unique identifier, including associated files, tags, relations, symbols, commit SHA, and delta summary.
 pub fn get_action(db: &KnoxDb, id: &ActionId) -> KnoxResult<Option<KnoxAction>> {
+    let actions = super::queries::get_actions_by_ids(db, std::slice::from_ref(id))?;
+    Ok(actions.into_iter().next())
+}
+
+/// Active guardrail patterns for an action, or an empty list when only `rejected_alternatives` apply.
+pub fn get_guardrail_patterns(db: &KnoxDb, action_id: &ActionId) -> KnoxResult<Vec<String>> {
     let conn = db.conn();
-
     let mut stmt = conn.prepare(
-        "SELECT id, actor, action_type, summary, confidence, timestamp,
-                session_id, parent_action_id, superseded_by, is_current,
-                rationale, context_summary, rejected_alternatives,
-                significance, is_resolved, resolution_note, commit_sha, project_id,
-                dedupe_key, seen_count
-         FROM actions WHERE id = ?1",
+        "SELECT pattern FROM guardrail_rules
+         WHERE action_id = ?1 AND active = 1
+         ORDER BY id",
     )?;
-
-    let mut rows = stmt.query(params![id.as_str()])?;
-    if let Some(row) = rows.next()? {
-        let action_id = ActionId::from(row.get::<_, String>(0)?);
-        let actor: String = row.get(1)?;
-        let action_type: String = row.get(2)?;
-        let summary: String = row.get(3)?;
-        let confidence: Option<f64> = row.get(4)?;
-        let timestamp_str: String = row.get(5)?;
-        let session_id: Option<String> = row.get(6)?;
-        let parent_action_id: Option<String> = row.get(7)?;
-        let superseded_by: Option<String> = row.get(8)?;
-        let is_current_int: i32 = row.get(9)?;
-        let rationale: Option<String> = row.get(10)?;
-        let context_summary: Option<String> = row.get(11)?;
-        let rejected_str: Option<String> = row.get(12)?;
-        let significance: Option<String> = row.get(13)?;
-        let is_resolved_int: Option<i32> = row.get(14)?;
-        let resolution_note: Option<String> = row.get(15)?;
-        let commit_sha: Option<String> = row.get(16)?;
-        let project_id: Option<String> = row.get(17)?;
-        let dedupe_key: Option<String> = row.get(18)?;
-        let seen_count: i64 = row.get(19)?;
-
-        let timestamp = DateTime::parse_from_rfc3339(&timestamp_str)
-            .map(|dt| dt.with_timezone(&Utc))
-            .unwrap_or_else(|_| Utc::now());
-
-        let (files, tags) = fetch_action_files_and_tags(conn, id)?;
-        let (relations, symbols) = fetch_action_relations_and_symbols(conn, id)?;
-        let delta_summary = fetch_action_delta_summary(conn, id)?;
-
-        let rejected_alternatives = rejected_str
-            .and_then(|s| serde_json::from_str::<Vec<String>>(&s).ok())
-            .unwrap_or_default();
-
-        Ok(Some(KnoxAction {
-            id: action_id,
-            actor,
-            action_type,
-            summary,
-            files,
-            tags,
-            confidence,
-            timestamp,
-            session_id: session_id.map(SessionId::from),
-            project_id: project_id.map(ProjectId::from),
-            parent_action_id: parent_action_id.map(ActionId::from),
-            supersedes: None,
-            is_current: is_current_int == 1 && superseded_by.is_none(),
-            relations,
-            symbols,
-            rationale,
-            rejected_alternatives,
-            context_summary,
-            significance: significance.or_else(|| Some("major".to_string())),
-            is_resolved: is_resolved_int.map(|v| v == 1),
-            resolution_note,
-            commit_sha,
-            delta_summary,
-            dedupe_key,
-            seen_count: seen_count.max(1) as u32,
-        }))
-    } else {
-        Ok(None)
-    }
+    stmt.query_map(params![action_id.as_str()], |row| row.get(0))?
+        .collect::<Result<Vec<String>, _>>()
+        .map_err(Into::into)
 }
 
 /// Marks an existing action as superseded by a newer action.

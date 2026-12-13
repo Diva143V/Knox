@@ -80,14 +80,8 @@ pub fn cmd_handoff(db: &KnoxDb, params: Value) -> KnoxResult<Value> {
         },
     );
 
-    let contradiction_count: usize = db
-        .conn()
-        .query_row(
-            "SELECT COUNT(*) FROM edges WHERE edge_type = 'contradicts' AND from_action_id IN (SELECT id FROM actions WHERE session_id = ?1)",
-            rusqlite::params![session_id],
-            |row| row.get(0),
-        )
-        .unwrap_or(0);
+    let contradiction_count =
+        crate::storage::handoff::count_session_contradictions(db, session_id).unwrap_or(0);
 
     let mut response = json!({
         "status": "closed",

@@ -1,10 +1,11 @@
 //! Core shared types, error definitions, identifiers, and configuration for Knox.
 
-pub mod config;
 pub mod budget;
+pub mod config;
 pub mod error;
 pub mod guardrails;
 pub mod ids;
+pub mod remote;
 pub mod types;
 
 pub use config::{

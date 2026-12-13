@@ -14,7 +14,7 @@ use crate::models::traits::AskRequest;
 use crate::retrieval::rank::rank_actions_hybrid;
 use crate::storage::db::KnoxDb;
 use crate::storage::queries::query_actions;
-use crate::storage::sessions::resolve_project_identifier;
+use crate::git::resolve_project_identifier;
 
 #[derive(Debug, Deserialize)]
 pub struct AskParams {

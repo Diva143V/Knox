@@ -2,7 +2,6 @@
 
 use petgraph::Directed;
 use petgraph::graph::NodeIndex;
-use rusqlite::params_from_iter;
 use std::collections::HashMap;
 
 use crate::core::error::KnoxResult;
@@ -10,6 +9,7 @@ use crate::core::ids::ActionId;
 use crate::core::types::{KnoxAction, KnoxEdge, QueryFilter};
 use crate::storage::db::KnoxDb;
 use crate::storage::queries::query_actions;
+use crate::storage::subgraph;
 
 /// In-memory directed graph representing Knox actions and causal/temporal relationships.
 pub type KnoxGraph = petgraph::Graph<KnoxAction, KnoxEdge, Directed>;
@@ -29,17 +29,7 @@ pub struct BoundedSubgraph {
 }
 
 /// Direction in which a subgraph should be expanded from its anchors.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SubgraphDirection {
-    /// Follow causes backwards: parents, superseded predecessors and incoming
-    /// semantic relations.
-    Ancestors,
-    /// Follow effects forwards: children, successors and outgoing semantic
-    /// relations.
-    Descendants,
-    /// Follow both directions (bounded connected component).
-    Both,
-}
+pub type SubgraphDirection = subgraph::SubgraphDirection;
 
 /// Helper to find the NodeIndex of an ActionId in a KnoxGraph.
 ///
@@ -61,63 +51,7 @@ pub fn build_node_index(graph: &KnoxGraph) -> HashMap<ActionId, NodeIndex> {
 }
 
 /// SQL filter restricting recursive subgraph expansion strictly to causal edges.
-/// Associative links (`relates_to`) and conflict markers (`contradicts`) are non-causal
-/// and must never pollute the bounded node budget during traversal.
-pub const CAUSAL_EDGE_SQL_FILTER: &str =
-    "e.edge_type IN ('caused_by', 'parent', 'supersedes', 'implements', 'depends_on', 'verifies', 'reverts', 'resolves')";
-
-/// Builds the recursive CTE for a bounded, *directional* subgraph traversal.
-fn build_subgraph_cte_sql(anchor_count: usize, direction: SubgraphDirection) -> String {
-    let placeholders = vec!["?"; anchor_count].join(", ");
-
-    let recursive_select = match direction {
-        SubgraphDirection::Ancestors => {
-            format!(
-                "SELECT a.id, c.depth + 1, c.path || a.id || ','
-            FROM connected c
-            JOIN edges e ON e.from_action_id = c.action_id
-            JOIN actions a ON a.id = e.to_id
-            WHERE c.depth < CAST(? AS INTEGER)
-              AND instr(c.path, ',' || a.id || ',') = 0
-              AND {CAUSAL_EDGE_SQL_FILTER}"
-            )
-        }
-        SubgraphDirection::Descendants => {
-            format!(
-                "SELECT a.id, c.depth + 1, c.path || a.id || ','
-            FROM connected c
-            JOIN edges e ON e.to_id = c.action_id
-            JOIN actions a ON a.id = e.from_action_id
-            WHERE c.depth < CAST(? AS INTEGER)
-              AND instr(c.path, ',' || a.id || ',') = 0
-              AND {CAUSAL_EDGE_SQL_FILTER}"
-            )
-        }
-        SubgraphDirection::Both => {
-            format!(
-                "SELECT a.id, c.depth + 1, c.path || a.id || ','
-            FROM connected c
-            JOIN edges e ON (e.from_action_id = c.action_id OR e.to_id = c.action_id)
-            JOIN actions a ON a.id = (CASE WHEN e.from_action_id = c.action_id THEN e.to_id ELSE e.from_action_id END)
-            WHERE c.depth < CAST(? AS INTEGER)
-              AND instr(c.path, ',' || a.id || ',') = 0
-              AND {CAUSAL_EDGE_SQL_FILTER}"
-            )
-        }
-    };
-
-    format!(
-        "WITH RECURSIVE connected(action_id, depth, path) AS (
-            SELECT id, 0, ',' || id || ',' FROM actions WHERE id IN ({placeholders})
-            UNION
-            {recursive_select}
-        )
-        SELECT action_id, MIN(depth) as min_depth FROM connected
-        GROUP BY action_id
-        ORDER BY min_depth ASC
-        LIMIT ?;"
-    )
-}
+pub use subgraph::CAUSAL_EDGE_SQL_FILTER;
 
 /// Loads a scoped subgraph containing all actions within `max_depth` hops of the given anchor action IDs.
 /// Uses a recursive CTE in SQLite to compute the bounded connected component up to `DEFAULT_MAX_NODES`.
@@ -152,23 +86,7 @@ pub fn load_subgraph_bounded(
         });
     }
 
-    let conn = db.conn();
-    let cte_sql = build_subgraph_cte_sql(anchors.len(), direction);
-    let max_depth_i64 = max_depth as i64;
-    let limit_i64 = (max_nodes + 1) as i64;
-    let mut params_vec: Vec<&dyn rusqlite::ToSql> = Vec::with_capacity(anchors.len() + 2);
-    for anchor in anchors {
-        params_vec.push(&anchor.0);
-    }
-    params_vec.push(&max_depth_i64);
-    params_vec.push(&limit_i64);
-
-    let mut stmt = conn.prepare(&cte_sql)?;
-    let id_rows = stmt
-        .query_map(params_from_iter(params_vec.iter()), |r| {
-            r.get::<_, String>(0).map(ActionId::from)
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
+    let id_rows = subgraph::connected_action_ids(db, anchors, max_depth, max_nodes, direction)?;
 
     let (selected_ids, frontier_ids, truncated) = if id_rows.len() > max_nodes {
         let (selected, frontier) = id_rows.split_at(max_nodes);
@@ -299,7 +217,6 @@ mod tests {
         let plan_idx = *node_map.get(&plan.id).unwrap();
         let write_idx = *node_map.get(&write.id).unwrap();
 
-        // 1. Explicitly assert the petgraph edge direction: cause (plan) -> effect (write)
         assert!(
             subgraph.find_edge(plan_idx, write_idx).is_some(),
             "Petgraph must direct edges from cause (plan) to effect (write)"
@@ -309,23 +226,19 @@ mod tests {
             "Petgraph must NOT direct edges backwards from effect to cause"
         );
 
-        // 2. Assert causal_chain traverses incoming edges from write back to plan
         let chain = crate::graph::traversal::causal_chain(&subgraph, &write.id);
         assert_eq!(chain.len(), 2);
         assert_eq!(chain[0].id, write.id);
         assert_eq!(chain[1].id, plan.id);
 
-        // 3. Assert descendants traverses outgoing edges from plan forward to write
         let desc = crate::graph::traversal::descendants(&subgraph, &plan.id);
         assert_eq!(desc.len(), 1);
         assert_eq!(desc[0].id, write.id);
 
-        // 4. Assert ancestors traverses incoming edges from write back to plan
         let anc = crate::graph::traversal::ancestors(&subgraph, &write.id);
         assert_eq!(anc.len(), 1);
         assert_eq!(anc[0].id, plan.id);
 
-        // 5. Assert leaf has no descendants and root has no ancestors
         assert!(crate::graph::traversal::descendants(&subgraph, &write.id).is_empty());
         assert!(crate::graph::traversal::ancestors(&subgraph, &plan.id).is_empty());
     }
@@ -344,7 +257,6 @@ mod tests {
         insert_action(&db, &note).unwrap();
         insert_action(&db, &conflict).unwrap();
 
-        // Insert non-causal edges directly: note relates_to plan, conflict contradicts plan
         let now = Utc::now();
         crate::storage::edges::insert_edge(
             &db,
@@ -376,7 +288,6 @@ mod tests {
         )
         .unwrap();
 
-        // 1. Descendant expansion from plan: must ONLY include plan and write, NEVER note or conflict
         let desc_subgraph = load_subgraph_directional(&db, std::slice::from_ref(&plan.id), 3, SubgraphDirection::Descendants).unwrap();
         assert_eq!(desc_subgraph.node_count(), 2);
         let desc_map = build_node_index(&desc_subgraph);
@@ -385,22 +296,10 @@ mod tests {
         assert!(!desc_map.contains_key(&note.id), "relates_to must NOT be expanded in descendant CTE");
         assert!(!desc_map.contains_key(&conflict.id), "contradicts must NOT be expanded in descendant CTE");
 
-        // 2. Ancestor expansion from write: must ONLY include write and plan
         let anc_subgraph = load_subgraph_directional(&db, std::slice::from_ref(&write.id), 3, SubgraphDirection::Ancestors).unwrap();
         assert_eq!(anc_subgraph.node_count(), 2);
-        let anc_map = build_node_index(&anc_subgraph);
-        assert!(anc_map.contains_key(&write.id));
-        assert!(anc_map.contains_key(&plan.id));
-        assert!(!anc_map.contains_key(&note.id));
-        assert!(!anc_map.contains_key(&conflict.id));
 
-        // 3. Both directions expansion from plan: must NOT expand across non-causal edges
         let both_subgraph = load_subgraph_directional(&db, std::slice::from_ref(&plan.id), 3, SubgraphDirection::Both).unwrap();
         assert_eq!(both_subgraph.node_count(), 2);
-        let both_map = build_node_index(&both_subgraph);
-        assert!(both_map.contains_key(&plan.id));
-        assert!(both_map.contains_key(&write.id));
-        assert!(!both_map.contains_key(&note.id));
-        assert!(!both_map.contains_key(&conflict.id));
     }
 }

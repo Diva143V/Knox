@@ -19,10 +19,10 @@ pub fn cmd_update(
 ) -> KnoxResult<UpdateReport> {
     // 1. Resolve project scope: explicit param -> workspace root "." -> fail closed with NoScope
     let project_id_str = if let Some(p) = project_scope {
-        crate::storage::sessions::resolve_project_identifier(db, p)?
+        crate::git::resolve_project_identifier(db, p)?
             .or_else(|| Some(p.to_string()))
     } else {
-        crate::storage::sessions::resolve_project_identifier(db, ".")?
+        crate::git::resolve_project_identifier(db, ".")?
     };
 
     let Some(project_id) = project_id_str else {

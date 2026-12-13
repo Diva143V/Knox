@@ -40,7 +40,7 @@ pub fn cmd_scan(project_path: &Path, db: &KnoxDb) -> KnoxResult<ScanReport> {
     if !human_files.is_empty() {
         let action_id = ActionId::new();
         let summary = build_human_edit_summary(&human_files, &numstats);
-        let project_id = Some(crate::storage::sessions::resolve_or_create_project(
+        let project_id = Some(crate::git::resolve_or_create_project(
             db,
             project_path,
         )?);

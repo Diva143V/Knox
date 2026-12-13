@@ -177,25 +177,14 @@ pub fn cmd_doctor(db: &KnoxDb, project: Option<&str>) -> KnoxResult<DoctorReport
     let integrity_check = db.integrity_check()?;
 
     let bound_models = {
-        let conn = db.conn();
         let resolved_id = project.and_then(|p| {
-            crate::storage::sessions::resolve_project_identifier(db, p)
+            crate::git::resolve_project_identifier(db, p)
                 .ok()
                 .flatten()
         });
         let target_id = resolved_id.as_deref().unwrap_or_else(|| project.unwrap_or(""));
-        let mut stmt = conn.prepare(
-            "SELECT DISTINCT actor FROM actions
-             WHERE (?1 IS NULL OR project_id = ?1 OR project_id = ?2
-                    OR session_id IN (SELECT id FROM sessions WHERE project_id = ?1 OR project_id = ?2))
-               AND actor IS NOT NULL AND actor != ''
-             ORDER BY actor",
-        )?;
-        let rows = stmt.query_map(rusqlite::params![project, target_id], |r| r.get::<_, String>(0))?;
-        let mut models = Vec::new();
-        for r in rows {
-            models.push(r?);
-        }
+        let models =
+            crate::storage::doctor::list_distinct_actors(db, project, target_id).unwrap_or_default();
         if models.is_empty() {
             vec![
                 "claude".to_string(),
@@ -239,22 +228,7 @@ pub fn cmd_doctor(db: &KnoxDb, project: Option<&str>) -> KnoxResult<DoctorReport
         }
     }
 
-    let relation_coverage: f64 = db.with_conn(|conn| {
-        let (connected_actions, total_actions): (i64, i64) = conn
-            .query_row(
-                "SELECT 
-                    (SELECT COUNT(DISTINCT a.id) FROM actions a WHERE EXISTS(SELECT 1 FROM edges e WHERE e.from_action_id = a.id OR e.to_action_id = a.id)),
-                    (SELECT COUNT(*) FROM actions)",
-                [],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .unwrap_or((0, 0));
-        if total_actions == 0 {
-            Ok(0.0)
-        } else {
-            Ok((connected_actions as f64) / (total_actions as f64))
-        }
-    })?;
+    let relation_coverage = crate::storage::doctor::relation_coverage_ratio(db)?;
 
     Ok(DoctorReport {
         empty_rate: stats.empty_rate,

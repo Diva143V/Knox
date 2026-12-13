@@ -5,7 +5,7 @@
 pub enum KnoxError {
     /// Errors originating from the SQLite database.
     #[error("Database error: {0}")]
-    Database(rusqlite::Error),
+    Database(String),
 
     /// The database was locked by another writer and the operation may be retried.
     #[error("Database is busy (another Knox process is writing); retry the operation: {0}")]
@@ -91,7 +91,7 @@ impl From<rusqlite::Error> for KnoxError {
             {
                 KnoxError::DatabaseBusy(message.unwrap_or_else(|| "database is locked".to_string()))
             }
-            other => KnoxError::Database(other),
+            other => KnoxError::Database(other.to_string()),
         }
     }
 }

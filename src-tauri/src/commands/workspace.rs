@@ -102,7 +102,7 @@ pub async fn get_projects(
         db.with_conn(|conn| {
             let mut stmt = conn
                 .prepare("SELECT id, name, path, remote, created_at, egress FROM projects ORDER BY created_at ASC")
-                .map_err(knox::core::error::KnoxError::Database)?;
+                .map_err(|e| knox::core::error::KnoxError::Database(e.to_string()))?;
             let rows = stmt
                 .query_map([], |r| {
                     let mut path: String = r.get(2)?;
@@ -118,10 +118,10 @@ pub async fn get_projects(
                         egress: r.get::<_, i64>(5).unwrap_or(0) == 1,
                     })
                 })
-                .map_err(knox::core::error::KnoxError::Database)?;
+                .map_err(|e| knox::core::error::KnoxError::Database(e.to_string()))?;
             let mut projs = Vec::new();
             for r in rows {
-                projs.push(r.map_err(knox::core::error::KnoxError::Database)?);
+                projs.push(r.map_err(|e| knox::core::error::KnoxError::Database(e.to_string()))?);
             }
             Ok(projs)
         })

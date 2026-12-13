@@ -127,7 +127,9 @@ impl KnoxDb {
 
     /// Applies all pending database migrations.
     fn migrate(&self) -> KnoxResult<()> {
-        migrations::run_migrations(&self.conn)
+        migrations::run_migrations(&self.conn)?;
+        crate::git::backfill_project_remotes(&self.conn)?;
+        Ok(())
     }
 
     /// Runs a SQLite integrity check and returns "ok" or failure diagnostics.
@@ -183,6 +185,29 @@ impl KnoxDb {
     /// Reference to the underlying connection.
     pub fn conn(&self) -> &Connection {
         &self.conn
+    }
+
+    /// Copies this database to `destination` using SQLite `VACUUM INTO`.
+    pub fn vacuum_into(&self, destination: &str) -> KnoxResult<()> {
+        self.conn
+            .execute("VACUUM INTO ?1", rusqlite::params![destination])?;
+        Ok(())
+    }
+
+    /// Lists distinct non-empty project paths registered in the database.
+    pub fn list_distinct_project_paths(&self) -> KnoxResult<Vec<String>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT DISTINCT path FROM projects WHERE path IS NOT NULL AND path != ''")?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
+    /// Opens a read-only database file and returns its action count.
+    pub fn count_actions_at_path(path: &Path) -> KnoxResult<usize> {
+        let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let count: usize = conn.query_row("SELECT COUNT(*) FROM actions", [], |r| r.get(0))?;
+        Ok(count)
     }
 
     /// Path to the SQLite database file on disk, if not an in-memory database.

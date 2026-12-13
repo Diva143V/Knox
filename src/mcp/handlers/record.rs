@@ -63,15 +63,12 @@ mod tests {
         let id = crate::core::ids::ActionId::from(first["ids"][0].as_str().unwrap());
 
         // Move the original outside the 24h window.
-        db.conn()
-            .execute(
-                "UPDATE actions SET timestamp_ms = ?1 WHERE id = ?2",
-                rusqlite::params![
-                    (chrono::Utc::now() - chrono::Duration::hours(48)).timestamp_millis(),
-                    id.as_str()
-                ],
-            )
-            .unwrap();
+        crate::storage::record::set_action_timestamp_ms_for_test(
+            &db,
+            &id,
+            (chrono::Utc::now() - chrono::Duration::hours(48)).timestamp_millis(),
+        )
+        .unwrap();
 
         let second = record(
             &db,
@@ -170,10 +167,7 @@ mod tests {
     #[test]
     fn batch_failure_leaves_no_rows() {
         let db = KnoxDb::open_memory().unwrap();
-        let before: i64 = db
-            .conn()
-            .query_row("SELECT COUNT(*) FROM actions", [], |r| r.get(0))
-            .unwrap();
+        let before = crate::storage::record::count_actions(&db).unwrap();
         let result = handle_record(
             &db,
             json!([
@@ -183,10 +177,7 @@ mod tests {
             ]),
         );
         assert!(result.is_err());
-        let after: i64 = db
-            .conn()
-            .query_row("SELECT COUNT(*) FROM actions", [], |r| r.get(0))
-            .unwrap();
+        let after = crate::storage::record::count_actions(&db).unwrap();
         assert_eq!(before, after);
     }
 
@@ -264,10 +255,7 @@ mod tests {
         .unwrap();
         assert_eq!(result["status"], "dry_run");
         assert_eq!(result["count"], 1);
-        let count: i64 = db
-            .conn()
-            .query_row("SELECT COUNT(*) FROM actions", [], |row| row.get(0))
-            .unwrap();
+        let count = crate::storage::record::count_actions(&db).unwrap();
         assert_eq!(count, 0);
     }
 

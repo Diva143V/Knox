@@ -141,14 +141,14 @@ pub fn cmd_context(db: &KnoxDb, params: Value) -> KnoxResult<Value> {
     } else if let Some(ref s_id) = input.session_id {
         if let Ok(Some(s)) = crate::storage::sessions::get_session(db, &crate::core::ids::SessionId::from(s_id.as_str())) {
             s.project_id.map(|pid| pid.0).unwrap_or_else(|| ".".to_string())
-        } else if let Ok(Some(p)) = crate::storage::sessions::resolve_project_identifier(db, ".") {
+        } else if let Ok(Some(p)) = crate::git::resolve_project_identifier(db, ".") {
             p
         } else {
             return Err(crate::core::error::KnoxError::NoScope(
                 "project is required — cross-project reads are rejected. Specify 'project' or run from an initialized workspace.".to_string(),
             ));
         }
-    } else if let Ok(Some(p)) = crate::storage::sessions::resolve_project_identifier(db, ".") {
+    } else if let Ok(Some(p)) = crate::git::resolve_project_identifier(db, ".") {
         p
     } else {
         return Err(crate::core::error::KnoxError::NoScope(

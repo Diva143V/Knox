@@ -360,7 +360,11 @@ pub fn search_actions_scoped(
     let mut params: Vec<SqlParam> = vec![SqlParam::Text(sanitized_query)];
 
     if let Some(p) = project {
-        match crate::storage::sessions::resolve_project_identifier(db, p)? {
+        match crate::storage::sessions::resolve_project_identifier(
+            db,
+            p,
+            crate::core::remote::normalize_remote_url(p).as_deref(),
+        )? {
             Some(project_id) => {
                 sql.push_str(" AND (a.project_id = ? OR a.session_id IN (SELECT s.id FROM sessions s WHERE s.project_id = ?))");
                 params.push(SqlParam::Text(project_id.clone()));
@@ -628,7 +632,11 @@ fn append_project_filter(
     params: &mut Vec<SqlParam>,
     project: &str,
 ) -> KnoxResult<()> {
-    match crate::storage::sessions::resolve_project_identifier(db, project)? {
+    match crate::storage::sessions::resolve_project_identifier(
+        db,
+        project,
+        crate::core::remote::normalize_remote_url(project).as_deref(),
+    )? {
         Some(project_id) => {
             clauses.push(
                 "(a.project_id = ? OR a.session_id IN (SELECT s.id FROM sessions s WHERE s.project_id = ?))"

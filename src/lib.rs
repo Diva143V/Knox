@@ -12,4 +12,7 @@ pub mod models;
 pub mod retrieval;
 pub mod storage;
 
-pub use rusqlite;
+pub use git::{
+    backfill_project_remotes, remote_hint_for_identifier, resolve_or_create_project,
+    resolve_project_identifier,
+};

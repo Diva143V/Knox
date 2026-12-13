@@ -117,7 +117,7 @@ fn test_consolidate_legacy_v8_schema() {
     
     // Create raw schema v8 database manually
     {
-        let conn = knox::rusqlite::Connection::open(&src_path).unwrap();
+        let conn = rusqlite::Connection::open(&src_path).unwrap();
         conn.execute_batch(
             "CREATE TABLE knox_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
              INSERT INTO knox_meta (key, value) VALUES ('schema_version', '8'), ('knox_version', '0.1.0');
@@ -197,7 +197,7 @@ fn test_consolidate_legacy_v8_schema() {
             "SELECT edge_type FROM edges WHERE from_action_id = 'act-2' AND to_id = 'act-1'",
             [],
             |r| r.get(0),
-        ).map_err(KnoxError::Database)
+        ).map_err(|e| KnoxError::Database(e.to_string()))
     }).unwrap();
     assert_eq!(edge_type, "caused_by");
 }

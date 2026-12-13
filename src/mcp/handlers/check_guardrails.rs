@@ -130,14 +130,7 @@ pub fn match_rejected_alternative(proposal: &str, alternative: &str) -> Option<(
 }
 
 fn guardrail_patterns(db: &KnoxDb, action: &KnoxAction) -> KnoxResult<Vec<String>> {
-    let mut stmt = db.conn().prepare(
-        "SELECT pattern FROM guardrail_rules
-         WHERE action_id = ?1 AND active = 1
-         ORDER BY id",
-    )?;
-    let patterns = stmt
-        .query_map(rusqlite::params![action.id.as_str()], |row| row.get(0))?
-        .collect::<Result<Vec<String>, _>>()?;
+    let patterns = crate::storage::nodes::get_guardrail_patterns(db, &action.id)?;
     if patterns.is_empty() {
         Ok(action.rejected_alternatives.clone())
     } else {
@@ -220,10 +213,10 @@ pub fn handle_check_guardrails(db: &KnoxDb, params: Value) -> KnoxResult<Value> 
         .map_err(|e| KnoxError::InvalidInput(format!("Invalid check_guardrails params: {e}")))?;
 
     let query_project: Option<String> = if let Some(ref project) = input.project {
-        crate::storage::sessions::resolve_project_identifier(db, project)?
+        crate::git::resolve_project_identifier(db, project)?
             .or_else(|| Some(project.clone()))
     } else {
-        crate::storage::sessions::resolve_project_identifier(db, ".")?
+        crate::git::resolve_project_identifier(db, ".")?
     };
 
     let project_root = if let Some(ref proj_id) = query_project {
