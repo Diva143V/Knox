@@ -77,10 +77,10 @@ Knox/
 │       ├── hooks/                # Layout, keyboard, useLivePhysics, and useTour hooks
 │       └── components/
 │           ├── layout/           # AppShell, CustomTitlebar, Header, Sidebar, DetailInspector
-│           ├── graph/            # Canvas, ActionNode, CircleNode, FileNode, CausalEdge
-│           ├── views/            # Dashboard, Query, Stats, Ingest, Scan, Mcp, Workspace
+│           ├── graph/            # KnoxGraphCanvas/, ActionDetail/, nodes, edges, toolbars
+│           ├── views/            # Dashboard; QueryView/, IngestView/, WorkspaceView/ + other views
 │           ├── OnboardingWizard.tsx # Multi-step first-run wizard with 1-click MCP configs
-│           ├── OnboardingTourModal.tsx # 9-step product tour with Peek Window mode
+│           ├── OnboardingTourModal/    # tourSteps, TourVisualCard, TourPeekBar; barrel OnboardingTourModal.tsx
 │           └── ui/               # Vendored shadcn primitives and shared cards/badges
 ├── tests/                        # Rust cross-module integration tests
 └── fixtures/                     # Test fixtures and transcripts
@@ -148,7 +148,7 @@ The system tray is part of the desktop behavior: closing the window hides it to 
 
 ### Capabilities and Plugins
 
-Use only the Tauri plugins specified for this app: dialog, filesystem, and shell. Their permissions must appear explicitly in `src-tauri/capabilities/default.json` alongside `core:default`. Add the narrowest available permission; do not replace scoped permissions with unrestricted access.
+Tauri plugins (`dialog`, `fs`, `shell`) are initialized in the Rust shell for native dialogs and host integrations invoked from **custom IPC commands**, not from the WebView. The WebView uses only `invoke` for those features (`ui` never imports `@tauri-apps/plugin-dialog`, `plugin-fs`, or `plugin-shell`). Therefore `src-tauri/capabilities/default.json` grants **core + window** permissions only; do not add `dialog:default`, `fs:default`, or `shell:default` unless a future UI feature calls plugin APIs directly from the frontend.
 
 ### Frontend Toolchain
 
@@ -304,21 +304,24 @@ Rules:
 
 ### Required Desktop Command Surface
 
-The following is the complete, verified IPC inventory registered in `src-tauri/src/lib.rs` (30 commands):
+The following is the complete, verified IPC inventory registered in `src-tauri/src/lib.rs` (46 commands):
 
 | Invoke name | Command module | Rust operation / purpose |
 |---|---|---|
-| `get_status` | `status` | `cmd_status`; dashboard/statistics aggregates |
+| `get_status` | `status` | Dashboard/statistics aggregates |
 | `query_actions` | `query` | Query actions with typed filters and bounded results |
 | `get_action` | `query` | Retrieve one action for the inspector |
+| `get_action_deltas` | `query` | Line-level deltas for an action (diff metrics) |
 | `get_graph_data` | `graph` | Load graph-safe data for the React Flow canvas |
-| `ingest_transcript` | `ingest` | `cmd_ingest` for a selected transcript path |
+| `update_action` | `graph` | Persist inspector edits to action metadata/graph fields |
+| `ingest_transcript` | `ingest` | Ingest a transcript file at a path |
 | `ingest_raw_transcript` | `ingest` | Ingest raw pasted/text transcripts directly |
 | `preview_transcript` | `ingest` | Preview parsed actions prior to committing ingestion |
 | `ingest_git_history` | `ingest` | Ingest git commit history as historical actions |
 | `detect_local_transcripts` | `ingest` | Auto-detect transcripts in standard tool paths |
-| `init_project` | `workspace` | `cmd_init` for the chosen workspace |
+| `init_project` | `workspace` | Initialize/register the chosen workspace |
 | `get_projects` | `workspace` | List known registered workspace projects |
+| `set_project_egress` | `workspace` | Toggle cloud egress for a registered project |
 | `install_hook` | `workspace` | Install the project hook through the command layer |
 | `uninstall_hook` | `workspace` | Remove the project hook through the command layer |
 | `get_knox_md` | `workspace` | Retrieve generated `knox.md` workspace instructions |
@@ -328,9 +331,21 @@ The following is the complete, verified IPC inventory registered in `src-tauri/s
 | `end_session` | `sessions` | End a persisted session |
 | `get_sessions` | `sessions` | List open/recent sessions |
 | `get_config` | `config` | Return safe configuration required by the UI |
-| `update_config` | `config` | Update active configuration parameters |
+| `update_config` | `config` | Merge partial configuration updates |
+| `save_config` | `config` | Persist full configuration document |
+| `get_db_stats` | `db_maintenance` | Database size/WAL/project counts for Storage UI |
+| `run_db_integrity` | `db_maintenance` | `PRAGMA integrity_check` for active database |
+| `run_db_vacuum` | `db_maintenance` | Vacuum active database and truncate WAL |
+| `reveal_db_folder` | `db_maintenance` | Open database directory in host file manager |
+| `scan_stray_databases` | `db_maintenance` | Find legacy/stray `knox.db` files on disk |
+| `consolidate_stray_database` | `db_maintenance` | Merge a stray database into the active global DB |
+| `relocate_database` | `db_maintenance` | Move active database path with validation |
+| `test_model_connection` | `model` | Probe configured LLM/embedding profile connectivity |
+| `check_local_daemons` | `model` | Probe local Ollama/LM Studio-style endpoints |
+| `ask_knox` | `model` | Grounded Q&A over indexed actions (Query intelligence mode) |
 | `open_file_dialog` | `dialog` | Native file selection dialog (e.g. transcript picking) |
-| `open_folder_dialog`| `dialog` | Native directory selection dialog (workspace path picking) |
+| `open_folder_dialog` | `dialog` | Native directory selection dialog (workspace path picking) |
+| `reveal_in_explorer` | `dialog` | Reveal a path in the platform file manager |
 | `detect_mcp_configs` | `mcp` | Detect MCP client configuration files on the host |
 | `deep_scan_mcp_configs` | `mcp` | Deep scan across filesystem for MCP config files |
 | `inspect_custom_mcp_config` | `mcp` | Inspect arbitrary MCP config at target path |
@@ -338,6 +353,7 @@ The following is the complete, verified IPC inventory registered in `src-tauri/s
 | `remove_mcp_config` | `mcp` | Remove Knox MCP stanza from client configuration |
 | `record_quick_thought` | `thoughts` | Record thought, doubt, or decision from UI/shortcut |
 | `resolve_doubt` | `thoughts` | Resolve an open doubt action with note and link |
+| `run_doctor` | `doctor` | Run trust/diagnostics doctor report for the UI |
 
 If a requested UI control needs an operation absent from this table, first determine whether it can be derived from existing data. If not, add a narrowly named domain command, DTO, Tauri wrapper, frontend type, and API method together. Do not fake a working UI control or use a placeholder shell command.
 
@@ -346,11 +362,11 @@ If a requested UI control needs an operation absent from this table, first deter
 | File | Responsibility |
 |---|---|
 | `src-tauri/src/main.rs` | **Unified Hybrid Binary Entrypoint (`knox.exe`)**. Under `#![windows_subsystem = "windows"]`, checks command line args: if 0 args or `"gui"`, launches the desktop window (`knox_desktop_lib::run()`) with zero console flash. If subcommands (`serve`, `query`, `init`, etc.), inspects stdout: if `FILE_TYPE_PIPE`, preserves pipes intact for agent JSON-RPC; if interactive terminal, calls `AttachConsole(ATTACH_PARENT_PROCESS)` and redirects CONOUT$/CONIN$, then dispatches CLI via `knox::cli::dispatch`. |
-| `src-tauri/src/lib.rs` | Constructs `AppState`, initializes SQLite DB (`KnoxDb::open`), configures system tray icon & menu, manages window close-to-tray lifecycle, and registers all 30 IPC commands. |
-| `src-tauri/src/commands/mod.rs` | Declares command modules (`status`, `query`, `graph`, `ingest`, `scan`, `sessions`, `workspace`, `config`, `dialog`). |
+| `src-tauri/src/lib.rs` | Constructs `AppState`, initializes SQLite DB (`KnoxDb::open`), configures system tray icon & menu, manages window close-to-tray lifecycle, and registers all 46 IPC commands. |
+| `src-tauri/src/commands/mod.rs` | Declares command modules (`status`, `query`, `graph`, `ingest`, `scan`, `sessions`, `workspace`, `config`, `db_maintenance`, `model`, `dialog`, `mcp`, `thoughts`, `doctor`, `dto`). |
 | `src-tauri/src/commands/*.rs` | One serializable desktop adapter domain per file. |
 | `src-tauri/build.rs` | Only invokes `tauri_build::build()`. |
-| `src-tauri/capabilities/default.json` | Explicit capability permissions for dialog, fs, and shell plugins. |
+| `src-tauri/capabilities/default.json` | WebView capability permissions (`core` + `window` only; plugin IPC stays on Rust command surface). |
 | `knox.cmd` | Root Windows shell script for synchronous command execution in CMD and PowerShell terminal sessions. |
 
 ---
