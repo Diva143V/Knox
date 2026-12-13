@@ -23,6 +23,7 @@ interface Props {
 
 export function TicketCreatorTab({ projectKey }: Props) {
   const [decisions, setDecisions] = useState<KnoxDecision[]>([]);
+  const [rosterMembers, setRosterMembers] = useState<RosterMember[]>([]);
   const [issueTypes, setIssueTypes] = useState<string[]>(['Task']);
   const [selectedDecisionId, setSelectedDecisionId] = useState<string | null>(null);
   const [issueType, setIssueType] = useState('Task');
@@ -46,11 +47,13 @@ export function TicketCreatorTab({ projectKey }: Props) {
     setLoading(true);
     setError(null);
     try {
-      const [rows, project] = await Promise.all([
+      const [rows, project, members] = await Promise.all([
         knoxInvoke<KnoxDecision[]>('listDecisions', { projectKey }),
         knoxInvoke<{ issueTypes: string[] }>('getProjectIssueTypes', { projectKey }),
+        knoxInvoke<RosterMember[]>('listRosterMembers', { projectKey }),
       ]);
       setDecisions(rows);
+      setRosterMembers(members);
       if (project.issueTypes.length > 0) {
         setIssueTypes(project.issueTypes);
         setIssueType(project.issueTypes[0]!);
@@ -165,6 +168,27 @@ export function TicketCreatorTab({ projectKey }: Props) {
               ? `${suggested.displayName} (${suggested.role})`
               : 'No roster match — ticket will be unassigned'}
           </Text>
+
+          <Text>Assignee (override)</Text>
+          <Inline space="space.050">
+            <Button
+              appearance={assigneeAccountId === null ? 'primary' : 'default'}
+              onClick={() => setAssigneeAccountId(null)}
+              isDisabled={busy}
+            >
+              Unassigned
+            </Button>
+            {rosterMembers.map((member) => (
+              <Button
+                key={member.accountId}
+                appearance={assigneeAccountId === member.accountId ? 'primary' : 'default'}
+                onClick={() => setAssigneeAccountId(member.accountId)}
+                isDisabled={busy}
+              >
+                {`${member.displayName} (${member.role})`}
+              </Button>
+            ))}
+          </Inline>
 
           <Button appearance="primary" onClick={() => void onCreate()} isDisabled={busy}>
             Create &amp; assign ticket

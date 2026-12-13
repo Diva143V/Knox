@@ -96,6 +96,18 @@ export class RosterEngine {
     return best?.member ?? null;
   }
 
+  async suggestAssigneeForDecision(
+    projectKey: string,
+    decisionId: string,
+  ): Promise<RosterMember | null> {
+    await this.storage.ensureReady();
+    const decision = await this.storage.getDecision(projectKey, decisionId);
+    if (!decision) {
+      throw new Error(`Decision ${decisionId} not found in ${projectKey}`);
+    }
+    return this.resolveBestAssignee(projectKey, decision.files, decision.kind);
+  }
+
   /**
    * Creates and assigns a real Jira ticket from a stored Knox decision/doubt,
    * then links the created issue key back to the decision.

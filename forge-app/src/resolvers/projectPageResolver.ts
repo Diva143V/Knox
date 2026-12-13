@@ -2,12 +2,7 @@ import Resolver from '@forge/resolver';
 import { ForgeConfluenceAdapter } from '../adapters/forgeConfluenceAdapter.js';
 import { ForgeJiraAdapter } from '../adapters/forgeJiraAdapter.js';
 import { ForgeSqlStorageAdapter } from '../adapters/forgeSqlStorage.js';
-import { DecisionEngine } from '../domain/decisionEngine.js';
-import {
-  importConfluenceAdr,
-  seedDemoProject,
-  type SeedDemoResult,
-} from '../domain/demoSeeder.js';
+import { DecisionEngine, type SeedDemoResult } from '../domain/decisionEngine.js';
 import { RosterEngine } from '../domain/rosterEngine.js';
 import type {
   ConfluencePort,
@@ -57,7 +52,7 @@ export function createProjectPageHandlers(deps: ProjectPageDeps) {
 
     seedDemoData: async (payload: ResolverPayload): Promise<SeedDemoResult> => {
       const projectKey = requireProjectKey(payload);
-      return seedDemoProject(projectKey, deps.storage, deps.decisions);
+      return deps.decisions.seedDemoProject(projectKey);
     },
 
     importConfluenceAdr: async (payload: ResolverPayload): Promise<KnoxDecision> => {
@@ -67,12 +62,11 @@ export function createProjectPageHandlers(deps: ProjectPageDeps) {
         throw new Error('pageId is required');
       }
       const actor = String(payload.actor ?? 'project-page-user').trim() || 'project-page-user';
-      return importConfluenceAdr(
+      return deps.decisions.importConfluenceAdr(
         projectKey,
         pageId,
         actor,
         deps.confluence,
-        deps.decisions,
       );
     },
 
@@ -86,7 +80,7 @@ export function createProjectPageHandlers(deps: ProjectPageDeps) {
     ): Promise<JiraUserSummary[]> => {
       const projectKey = requireProjectKey(payload);
       const query = String(payload.query ?? '').trim();
-      return deps.roster.searchJiraUsers(projectKey, query);
+      return deps.jira.searchAssignableUsers(projectKey, query);
     },
 
     addRosterMember: async (payload: ResolverPayload): Promise<RosterMember> => {
@@ -135,15 +129,7 @@ export function createProjectPageHandlers(deps: ProjectPageDeps) {
       if (!decisionId) {
         throw new Error('decisionId is required');
       }
-      const decision = await deps.storage.getDecision(projectKey, decisionId);
-      if (!decision) {
-        throw new Error(`Decision ${decisionId} not found in ${projectKey}`);
-      }
-      return deps.roster.resolveBestAssignee(
-        projectKey,
-        decision.files,
-        decision.kind,
-      );
+      return deps.roster.suggestAssigneeForDecision(projectKey, decisionId);
     },
 
     createTicketFromDecision: async (

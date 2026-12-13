@@ -86,15 +86,7 @@ export function createIssuePanelHandlers(deps: IssuePanelDeps) {
       if (!decisionId) {
         throw new Error('decisionId is required');
       }
-      const decision = await deps.storage.getDecision(projectKey, decisionId);
-      if (!decision) {
-        throw new Error(`Decision ${decisionId} not found in ${projectKey}`);
-      }
-      return deps.roster.resolveBestAssignee(
-        projectKey,
-        decision.files,
-        decision.kind,
-      );
+      return deps.roster.suggestAssigneeForDecision(projectKey, decisionId);
     },
 
     createFollowUpTicket: async (
@@ -120,13 +112,26 @@ export function createIssuePanelHandlers(deps: IssuePanelDeps) {
           ? payload.summaryOverride.trim()
           : undefined;
 
-      return deps.roster.draftAndCreateTicket({
+      const source = await deps.storage.getDecision(projectKey, decisionId);
+      const created = await deps.roster.draftAndCreateTicket({
         projectKey,
         decisionId,
         issueType,
         assigneeAccountId,
         summaryOverride,
       });
+
+      await deps.decisions.recordDecision({
+        projectKey,
+        actor: 'issue-panel',
+        kind: 'note',
+        summary: `Jira follow-up ${created.key}`,
+        issueKey: created.key,
+        relatedToId: decisionId,
+        relationType: source?.kind === 'doubt' ? 'resolves' : 'implements',
+      });
+
+      return created;
     },
   };
 }

@@ -2,7 +2,6 @@ import { ForgeConfluenceAdapter } from '../adapters/forgeConfluenceAdapter.js';
 import { ForgeJiraAdapter } from '../adapters/forgeJiraAdapter.js';
 import { ForgeSqlStorageAdapter } from '../adapters/forgeSqlStorage.js';
 import { DecisionEngine } from '../domain/decisionEngine.js';
-import { importConfluenceAdr } from '../domain/demoSeeder.js';
 import { GuardrailMatcher } from '../domain/guardrailMatcher.js';
 import { RosterEngine } from '../domain/rosterEngine.js';
 import type { ConfluencePort, RelationType } from '../domain/types.js';
@@ -112,7 +111,7 @@ export function createKnoxActionHandlers(deps: KnoxActionDeps) {
       optionalString(payload.intent) ?? '',
     );
 
-    if (result.passed) {
+    if (result.passed && result.findings.length === 0) {
       return formatMarkdown('Guardrail check passed', [
         `No blockers for **${files.join(', ')}** in project **${payload.projectKey}**.`,
       ]);
@@ -252,12 +251,11 @@ export function createKnoxActionHandlers(deps: KnoxActionDeps) {
   async function knoxImportConfluenceAdr(event: unknown): Promise<ActionResponse> {
     const payload = unwrapPayload(event);
     const context = unwrapContext(event);
-    const imported = await importConfluenceAdr(
+    const imported = await decisions.importConfluenceAdr(
       requireString(payload.projectKey, 'projectKey'),
       requireString(payload.pageId, 'pageId'),
       resolveActor(payload, context),
       confluence,
-      decisions,
     );
 
     return formatMarkdown('Confluence ADR imported', [
