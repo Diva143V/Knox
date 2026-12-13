@@ -37,6 +37,7 @@ export async function seedDemoProject(
   storage: StoragePort,
   decisions: DecisionEngine,
 ): Promise<SeedDemoResult> {
+  await storage.ensureReady();
   const existing = await storage.listDecisions({ projectKey, limit: 1 });
   if (existing.length > 0) {
     return { seededCount: 0, alreadySeeded: true };

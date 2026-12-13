@@ -148,10 +148,11 @@ export class ForgeSqlStorageAdapter implements StoragePort {
       clauses.push('is_resolved = 0');
     }
 
+    // Forge SQL rejects bound LIMIT placeholders (ER_WRONG_ARGUMENTS).
     let limitClause = '';
     if (filter.limit !== undefined) {
-      limitClause = ' LIMIT ?';
-      params.push(Math.max(1, Math.min(200, filter.limit)));
+      const safeLimit = Math.floor(Math.max(1, Math.min(200, filter.limit)));
+      limitClause = ` LIMIT ${safeLimit}`;
     }
     const query = `SELECT * FROM knox_decisions WHERE ${clauses.join(' AND ')} ORDER BY created_at DESC${limitClause}`;
 
