@@ -20,12 +20,9 @@ export async function stubAction(): Promise<{ body: string }> {
 
 function createEmptyUiResolver(): ReturnType<Resolver['getDefinitions']> {
   const resolver = new Resolver();
-  resolver.define('health', async () => ({ ok: true, module: 'knox-wiring' }));
+  resolver.define('health', async () => ({ ok: true, module: 'knox-issue-panel' }));
   return resolver.getDefinitions();
 }
-
-/** UI Kit resolver wiring placeholder until T-B3 project page resolver ships. */
-export const projectPageHandler = createEmptyUiResolver();
 
 /** UI Kit resolver wiring placeholder until T-B4 issue panel resolver ships. */
 export const issuePanelHandler = createEmptyUiResolver();
