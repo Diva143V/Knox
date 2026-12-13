@@ -1,4 +1,4 @@
-import api, { route } from '@forge/api';
+import api, { route, type Route } from '@forge/api';
 import type {
   CreatedJiraIssue,
   CreateJiraIssueInput,
@@ -31,22 +31,42 @@ interface JiraCreateIssueApiResponse {
  * user lookups and ticket creations respect the invoking user's Jira permissions.
  */
 export class ForgeJiraAdapter implements JiraPort {
+  private async requestJiraJson<T>(
+    label: string,
+    targetRoute: Route,
+    init?: { method?: string; body?: unknown },
+  ): Promise<T> {
+    const headers: Record<string, string> = { Accept: 'application/json' };
+    if (init?.body !== undefined) {
+      headers['Content-Type'] = 'application/json';
+    }
+
+    const response = await api.asUser().requestJira(targetRoute, {
+      method: init?.method ?? 'GET',
+      headers,
+      body: init?.body !== undefined ? JSON.stringify(init.body) : undefined,
+    });
+
+    if (!response.ok) {
+      const detail = await response.text().catch(() => response.statusText);
+      throw new Error(`${label} (${response.status}): ${detail}`);
+    }
+
+    if (response.status === 204) {
+      return undefined as T;
+    }
+    return (await response.json()) as T;
+  }
+
   async searchAssignableUsers(
     projectKey: string,
     query: string,
   ): Promise<JiraUserSummary[]> {
-    const response = await api.asUser().requestJira(
+    const users = await this.requestJiraJson<JiraAssignableUserApiItem[]>(
+      'Jira assignable user search failed',
       route`/rest/api/3/user/assignable/search?project=${projectKey}&query=${query}&maxResults=20`,
-      { headers: { Accept: 'application/json' } },
     );
 
-    if (!response.ok) {
-      throw new Error(
-        `Jira assignable user search failed (${response.status} ${response.statusText})`,
-      );
-    }
-
-    const users = (await response.json()) as JiraAssignableUserApiItem[];
     return users.map((u) => ({
       accountId: u.accountId,
       displayName: u.displayName,
@@ -56,18 +76,11 @@ export class ForgeJiraAdapter implements JiraPort {
   }
 
   async getProjectDetails(projectKey: string): Promise<JiraProjectSummary> {
-    const response = await api.asUser().requestJira(
+    const data = await this.requestJiraJson<JiraProjectApiResponse>(
+      'Jira project lookup failed',
       route`/rest/api/3/project/${projectKey}`,
-      { headers: { Accept: 'application/json' } },
     );
 
-    if (!response.ok) {
-      throw new Error(
-        `Jira project lookup failed (${response.status} ${response.statusText})`,
-      );
-    }
-
-    const data = (await response.json()) as JiraProjectApiResponse;
     return {
       key: data.key,
       name: data.name,
@@ -91,23 +104,12 @@ export class ForgeJiraAdapter implements JiraPort {
       fields.assignee = { id: input.assigneeAccountId };
     }
 
-    const response = await api.asUser().requestJira(route`/rest/api/3/issue`, {
-      method: 'POST',
-      headers: {
-        Accept: 'application/json',
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ fields }),
-    });
+    const created = await this.requestJiraJson<JiraCreateIssueApiResponse>(
+      'Jira issue creation failed',
+      route`/rest/api/3/issue`,
+      { method: 'POST', body: { fields } },
+    );
 
-    if (!response.ok) {
-      const errorText = await response.text();
-      throw new Error(
-        `Jira issue creation failed (${response.status}): ${errorText}`,
-      );
-    }
-
-    const created = (await response.json()) as JiraCreateIssueApiResponse;
     return {
       id: created.id,
       key: created.key,
@@ -117,15 +119,12 @@ export class ForgeJiraAdapter implements JiraPort {
   }
 
   async addIssueComment(issueKey: string, bodyText: string): Promise<void> {
-    const response = await api.asUser().requestJira(
+    await this.requestJiraJson<unknown>(
+      'Jira comment failed',
       route`/rest/api/3/issue/${issueKey}/comment`,
       {
         method: 'POST',
-        headers: {
-          Accept: 'application/json',
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
+        body: {
           body: {
             version: 1,
             type: 'doc',
@@ -136,15 +135,9 @@ export class ForgeJiraAdapter implements JiraPort {
               },
             ],
           },
-        }),
+        },
       },
     );
-
-    if (!response.ok) {
-      throw new Error(
-        `Jira comment failed (${response.status} ${response.statusText})`,
-      );
-    }
   }
 }
 
