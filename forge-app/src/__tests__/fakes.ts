@@ -61,13 +61,20 @@ export class InMemoryStorageAdapter implements StoragePort {
     }
   }
 
+  async deleteDecision(projectKey: string, id: string): Promise<void> {
+    this.decisions.delete(this.key(projectKey, id));
+    this.relations = this.relations.filter(
+      (r) => r.projectKey !== projectKey || (r.sourceId !== id && r.targetId !== id),
+    );
+  }
+
   async resolveDecisionDoubt(
     projectKey: string,
     id: string,
     resolutionNote: string,
   ): Promise<KnoxDecision | null> {
     const existing = this.decisions.get(this.key(projectKey, id));
-    if (!existing) return null;
+    if (!existing || existing.kind !== 'doubt') return null;
     const updated: KnoxDecision = {
       ...existing,
       isResolved: true,

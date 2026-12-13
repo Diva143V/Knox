@@ -154,4 +154,33 @@ describe('DecisionEngine & GuardrailMatcher', () => {
     expect(result.citations.length).toBe(1);
     expect(result.answer).toContain('api.asUser()');
   });
+
+  it('cleans up child relations on deleteDecision and restricts resolveDoubt to doubts', async () => {
+    const storage = new InMemoryStorageAdapter();
+    const engine = new DecisionEngine(storage);
+
+    const dec = await engine.recordDecision({
+      projectKey: 'KNOX',
+      actor: 'alice',
+      kind: 'decide',
+      summary: 'Non-doubt decision',
+    });
+
+    await expect(
+      engine.resolveDoubt('KNOX', dec.id, 'Should fail'),
+    ).rejects.toThrow();
+
+    const child = await engine.recordDecision({
+      projectKey: 'KNOX',
+      actor: 'bob',
+      kind: 'note',
+      summary: 'Child note',
+      relatedToId: dec.id,
+      relationType: 'relates_to',
+    });
+
+    expect(await storage.listRelations('KNOX')).toHaveLength(1);
+    await storage.deleteDecision('KNOX', child.id);
+    expect(await storage.listRelations('KNOX')).toHaveLength(0);
+  });
 });

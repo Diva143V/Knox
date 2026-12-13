@@ -158,6 +158,19 @@ export class ForgeSqlStorageAdapter implements StoragePort {
       .execute();
   }
 
+  async deleteDecision(projectKey: string, id: string): Promise<void> {
+    await sql
+      .prepare(
+        'DELETE FROM knox_relations WHERE project_key = ? AND (source_id = ? OR target_id = ?)',
+      )
+      .bindParams(projectKey, id, id)
+      .execute();
+    await sql
+      .prepare('DELETE FROM knox_decisions WHERE project_key = ? AND id = ?')
+      .bindParams(projectKey, id)
+      .execute();
+  }
+
   async resolveDecisionDoubt(
     projectKey: string,
     id: string,
@@ -165,12 +178,13 @@ export class ForgeSqlStorageAdapter implements StoragePort {
   ): Promise<KnoxDecision | null> {
     await sql
       .prepare(
-        'UPDATE knox_decisions SET is_resolved = 1, resolution_note = ? WHERE project_key = ? AND id = ?',
+        "UPDATE knox_decisions SET is_resolved = 1, resolution_note = ? WHERE project_key = ? AND id = ? AND kind = 'doubt'",
       )
       .bindParams(resolutionNote, projectKey, id)
       .execute();
 
-    return this.getDecision(projectKey, id);
+    const updated = await this.getDecision(projectKey, id);
+    return updated?.kind === 'doubt' ? updated : null;
   }
 
   async linkIssueToDecision(

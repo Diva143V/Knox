@@ -156,6 +156,7 @@ export interface StoragePort {
   getDecision(projectKey: string, id: string): Promise<KnoxDecision | null>;
   listDecisions(filter: DecisionFilter): Promise<KnoxDecision[]>;
   markSuperseded(projectKey: string, id: string): Promise<void>;
+  deleteDecision(projectKey: string, id: string): Promise<void>;
   resolveDecisionDoubt(
     projectKey: string,
     id: string,
