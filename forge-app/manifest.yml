@@ -327,7 +327,7 @@ modules:
     - key: knox-import-confluence-adr-fn
       handler: actions/index.knoxImportConfluenceAdr
     - key: knox-project-page-resolver
-      handler: resolvers/triggerHandler.projectPageHandler
+      handler: resolvers/projectPageResolver.handler
     - key: knox-issue-panel-resolver
       handler: resolvers/triggerHandler.issuePanelHandler
 
