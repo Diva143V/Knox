@@ -1,0 +1,363 @@
+modules:
+  sql:
+    - key: knox-sql
+      engine: mysql
+
+  trigger:
+    - key: knox-lifecycle-trigger
+      function: knox-lifecycle-fn
+      events:
+        - avi:forge:installed:app
+        - avi:forge:upgraded:app
+
+  rovo:agent:
+    - key: knox-rovo-agent
+      name: Knox Decision Agent
+      description: >
+        Records architectural decisions, checks guardrails, queries project memory,
+        and creates roster-routed Jira tickets from Rovo chat.
+      prompt: >
+        You are Knox, a decision intelligence teammate for software teams. When users
+        discuss architecture, trade-offs, doubts, or guardrails, use Knox actions to
+        record decisions with rationale and rejected alternatives, check file edits
+        against active guardrails, trace decision lineage, manage the project roster,
+        import Confluence ADRs, and create assignable Jira follow-up tickets. Always
+        confirm destructive or ticket-creating steps with the user.
+      conversationStarters:
+        - Record a decision with rejected alternatives for this change
+        - Check my edited files against Knox guardrails
+        - Trace the lineage of a Knox decision
+        - Create a Jira ticket from an open Knox doubt
+      actions:
+        - knox-record-decision
+        - knox-check-guardrails
+        - knox-ask
+        - knox-trace
+        - knox-add-roster-user
+        - knox-create-ticket
+        - knox-import-confluence-adr
+
+  rovo:mcp:
+    - key: knox-rovo-mcp
+      name: Knox Decision MCP
+      tools:
+        - knox-record-decision
+        - knox-check-guardrails
+        - knox-ask
+        - knox-trace
+        - knox-add-roster-user
+        - knox-create-ticket
+        - knox-import-confluence-adr
+
+  jira:projectPage:
+    - key: knox-project-page
+      resource: knox-project-page-ui
+      resolver:
+        function: knox-project-page-resolver
+      render: native
+      title: Knox Decisions & Roster
+
+  jira:issuePanel:
+    - key: knox-issue-panel
+      resource: knox-issue-panel-ui
+      resolver:
+        function: knox-issue-panel-resolver
+      render: native
+      title: Knox Issue Context
+      icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+
+  action:
+    - key: knox-record-decision
+      name: Record Knox decision
+      function: knox-record-decision-fn
+      actionVerb: CREATE
+      description: >
+        Persist a Knox decision or doubt with summary, rationale, rejected alternatives,
+        touched files, and optional Jira issue linkage for the project.
+      inputs:
+        projectKey:
+          title: Project key
+          type: string
+          required: true
+          description: Jira project key where the decision should be stored (for example DEV).
+        actor:
+          title: Actor
+          type: string
+          required: true
+          description: Display name or account identifier of the person recording the decision.
+        kind:
+          title: Decision kind
+          type: string
+          required: true
+          description: Knox decision kind — decide, doubt, guardrail, or note.
+        summary:
+          title: Summary
+          type: string
+          required: true
+          description: Short title describing the decision, doubt, or guardrail.
+        rationale:
+          title: Rationale
+          type: string
+          required: false
+          description: Explanation of why this decision was chosen or doubt was raised.
+        issueKey:
+          title: Issue key
+          type: string
+          required: false
+          description: Optional Jira issue key to link this decision to (for example DEV-42).
+        rejectedAlternatives:
+          title: Rejected alternatives
+          type: string
+          required: false
+          description: >
+            Comma-separated or JSON-array string of alternatives that were explicitly rejected.
+        files:
+          title: Affected files
+          type: string
+          required: false
+          description: Comma-separated file paths or globs touched by this decision.
+        tags:
+          title: Tags
+          type: string
+          required: false
+          description: Comma-separated tags for discovery and guardrail matching.
+        supersedesId:
+          title: Supersedes decision ID
+          type: string
+          required: false
+          description: Knox decision UUID this record supersedes, if any.
+        relatedToId:
+          title: Related decision ID
+          type: string
+          required: false
+          description: Knox decision UUID to relate this record to causally.
+        relationType:
+          title: Relation type
+          type: string
+          required: false
+          description: >
+            Causal relation when linking to relatedToId — depends_on, implements, verifies,
+            resolves, contradicts, supersedes, or relates_to.
+        confluencePageId:
+          title: Confluence page ID
+          type: string
+          required: false
+          description: Optional Confluence page ID when importing or linking an ADR.
+
+    - key: knox-check-guardrails
+      name: Check Knox guardrails
+      function: knox-check-guardrails-fn
+      actionVerb: GET
+      description: >
+        Evaluate proposed file paths and intent against active Knox guardrails,
+        rejected alternatives, and unresolved doubts for a project.
+      inputs:
+        projectKey:
+          title: Project key
+          type: string
+          required: true
+          description: Jira project key whose Knox guardrails should be evaluated.
+        files:
+          title: Files to check
+          type: string
+          required: true
+          description: Comma-separated file paths or globs the user intends to change.
+        intent:
+          title: Change intent
+          type: string
+          required: false
+          description: Short natural-language summary of the planned change for semantic matching.
+
+    - key: knox-ask
+      name: Ask Knox project memory
+      function: knox-ask-fn
+      actionVerb: GET
+      description: >
+        Answer a grounded question using the project's stored Knox decisions,
+        rationale, and causal lineage citations.
+      inputs:
+        projectKey:
+          title: Project key
+          type: string
+          required: true
+          description: Jira project key whose decision graph should be searched.
+        question:
+          title: Question
+          type: string
+          required: true
+          description: Architectural or product question to answer with cited Knox decisions.
+
+    - key: knox-trace
+      name: Trace Knox decision lineage
+      function: knox-trace-fn
+      actionVerb: GET
+      description: >
+        Walk causal ancestors and descendants around a root Knox decision within
+        a configurable depth limit.
+      inputs:
+        projectKey:
+          title: Project key
+          type: string
+          required: true
+          description: Jira project key containing the decision graph.
+        decisionId:
+          title: Decision ID
+          type: string
+          required: true
+          description: Knox decision UUID to use as the lineage root.
+        maxDepth:
+          title: Maximum depth
+          type: integer
+          required: false
+          description: Maximum BFS depth for ancestor and descendant traversal (default 4).
+
+    - key: knox-add-roster-user
+      name: Add Knox roster user
+      function: knox-add-roster-user-fn
+      actionVerb: CREATE
+      description: >
+        Register a real Jira user on the Knox project roster with a role and owned
+        file path patterns for guardrail and ticket routing.
+      inputs:
+        projectKey:
+          title: Project key
+          type: string
+          required: true
+          description: Jira project key for the Knox roster entry.
+        accountId:
+          title: Jira account ID
+          type: string
+          required: true
+          description: Atlassian accountId of the user to add to the roster.
+        displayName:
+          title: Display name
+          type: string
+          required: true
+          description: Human-readable name shown in the Knox roster UI.
+        role:
+          title: Roster role
+          type: string
+          required: true
+          description: >
+            Knox roster role — guardrail_owner, doubt_resolver, reviewer, or contributor.
+        ownedPaths:
+          title: Owned path patterns
+          type: string
+          required: false
+          description: Comma-separated file globs this member owns for routing.
+        avatarUrl:
+          title: Avatar URL
+          type: string
+          required: false
+          description: Optional avatar URL for roster display.
+
+    - key: knox-create-ticket
+      name: Create Knox Jira ticket
+      function: knox-create-ticket-fn
+      actionVerb: CREATE
+      description: >
+        Create and assign a Jira issue from a Knox decision or doubt, pre-filling
+        rationale, rejected alternatives, and roster-based assignee suggestions.
+      inputs:
+        projectKey:
+          title: Project key
+          type: string
+          required: true
+          description: Jira project key where the issue will be created.
+        decisionId:
+          title: Source decision ID
+          type: string
+          required: true
+          description: Knox decision UUID that motivates the ticket.
+        issueType:
+          title: Issue type
+          type: string
+          required: false
+          description: Jira issue type name (for example Task or Bug); defaults when omitted.
+        assigneeAccountId:
+          title: Assignee account ID
+          type: string
+          required: false
+          description: Explicit Jira accountId assignee; roster routing used when omitted.
+        summaryOverride:
+          title: Summary override
+          type: string
+          required: false
+          description: Optional Jira summary override instead of the decision title.
+
+    - key: knox-import-confluence-adr
+      name: Import Confluence ADR
+      function: knox-import-confluence-adr-fn
+      actionVerb: CREATE
+      description: >
+        Fetch a Confluence Architecture Decision Record page and store it as a linked
+        Knox decision node in the project graph.
+      inputs:
+        projectKey:
+          title: Project key
+          type: string
+          required: true
+          description: Jira project key that will own the imported decision.
+        pageId:
+          title: Confluence page ID
+          type: string
+          required: true
+          description: Confluence page ID of the ADR to import.
+        actor:
+          title: Actor
+          type: string
+          required: true
+          description: Display name or account identifier performing the import.
+
+  function:
+    - key: knox-lifecycle-fn
+      handler: resolvers/triggerHandler.onAppLifecycle
+    - key: knox-record-decision-fn
+      handler: resolvers/triggerHandler.stubAction
+    - key: knox-check-guardrails-fn
+      handler: resolvers/triggerHandler.stubAction
+    - key: knox-ask-fn
+      handler: resolvers/triggerHandler.stubAction
+    - key: knox-trace-fn
+      handler: resolvers/triggerHandler.stubAction
+    - key: knox-add-roster-user-fn
+      handler: resolvers/triggerHandler.stubAction
+    - key: knox-create-ticket-fn
+      handler: resolvers/triggerHandler.stubAction
+    - key: knox-import-confluence-adr-fn
+      handler: resolvers/triggerHandler.stubAction
+    - key: knox-project-page-resolver
+      handler: resolvers/triggerHandler.projectPageHandler
+    - key: knox-issue-panel-resolver
+      handler: resolvers/triggerHandler.issuePanelHandler
+
+resources:
+  - key: knox-project-page-ui
+    path: src/frontend/projectPage.tsx
+  - key: knox-issue-panel-ui
+    path: src/frontend/issuePanel.tsx
+
+permissions:
+  scopes:
+    - read:jira-work
+    - write:jira-work
+    - read:confluence-content.all
+    - storage:app
+
+app:
+  runtime:
+    name: nodejs22.x
+    memoryMB: 256
+    architecture: arm64
+  id: ari:cloud:ecosystem::app/00000000-0000-0000-0000-000000000001
+  licensing:
+    enabled: false
+  rovo:
+    tag: knox
+    description: Decision memory, guardrails, roster routing, and Jira tickets for AI teams.
+    keywords:
+      - decisions
+      - guardrails
+      - roster
+      - jira-tickets
+      - trace
