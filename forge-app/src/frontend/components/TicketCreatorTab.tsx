@@ -39,7 +39,7 @@ export function TicketCreatorTab({ projectKey }: Props) {
       projectKey,
       decisionId,
     });
-    setSuggested(match);
+    setSuggested(match?.accountId ? match : null);
     setAssigneeAccountId(match?.accountId ?? null);
   };
 
@@ -164,7 +164,7 @@ export function TicketCreatorTab({ projectKey }: Props) {
 
           <Text>
             Suggested assignee:{' '}
-            {suggested
+            {suggested?.displayName
               ? `${suggested.displayName} (${suggested.role})`
               : 'No roster match — ticket will be unassigned'}
           </Text>
