@@ -155,6 +155,8 @@ export interface StoragePort {
   saveDecision(decision: KnoxDecision): Promise<void>;
   getDecision(projectKey: string, id: string): Promise<KnoxDecision | null>;
   listDecisions(filter: DecisionFilter): Promise<KnoxDecision[]>;
+  /** Current Knox decisions that carry a Jira issue key (cross-project). */
+  listIssueLinkedDecisions(): Promise<KnoxDecision[]>;
   markSuperseded(projectKey: string, id: string): Promise<void>;
   resolveDecisionDoubt(
     projectKey: string,
@@ -179,6 +181,7 @@ export interface JiraPort {
   getProjectDetails(projectKey: string): Promise<JiraProjectSummary>;
   createAndAssignIssue(input: CreateJiraIssueInput): Promise<CreatedJiraIssue>;
   addIssueComment(issueKey: string, bodyText: string): Promise<void>;
+  issueCommentExists(issueKey: string, needle: string): Promise<boolean>;
 }
 
 /**

@@ -9,6 +9,7 @@ import {
   type SeedDemoResult,
 } from '../domain/demoSeeder.js';
 import { RosterEngine } from '../domain/rosterEngine.js';
+import { linkTicketToDecision } from '../domain/ticketLink.js';
 import type {
   ConfluencePort,
   CreatedJiraIssue,
@@ -169,13 +170,32 @@ export function createProjectPageHandlers(deps: ProjectPageDeps) {
           ? payload.summaryOverride.trim()
           : undefined;
 
-      return deps.roster.draftAndCreateTicket({
+      const source = await deps.storage.getDecision(projectKey, decisionId);
+      if (!source) {
+        throw new Error(`Decision ${decisionId} not found in ${projectKey}`);
+      }
+
+      const created = await deps.roster.draftAndCreateTicket({
         projectKey,
         decisionId,
         issueType,
         assigneeAccountId,
         summaryOverride,
       });
+
+      const actor =
+        typeof payload.actor === 'string' && payload.actor.trim()
+          ? payload.actor.trim()
+          : 'forge-ui';
+
+      await linkTicketToDecision(deps.decisions, {
+        projectKey,
+        source,
+        created,
+        actor,
+      });
+
+      return created;
     },
 
     getProjectIssueTypes: async (

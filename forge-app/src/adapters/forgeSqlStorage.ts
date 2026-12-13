@@ -117,6 +117,18 @@ export class ForgeSqlStorageAdapter implements StoragePort {
     return row ? mapDecisionRow(row) : null;
   }
 
+  async listIssueLinkedDecisions(): Promise<KnoxDecision[]> {
+    const result = await sql
+      .prepare<DecisionRow>(
+        `SELECT * FROM knox_decisions
+         WHERE issue_key IS NOT NULL AND issue_key != '' AND is_current = 1
+         ORDER BY created_at DESC`,
+      )
+      .execute();
+
+    return result.rows.map(mapDecisionRow);
+  }
+
   async listDecisions(filter: DecisionFilter): Promise<KnoxDecision[]> {
     const clauses: string[] = ['project_key = ?'];
     const params: Array<string | number> = [filter.projectKey];
