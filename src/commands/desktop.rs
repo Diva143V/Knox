@@ -3,15 +3,13 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::core::config::{KnoxConfig, DEFAULT_DB_FILENAME, detect_project_db};
 use crate::core::error::{KnoxError, KnoxResult};
-use crate::core::types::{KnoxAction, Project, QueryFilter, QueryResult};
+use crate::core::types::Project;
 use crate::storage::db::KnoxDb;
 use crate::storage::nodes::list_projects;
-use crate::storage::queries::{query_actions, search_actions};
 use crate::storage::{is_project_egress_allowed, set_project_egress};
 
 /// Partial configuration update payload from the desktop UI.
@@ -28,26 +26,6 @@ pub struct UpdateConfigParams {
     pub chat_model: Option<String>,
     pub allow_cloud_egress: Option<bool>,
     pub stray_db_prompted: Option<bool>,
-}
-
-/// Query filter payload from the desktop UI.
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct QueryActionsParams {
-    pub search: Option<String>,
-    pub project: Option<String>,
-    #[serde(alias = "filePath")]
-    pub file_path: Option<String>,
-    pub actor: Option<String>,
-    #[serde(alias = "actionType")]
-    pub action_type: Option<String>,
-    pub since: Option<String>,
-    #[serde(alias = "currentOnly")]
-    pub current_only: Option<bool>,
-    pub limit: Option<usize>,
-    pub significance: Option<String>,
-    #[serde(alias = "isResolved")]
-    pub is_resolved: Option<bool>,
 }
 
 /// Legacy stray SQLite database detected outside the canonical global store.
@@ -213,158 +191,11 @@ pub fn relocate_database(
     Ok(())
 }
 
-fn parse_since_timestamp(since: Option<&str>) -> Option<DateTime<Utc>> {
-    since.and_then(|s| {
-        DateTime::parse_from_rfc3339(s.trim())
-            .ok()
-            .map(|dt| dt.with_timezone(&Utc))
-    })
-}
-
-fn search_via_fts(
-    db: &KnoxDb,
-    query: &str,
-    limit: usize,
-    current_only: bool,
-) -> KnoxResult<QueryResult> {
-    let actions = search_actions(db, query, limit)?;
-    let filtered_actions: Vec<KnoxAction> = if current_only {
-        actions.into_iter().filter(|a| a.is_current).collect()
-    } else {
-        actions
-    };
-    let count = filtered_actions.len();
-    let reason = if count == 0 {
-        Some("no_match".to_string())
-    } else {
-        None
-    };
-    Ok(QueryResult {
-        results: filtered_actions,
-        total_count: count,
-        has_more: false,
-        reason,
-        next: None,
-    })
-}
-
-fn apply_in_memory_filters(
-    result: &mut QueryResult,
-    action_type: Option<&str>,
-    search: Option<&str>,
-    significance: Option<&str>,
-    is_resolved: Option<bool>,
-) {
-    let initial_len = result.results.len();
-    if let Some(act_type) = action_type {
-        let trimmed_type = act_type.trim().to_lowercase();
-        if !trimmed_type.is_empty() {
-            result
-                .results
-                .retain(|a| a.action_type.to_lowercase() == trimmed_type);
-        }
-    }
-
-    if let Some(sig) = significance {
-        let trimmed_sig = sig.trim().to_lowercase();
-        if !trimmed_sig.is_empty() {
-            result.results.retain(|a| {
-                a.significance.as_deref().unwrap_or("major").to_lowercase() == trimmed_sig
-            });
-        }
-    }
-
-    if let Some(resolved) = is_resolved {
-        result
-            .results
-            .retain(|a| a.is_resolved.unwrap_or(true) == resolved);
-    }
-
-    if let Some(q) = search {
-        let trimmed = q.trim().to_lowercase();
-        if !trimmed.is_empty() {
-            result.results.retain(|a| {
-                a.summary.to_lowercase().contains(&trimmed)
-                    || a.files.iter().any(|f| f.to_lowercase().contains(&trimmed))
-                    || a.tags.iter().any(|t| t.to_lowercase().contains(&trimmed))
-            });
-        }
-    }
-
-    if result.results.len() != initial_len {
-        result.total_count = result.results.len();
-    }
-}
-
-/// Executes flexible action queries with FTS fast-path and in-memory refinements.
-pub fn cmd_query_actions(db: &KnoxDb, params: &QueryActionsParams) -> KnoxResult<QueryResult> {
-    let max_limit = params.limit.unwrap_or(50).clamp(1, 500);
-    let parsed_since = parse_since_timestamp(params.since.as_deref());
-    let current_only_flag = params.current_only.unwrap_or(true);
-
-    if let Some(ref q) = params.search {
-        let trimmed = q.trim();
-        let no_extra_filters = params.file_path.is_none()
-            && params.actor.is_none()
-            && params.action_type.is_none()
-            && params.project.is_none()
-            && parsed_since.is_none()
-            && params.significance.is_none()
-            && params.is_resolved.is_none();
-        if !trimmed.is_empty() && no_extra_filters {
-            return search_via_fts(db, trimmed, max_limit, current_only_flag);
-        }
-    }
-
-    let clean_action_type = params
-        .action_type
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string);
-    let clean_search = params
-        .search
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string);
-    let clean_project = params
-        .project
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string);
-
-    let filter = QueryFilter {
-        file_path: params
-            .file_path
-            .clone()
-            .filter(|s| !s.trim().is_empty()),
-        actor: params.actor.clone().filter(|s| !s.trim().is_empty()),
-        action_type: clean_action_type.clone(),
-        query: clean_search.clone(),
-        project: clean_project,
-        since: parsed_since,
-        current_only: current_only_flag,
-        limit: max_limit,
-        ..Default::default()
-    };
-
-    let mut result = query_actions(db, &filter)?;
-    apply_in_memory_filters(
-        &mut result,
-        clean_action_type.as_deref(),
-        clean_search.as_deref(),
-        params.significance.as_deref(),
-        params.is_resolved,
-    );
-    Ok(result)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::ids::{ActionId, ProjectId};
+    use crate::core::ids::ProjectId;
+    use chrono::Utc;
     use crate::storage::insert_project;
 
     #[test]
@@ -414,42 +245,4 @@ mod tests {
         assert!(listed[0].egress);
     }
 
-    #[test]
-    fn cmd_query_actions_filters_by_type() {
-        let db = KnoxDb::open_memory().unwrap();
-        let action1 = KnoxAction {
-            id: ActionId::new(),
-            actor: "human".to_string(),
-            action_type: "decide".to_string(),
-            summary: "Decided on SQLite".to_string(),
-            files: vec![],
-            tags: vec![],
-            confidence: None,
-            timestamp: Utc::now(),
-            session_id: None,
-            parent_action_id: None,
-            supersedes: None,
-            is_current: true,
-            ..Default::default()
-        };
-        let mut action2 = action1.clone();
-        action2.id = ActionId::new();
-        action2.action_type = "write".to_string();
-        action2.summary = "Wrote code".to_string();
-        crate::storage::nodes::insert_action(&db, &action1).unwrap();
-        crate::storage::nodes::insert_action(&db, &action2).unwrap();
-
-        let res = cmd_query_actions(
-            &db,
-            &QueryActionsParams {
-                action_type: Some("decide".to_string()),
-                current_only: Some(false),
-                limit: Some(50),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        assert_eq!(res.results.len(), 1);
-        assert_eq!(res.results[0].action_type, "decide");
-    }
 }

@@ -2,7 +2,10 @@
 
 use std::path::{Path, PathBuf};
 
-use knox::commands::{cmd_hook_install, cmd_hook_uninstall, cmd_init};
+use knox::commands::{
+    cmd_hook_install, cmd_hook_status, cmd_hook_uninstall, cmd_init,
+    list_projects_with_egress, set_project_egress_flag,
+};
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
@@ -77,15 +80,9 @@ pub async fn get_knox_md(path: String) -> Result<Option<String>, String> {
 /// Checks whether the Knox pre-commit hook is installed in the given project repository.
 #[tauri::command]
 pub async fn get_hook_status(path: String) -> Result<bool, String> {
+    let path_buf = PathBuf::from(path);
     tokio::task::spawn_blocking(move || {
-        let hook_path = Path::new(&path)
-            .join(".git")
-            .join("hooks")
-            .join("pre-commit");
-        if let Ok(content) = std::fs::read_to_string(&hook_path) {
-            return Ok(content.contains("knox scan"));
-        }
-        Ok(false)
+        cmd_hook_status(&path_buf).map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -99,7 +96,7 @@ pub async fn get_projects(
     let db = state.db.clone();
     tokio::task::spawn_blocking(move || {
         let db = db.blocking_lock();
-        knox::commands::list_projects_with_egress(&db)
+        list_projects_with_egress(&db)
             .map(|rows| {
                 rows.into_iter()
                     .map(|row| ProjectDto {
@@ -128,7 +125,7 @@ pub async fn set_project_egress(
     let db = state.db.clone();
     tokio::task::spawn_blocking(move || {
         let db = db.blocking_lock();
-        knox::commands::set_project_egress_flag(&db, &project_id, allowed)
+        set_project_egress_flag(&db, &project_id, allowed)
             .map_err(|e| e.to_string())
     })
     .await
@@ -151,16 +148,17 @@ mod tests {
         };
         knox::storage::insert_project(&db, &proj).unwrap();
 
-        // Default is false
-        assert!(!knox::storage::is_project_egress_allowed(&db, proj.id.as_str()).unwrap());
+        let listed = list_projects_with_egress(&db).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert!(!listed[0].egress);
 
-        // Toggle to true
-        knox::storage::set_project_egress(&db, proj.id.as_str(), true).unwrap();
-        assert!(knox::storage::is_project_egress_allowed(&db, proj.id.as_str()).unwrap());
+        set_project_egress_flag(&db, proj.id.as_str(), true).unwrap();
+        let listed = list_projects_with_egress(&db).unwrap();
+        assert!(listed[0].egress);
 
-        // Toggle back to false
-        knox::storage::set_project_egress(&db, proj.id.as_str(), false).unwrap();
-        assert!(!knox::storage::is_project_egress_allowed(&db, proj.id.as_str()).unwrap());
+        set_project_egress_flag(&db, proj.id.as_str(), false).unwrap();
+        let listed = list_projects_with_egress(&db).unwrap();
+        assert!(!listed[0].egress);
     }
 
     #[tokio::test]

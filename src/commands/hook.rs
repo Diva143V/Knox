@@ -195,6 +195,19 @@ pub fn cmd_hook_install(project_path: &Path) -> KnoxResult<()> {
     Ok(())
 }
 
+/// Returns whether the Knox pre-commit hook is active in the given repository.
+pub fn cmd_hook_status(project_path: &Path) -> KnoxResult<bool> {
+    let hook_path = project_path
+        .join(".git")
+        .join("hooks")
+        .join("pre-commit");
+    if !hook_path.exists() {
+        return Ok(false);
+    }
+    let content = fs::read_to_string(&hook_path)?;
+    Ok(content.contains("knox scan") || content.contains(BLOCK_BEGIN))
+}
+
 /// Uninstalls Knox git hooks, restoring any pre-existing hooks.
 pub fn cmd_hook_uninstall(project_path: &Path) -> KnoxResult<()> {
     let git_dir = project_path.join(".git");
@@ -459,6 +472,21 @@ mod tests {
         let dir = tempdir().unwrap();
         let res = cmd_hook_install(dir.path());
         assert!(res.is_err());
+    }
+
+    #[test]
+    fn test_cmd_hook_status_lifecycle() {
+        let dir = tempdir().unwrap();
+        let git_dir = dir.path().join(".git");
+        fs::create_dir_all(&git_dir).unwrap();
+
+        assert!(!cmd_hook_status(dir.path()).unwrap());
+
+        cmd_hook_install(dir.path()).unwrap();
+        assert!(cmd_hook_status(dir.path()).unwrap());
+
+        cmd_hook_uninstall(dir.path()).unwrap();
+        assert!(!cmd_hook_status(dir.path()).unwrap());
     }
 
     #[test]
