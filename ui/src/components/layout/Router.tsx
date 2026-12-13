@@ -1,6 +1,6 @@
 import React, { useEffect } from "react";
 import { useKnoxStore } from "@/store/useKnoxStore";
-import { isValidTab } from "@/types/knox";
+import { isValidTab } from "@/types/ui";
 import { DashboardView } from "@/components/views/DashboardView";
 import { KnoxGraphCanvas } from "@/components/graph/KnoxGraphCanvas";
 import { QueryView } from "@/components/views/QueryView";

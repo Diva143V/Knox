@@ -1,6 +1,6 @@
 import test, { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import type { SettingsTabId } from "../types/knox";
+import type { SettingsTabId } from "../types/ui";
 
 interface CategoryDef {
   id: SettingsTabId;

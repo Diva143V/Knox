@@ -35,6 +35,8 @@ import {
   RefreshCw,
 } from "lucide-react";
 import type { KnoxAction, Project } from "@/types/knox";
+import { normalizeActionType, normalizeActor } from "@/types/domain";
+import { scopedProjectsForGraph } from "@/lib/projectScope";
 
 function warnGraphStorage(scope: string, err: unknown): void {
   console.warn(`[KnoxGraph] localStorage ${scope}:`, err);
@@ -471,12 +473,12 @@ export const KnoxGraphCanvas: React.FC = () => {
         if (currentOnly && !a.is_current) return false;
         if (
           actorFilter !== "all" &&
-          a.actor.toLowerCase() !== actorFilter.toLowerCase()
+          normalizeActor(a.actor) !== normalizeActor(actorFilter)
         )
           return false;
         if (
           typeFilter !== "all" &&
-          a.action_type.toLowerCase() !== typeFilter.toLowerCase()
+          normalizeActionType(a.action_type) !== normalizeActionType(typeFilter)
         )
           return false;
         return true;
@@ -486,48 +488,11 @@ export const KnoxGraphCanvas: React.FC = () => {
       const globalDbPath = config?.kg_path || "~/.knox/knox.db";
       const globalNodeId = "root-global-db";
 
-      // 1. Determine active project branches to display
-      let activeProjects: Project[] = [];
-      if (projects && projects.length > 0) {
-        activeProjects = [...projects];
-      } else if (recentProjects && recentProjects.length > 0) {
-        activeProjects = recentProjects.map((r, idx) => ({
-          id: `recent-${idx}`,
-          name: r.name,
-          path: r.path,
-          created_at: new Date().toISOString(),
-        }));
-      } else {
-        activeProjects = [
-          {
-            id: "default-knox",
-            name: "Knox",
-            path: "D:\\Knox",
-            created_at: new Date().toISOString(),
-          },
-        ];
-      }
-
-      // If activeProjectScope is selected (e.g. D:\Knox), filter to that project branch
-      if (activeProjectScope) {
-        const normScope = activeProjectScope.toLowerCase().replace(/\\/g, "/");
-        const matched = activeProjects.filter(
-          (p) => p.path.toLowerCase().replace(/\\/g, "/") === normScope
-        );
-        if (matched.length > 0) {
-          activeProjects = matched;
-        } else {
-          const folderName = normScope.split("/").filter(Boolean).pop() || activeProjectScope;
-          activeProjects = [
-            {
-              id: "scoped-custom",
-              name: folderName,
-              path: activeProjectScope,
-              created_at: new Date().toISOString(),
-            },
-          ];
-        }
-      }
+      const activeProjects: Project[] = scopedProjectsForGraph(
+        projects ?? [],
+        recentProjects ?? [],
+        activeProjectScope
+      );
 
       // 2. Add Global Knowledge Graph Top Anchor Node
       const allFileSet = new Set<string>();

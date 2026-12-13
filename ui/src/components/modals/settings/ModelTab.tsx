@@ -14,14 +14,8 @@ import { KnoxAPI } from "@/services/api";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { cn } from "@/lib/cn";
-import {
-  LOCAL_PRESETS,
-  CLOUD_PRESETS,
-  type ModelPreset,
-  type LocalDaemonStatus,
-  type ModelTestResultDto,
-  type Project,
-} from "@/types/knox";
+import type { LocalDaemonStatus, ModelTestResultDto, Project } from "@/types/knox";
+import { CLOUD_PRESETS, LOCAL_PRESETS, type ModelPreset } from "@/types/ui";
 
 export const ModelTab: React.FC = () => {
   const { config, updateConfig, showToast } = useKnoxStore();

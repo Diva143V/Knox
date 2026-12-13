@@ -145,7 +145,8 @@ export const ActionDetail: React.FC<ActionDetailProps> = ({
     if (/^[A-Za-z]:[\\/]/.test(file) || file.startsWith("/")) {
       return file;
     }
-    const projRoot = project?.path || "D:\\Knox";
+    if (!project?.path) return file;
+    const projRoot = project.path;
     const separator = projRoot.includes("/") ? "/" : "\\";
     return `${projRoot.replace(/[\\/]+$/, "")}${separator}${file.replace(/^[\\/]+/, "")}`;
   }, [action.files, project]);
@@ -420,7 +421,10 @@ export const ActionDetail: React.FC<ActionDetailProps> = ({
             </span>
             <button
               type="button"
-              onClick={() => handleCopyText(project?.path || "D:\\Knox", "Project Path")}
+              onClick={() => {
+                if (project?.path) handleCopyText(project.path, "Project Path");
+                else showToast("No project path available", true);
+              }}
               className="text-primary hover:underline flex items-center gap-0.5 cursor-pointer"
             >
               {copiedPath === "Project Path" ? (

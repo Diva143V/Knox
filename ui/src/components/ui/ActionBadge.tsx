@@ -1,5 +1,6 @@
 import React from "react";
 import { cn } from "@/lib/cn";
+import { isOpenQuestionActionType } from "@/types/domain";
 
 interface ActionBadgeProps {
   type: string;
@@ -14,9 +15,7 @@ export const ActionBadge: React.FC<ActionBadgeProps> = ({
   type,
   className = "",
 }) => {
-  const norm = (type || "").toLowerCase();
-  const isOpenQuestion =
-    norm.includes("doubt") || norm.includes("question");
+  const isOpenQuestion = isOpenQuestionActionType(type);
 
   return (
     <span

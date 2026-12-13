@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { LOCAL_PRESETS, CLOUD_PRESETS } from "../types/knox.ts";
+import { LOCAL_PRESETS, CLOUD_PRESETS } from "../types/ui.ts";
 import { DemoAPI } from "../services/demo.ts";
 
 describe("Model Presets & Daemon Detection Logic", () => {

@@ -24,6 +24,12 @@ import {
 import { KnoxAPI } from "@/services/api";
 import { useKnoxStore } from "@/store/useKnoxStore";
 import type { KnoxConfig } from "@/types/knox";
+import {
+  countActionsForScope,
+  mergeTrackedAndRecentProjects,
+  pathsEqual,
+  resolveScopedProject,
+} from "@/lib/projectScope";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Skeleton } from "@/components/ui/Skeleton";
@@ -50,53 +56,29 @@ export const WorkspaceView: React.FC = () => {
     actions,
   } = useKnoxStore();
 
-  // Merge tracked projects and recent projects for the switcher menu
-  const availableProjects = React.useMemo(() => {
-    const map = new Map<string, { name: string; path: string; id?: string }>();
-    projects.forEach((p) => {
-      map.set(p.path.toLowerCase().replace(/\\/g, "/"), { name: p.name, path: p.path, id: p.id });
-    });
-    recentProjects.forEach((r) => {
-      const key = r.path.toLowerCase().replace(/\\/g, "/");
-      if (!map.has(key)) {
-        map.set(key, { name: r.name, path: r.path });
-      }
-    });
-    if (map.size === 0) {
-      map.set("d:/knox", { name: "Knox", path: "D:\\Knox", id: "default-knox" });
-    }
-    return Array.from(map.values());
-  }, [projects, recentProjects]);
+  const availableProjects = React.useMemo(
+    () => mergeTrackedAndRecentProjects(projects, recentProjects),
+    [projects, recentProjects]
+  );
 
-  const currentProject = React.useMemo(() => {
-    if (activeProjectScope) {
-      const match = availableProjects.find(
-        (p) => p.path.toLowerCase().replace(/\\/g, "/") === activeProjectScope.toLowerCase().replace(/\\/g, "/")
-      );
-      if (match) return match;
-      const name = activeProjectScope.replace(/\\/g, "/").split("/").filter(Boolean).pop() || activeProjectScope;
-      return { name, path: activeProjectScope, id: "active-scope" };
-    }
-    if (availableProjects.length > 0) {
-      return availableProjects[0];
-    }
-    return {
-      id: "default-knox",
-      name: "Knox",
-      path: "D:\\Knox",
-    };
-  }, [activeProjectScope, availableProjects]);
+  const currentProject = React.useMemo(
+    () => resolveScopedProject(activeProjectScope, availableProjects),
+    [activeProjectScope, availableProjects]
+  );
 
-  const [workspacePath, setWorkspacePath] = useState(currentProject.path || ".");
+  const displayName = currentProject?.name ?? "No workspace";
+  const displayPath = currentProject?.path ?? activeProjectScope ?? "";
+
+  const [workspacePath, setWorkspacePath] = useState(displayPath || ".");
   const [projectDropdownOpen, setProjectDropdownOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const [copiedPath, setCopiedPath] = useState(false);
 
   useEffect(() => {
-    if (currentProject.path && (workspacePath === "." || !workspacePath)) {
-      setWorkspacePath(currentProject.path);
+    if (displayPath && (workspacePath === "." || !workspacePath)) {
+      setWorkspacePath(displayPath);
     }
-  }, [currentProject.path]);
+  }, [displayPath, workspacePath]);
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -120,7 +102,11 @@ export const WorkspaceView: React.FC = () => {
 
   const handleCopyPath = async () => {
     try {
-      await navigator.clipboard.writeText(currentProject.path);
+      if (!displayPath) {
+        showToast("No workspace path to copy", true);
+        return;
+      }
+      await navigator.clipboard.writeText(displayPath);
       setCopiedPath(true);
       showToast("Workspace path copied to clipboard");
       setTimeout(() => setCopiedPath(false), 2000);
@@ -131,8 +117,12 @@ export const WorkspaceView: React.FC = () => {
 
   const handleOpenExplorer = async () => {
     try {
-      await KnoxAPI.revealInExplorer(currentProject.path);
-      showToast(`Opened ${currentProject.name} in file explorer`);
+      if (!displayPath) {
+        showToast("Select a workspace path first", true);
+        return;
+      }
+      await KnoxAPI.revealInExplorer(displayPath);
+      showToast(`Opened ${displayName} in file explorer`);
     } catch (err) {
       showToast("Could not open file explorer: " + String(err), true);
     }
@@ -140,19 +130,7 @@ export const WorkspaceView: React.FC = () => {
 
   const projectActionsCount = React.useMemo(() => {
     if (!currentProject || !actions) return 0;
-    const normProjPath = currentProject.path.toLowerCase().replace(/\\/g, "/");
-    const projName = currentProject.name.toLowerCase();
-    return actions.filter((a) => {
-      const matchFile =
-        a.files &&
-        a.files.some((f) => {
-          const normF = f.toLowerCase().replace(/\\/g, "/");
-          return normF.startsWith(normProjPath) || normF.includes(projName);
-        });
-      const matchTag = a.tags && a.tags.some((t) => t.toLowerCase() === projName);
-      const matchSummary = a.summary.toLowerCase().includes(projName);
-      return matchFile || matchTag || matchSummary;
-    }).length;
+    return countActionsForScope(actions, currentProject);
   }, [currentProject, actions]);
 
   const [currentStep, setCurrentStep] = useState<WizardStep>(1);
@@ -380,8 +358,8 @@ export const WorkspaceView: React.FC = () => {
                     Active
                   </span>
                 </div>
-                <h2 className="text-base sm:text-lg font-bold text-foreground truncate mt-0.5 tracking-tight" title={currentProject.name}>
-                  {currentProject.name}
+                <h2 className="text-base sm:text-lg font-bold text-foreground truncate mt-0.5 tracking-tight" title={displayName}>
+                  {displayName}
                 </h2>
               </div>
             </div>
@@ -414,9 +392,7 @@ export const WorkspaceView: React.FC = () => {
 
                   <div className="max-h-56 overflow-y-auto space-y-0.5 pr-0.5">
                     {availableProjects.map((proj) => {
-                      const isSelected =
-                        currentProject.path.toLowerCase().replace(/\\/g, "/") ===
-                        proj.path.toLowerCase().replace(/\\/g, "/");
+                      const isSelected = displayPath ? pathsEqual(displayPath, proj.path) : false;
                       return (
                         <button
                           key={proj.path}
@@ -463,8 +439,8 @@ export const WorkspaceView: React.FC = () => {
           <div className="p-2.5 rounded-md bg-muted/50 border border-border/80 flex items-center justify-between gap-3 text-xs">
             <div className="flex items-center gap-2 min-w-0 flex-1">
               <Folder className="size-3.5 text-muted-foreground shrink-0" aria-hidden />
-              <span className="font-mono text-foreground text-xs truncate" title={currentProject.path}>
-                {currentProject.path}
+              <span className="font-mono text-foreground text-xs truncate" title={displayPath}>
+                {displayPath || "Choose a folder to connect a workspace"}
               </span>
             </div>
             <div className="flex items-center gap-1 shrink-0">

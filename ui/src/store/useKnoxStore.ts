@@ -6,12 +6,19 @@ import type {
   KnoxAction,
   KnoxConfig,
   Project,
+  RecentProject,
   StatusReport,
-  ViewTab,
-  UserSettings,
-  SettingsTabId,
 } from "@/types/knox";
-import { isValidTab, DEFAULT_USER_SETTINGS } from "@/types/knox";
+import type { SettingsTabId, UserSettings, ViewTab } from "@/types/ui";
+import { DEFAULT_USER_SETTINGS, isValidTab } from "@/types/ui";
+import {
+  filterActionsByScope,
+  getMatchingProjectForAction,
+  isTemporaryProject,
+  mergeRecentProjectLists,
+  pathsEqual,
+  recentProjectFromPath,
+} from "@/lib/projectScope";
 import type { ToastVariant } from "@/components/ui/Toast";
 import {
   applyTheme,
@@ -90,11 +97,6 @@ export const isTourFirstRun = (): boolean => {
 
 const STORAGE_KEY_RECENT_PROJECTS = "knox_recent_projects";
 const STORAGE_KEY_ACTIVE_PROJECT = "knox_active_project";
-
-export interface RecentProject {
-  name: string;
-  path: string;
-}
 
 const getSavedRecentProjects = (): RecentProject[] => {
   try {
@@ -269,34 +271,29 @@ export const useKnoxStore = create<KnoxStore>((set, get) => ({
   },
 
   addRecentProject: (path: string) => {
-    const normalized = path.trim();
-    if (!normalized) return;
-    const parts = normalized.replace(/\\/g, "/").split("/");
-    const name = parts.filter(Boolean).pop() || normalized;
-    const existing = get().recentProjects.filter(
-      (p) => p.path.toLowerCase() !== normalized.toLowerCase()
-    );
-    const updated = [{ name, path: normalized }, ...existing].slice(0, 8);
+    const entry = recentProjectFromPath(path);
+    if (!entry.path) return;
+    const existing = get().recentProjects.filter((p) => !pathsEqual(p.path, entry.path));
+    const updated = [entry, ...existing].slice(0, 8);
     try {
       localStorage.setItem(STORAGE_KEY_RECENT_PROJECTS, JSON.stringify(updated));
     } catch (err) {
       reportStorageWriteFailure("recent projects", err, get().showToast);
     }
     set({ recentProjects: updated });
-    get().setProjectScope(normalized);
+    get().setProjectScope(entry.path);
   },
 
   removeRecentProject: (path: string) => {
-    const updated = get().recentProjects.filter(
-      (p) => p.path.toLowerCase() !== path.toLowerCase()
-    );
+    const updated = get().recentProjects.filter((p) => !pathsEqual(p.path, path));
     try {
       localStorage.setItem(STORAGE_KEY_RECENT_PROJECTS, JSON.stringify(updated));
     } catch (err) {
       reportStorageWriteFailure("recent projects", err, get().showToast);
     }
     set({ recentProjects: updated });
-    if (get().activeProjectScope?.toLowerCase() === path.toLowerCase()) {
+    const activeScope = get().activeProjectScope;
+    if (activeScope && pathsEqual(activeScope, path)) {
       get().setProjectScope(null);
     }
   },
@@ -304,46 +301,8 @@ export const useKnoxStore = create<KnoxStore>((set, get) => ({
   setSelectedProject: (selectedProject) =>
     set({ selectedProject, selectedAction: null }),
 
-  getProjectForAction: (action) => {
-    const projects = get().projects;
-    if (!projects || projects.length === 0) {
-      const scope = get().activeProjectScope;
-      if (scope) {
-        const name = scope.replace(/\\/g, "/").split("/").filter(Boolean).pop() || scope;
-        return { id: "scope", name, path: scope, created_at: "" };
-      }
-      return { id: "default", name: "Knox", path: "D:\\Knox", created_at: "" };
-    }
-
-    // 1. Match touched files against project paths
-    for (const proj of projects) {
-      const normProjPath = proj.path.toLowerCase().replace(/\\/g, "/");
-      const projName = proj.name.toLowerCase();
-      if (
-        action.files &&
-        action.files.some((f) => {
-          const normF = f.toLowerCase().replace(/\\/g, "/");
-          return normF.startsWith(normProjPath) || normF.includes(projName);
-        })
-      ) {
-        return proj;
-      }
-    }
-
-    // 2. Match tags or summary
-    for (const proj of projects) {
-      const projName = proj.name.toLowerCase();
-      if (
-        (action.tags && action.tags.some((t) => t.toLowerCase() === projName)) ||
-        action.summary.toLowerCase().includes(projName)
-      ) {
-        return proj;
-      }
-    }
-
-    // 3. Fallback to first project
-    return projects[0];
-  },
+  getProjectForAction: (action) =>
+    getMatchingProjectForAction(action, get().projects, get().activeProjectScope),
 
   setActiveTab: (activeTab) => {
     if (get().activeTab !== activeTab) {
@@ -419,70 +378,16 @@ export const useKnoxStore = create<KnoxStore>((set, get) => ({
         }),
       ]);
 
-      // Filter out temporary / scratch test directories
-      const isTemporary = (p: Project) => {
-        const norm = p.path.toLowerCase().replace(/\\/g, "/");
-        return (
-          norm.includes("/temp/") ||
-          norm.includes("/appdata/local/temp") ||
-          p.name.toLowerCase().startsWith("tmp") ||
-          p.name.toLowerCase().includes("verification")
-        );
-      };
-
-      const validProjects = (rawProjects || []).filter((p) => !isTemporary(p));
-
-      // Normalize tracked projects and ensure at least Knox is tracked if empty
-      const trackedProjects =
-        validProjects.length > 0
-          ? validProjects
-          : [
-              {
-                id: "default-knox",
-                name: "Knox",
-                path: "D:\\Knox",
-                created_at: new Date().toISOString(),
-              },
-            ];
-
-      // Sync tracked projects into recentProjects
-      const currentRecent = get().recentProjects;
-      const mergedRecent = [...currentRecent];
-      trackedProjects.forEach((tp) => {
-        const normPath = tp.path.toLowerCase().replace(/\\/g, "/");
-        if (
-          !mergedRecent.some(
-            (r) => r.path.toLowerCase().replace(/\\/g, "/") === normPath
-          )
-        ) {
-          mergedRecent.push({ name: tp.name, path: tp.path });
-        }
-      });
-
-      let actions = allActions;
-      if (scope) {
-        const normScope = scope.toLowerCase().replace(/\\/g, "/");
-        const folderName = normScope.split("/").filter(Boolean).pop() || normScope;
-        actions = allActions.filter((a) => {
-          const hasMatchingFile =
-            a.files &&
-            a.files.some((f) => {
-              const normF = f.toLowerCase().replace(/\\/g, "/");
-              return normF.startsWith(normScope) || normF.includes(folderName);
-            });
-          const matchesTag =
-            a.tags && a.tags.some((t) => t.toLowerCase().includes(folderName));
-          const matchesSummary = a.summary.toLowerCase().includes(folderName);
-          return hasMatchingFile || matchesTag || matchesSummary;
-        });
-      }
+      const trackedProjects = (rawProjects || []).filter((p) => !isTemporaryProject(p));
+      const mergedRecent = mergeRecentProjectLists(get().recentProjects, trackedProjects);
+      const actions = filterActionsByScope(allActions, scope);
 
       set({
         status,
         actions,
         config,
         projects: trackedProjects,
-        recentProjects: mergedRecent.slice(0, 8),
+        recentProjects: mergedRecent,
         isLoading: false,
       });
     } catch (err) {
@@ -505,46 +410,8 @@ export const useKnoxStore = create<KnoxStore>((set, get) => ({
       ]);
 
       const allActions = queryRes.results || [];
-      const isTemporary = (p: Project) => {
-        const norm = p.path.toLowerCase().replace(/\\/g, "/");
-        return (
-          norm.includes("/temp/") ||
-          norm.includes("/tmp/") ||
-          norm.includes("/tests/") ||
-          p.name.toLowerCase().includes("temp") ||
-          p.name.toLowerCase().includes("verification")
-        );
-      };
-      const validProjects = (rawProjects || []).filter((p) => !isTemporary(p));
-      const trackedProjects =
-        validProjects.length > 0
-          ? validProjects
-          : [
-              {
-                id: "default-knox",
-                name: "Knox",
-                path: "D:\\Knox",
-                created_at: new Date().toISOString(),
-              },
-            ];
-
-      let actions = allActions;
-      if (scope) {
-        const normScope = scope.toLowerCase().replace(/\\/g, "/");
-        const folderName = normScope.split("/").filter(Boolean).pop() || normScope;
-        actions = allActions.filter((a) => {
-          const hasMatchingFile =
-            a.files &&
-            a.files.some((f) => {
-              const normF = f.toLowerCase().replace(/\\/g, "/");
-              return normF.startsWith(normScope) || normF.includes(folderName);
-            });
-          const matchesTag =
-            a.tags && a.tags.some((t) => t.toLowerCase().includes(folderName));
-          const matchesSummary = a.summary.toLowerCase().includes(folderName);
-          return hasMatchingFile || matchesTag || matchesSummary;
-        });
-      }
+      const trackedProjects = (rawProjects || []).filter((p) => !isTemporaryProject(p));
+      const actions = filterActionsByScope(allActions, scope);
 
       const currentSelected = get().selectedAction;
       const updatedSelected = currentSelected

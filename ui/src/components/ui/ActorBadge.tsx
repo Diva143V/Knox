@@ -1,5 +1,6 @@
 import React from "react";
 import { cn } from "@/lib/cn";
+import { isKnownKnoxActor, normalizeActor } from "@/types/domain";
 
 interface ActorBadgeProps {
   actor: string;
@@ -19,8 +20,8 @@ export const ActorBadge: React.FC<ActorBadgeProps> = ({
   actor,
   className = "",
 }) => {
-  const key = (actor || "").toLowerCase();
-  const dot = DOT_BY_ACTOR[key] ?? "bg-swatch-f";
+  const key = normalizeActor(actor);
+  const dot = isKnownKnoxActor(key) ? DOT_BY_ACTOR[key] : "bg-swatch-f";
 
   return (
     <span

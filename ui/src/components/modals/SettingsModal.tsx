@@ -17,7 +17,7 @@ import {
 import { useKnoxStore } from "@/store/useKnoxStore";
 import { cn } from "@/lib/cn";
 import { Button } from "@/components/ui/Button";
-import type { SettingsTabId } from "@/types/knox";
+import type { SettingsTabId } from "@/types/ui";
 import {
   AppearanceTab,
   StorageTab,

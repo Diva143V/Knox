@@ -25,6 +25,11 @@ import { SkeletonRow } from "@/components/ui/Skeleton";
 import { Badge } from "@/components/ui/Badge";
 import { cn } from "@/lib/cn";
 import type { KnoxAction, AskResultDto } from "@/types/knox";
+import {
+  actionTypeSemantic,
+  normalizeActionType,
+  normalizeSignificance,
+} from "@/types/domain";
 
 const selectClass =
   "h-8 bg-background border border-border rounded-md px-2.5 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring cursor-pointer font-mono";
@@ -64,30 +69,24 @@ export const QueryView: React.FC = () => {
   const [searchError, setSearchError] = useState<string | null>(null);
   const [activeFacet, setActiveFacet] = useState<"all" | "doubts" | "major" | "minor" | "dialogue">("all");
 
-  const doubtsCount = results.filter(
-    (a) => (a.action_type === "doubt" || a.action_type === "question") && !a.is_resolved
-  ).length;
-  const majorCount = results.filter(
-    (a) => a.action_type === "decide" && a.significance !== "minor"
-  ).length;
-  const minorCount = results.filter((a) => a.significance === "minor").length;
-  const dialogueCount = results.filter(
-    (a) => a.action_type === "dialogue" || a.action_type === "conversation"
-  ).length;
+  const isOpenDoubt = (a: KnoxAction) =>
+    actionTypeSemantic(a.action_type) === "doubt" && !a.is_resolved;
+  const isMajorDecision = (a: KnoxAction) =>
+    normalizeActionType(a.action_type) === "decide" &&
+    (normalizeSignificance(a.significance) ?? "major") === "major";
+  const isMinorAction = (a: KnoxAction) => normalizeSignificance(a.significance) === "minor";
+  const isDialogueAction = (a: KnoxAction) => actionTypeSemantic(a.action_type) === "dialogue";
+
+  const doubtsCount = results.filter(isOpenDoubt).length;
+  const majorCount = results.filter(isMajorDecision).length;
+  const minorCount = results.filter(isMinorAction).length;
+  const dialogueCount = results.filter(isDialogueAction).length;
 
   const displayedResults = results.filter((a) => {
-    if (activeFacet === "doubts") {
-      return (a.action_type === "doubt" || a.action_type === "question") && !a.is_resolved;
-    }
-    if (activeFacet === "major") {
-      return a.action_type === "decide" && a.significance !== "minor";
-    }
-    if (activeFacet === "minor") {
-      return a.significance === "minor";
-    }
-    if (activeFacet === "dialogue") {
-      return a.action_type === "dialogue" || a.action_type === "conversation";
-    }
+    if (activeFacet === "doubts") return isOpenDoubt(a);
+    if (activeFacet === "major") return isMajorDecision(a);
+    if (activeFacet === "minor") return isMinorAction(a);
+    if (activeFacet === "dialogue") return isDialogueAction(a);
     return true;
   });
 

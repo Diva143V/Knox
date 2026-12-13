@@ -21,7 +21,8 @@ import { ActionBadge } from "@/components/ui/ActionBadge";
 import { ActorBadge } from "@/components/ui/ActorBadge";
 import { ALL_NAV_ITEMS, APP_VERSION, type NavItemDef } from "@/lib/navigation";
 import { cn } from "@/lib/cn";
-import type { ViewTab, KnoxAction } from "@/types/knox";
+import type { KnoxAction } from "@/types/knox";
+import type { ViewTab } from "@/types/ui";
 
 const ICONS: Record<NavItemDef["icon"], React.ReactNode> = {
   dashboard: <LayoutDashboard className="size-4 text-primary" />,

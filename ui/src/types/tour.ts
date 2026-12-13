@@ -1,4 +1,4 @@
-import type { ViewTab } from "./knox";
+import type { ViewTab } from "./ui";
 
 export type TourVisualType =
   | "welcome-concept"

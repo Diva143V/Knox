@@ -1,7 +1,7 @@
 import React from "react";
 import { useKnoxStore } from "@/store/useKnoxStore";
 import { cn } from "@/lib/cn";
-import type { ViewTab } from "@/types/knox";
+import type { ViewTab } from "@/types/ui";
 
 export const AppearanceTab: React.FC = () => {
   const { userSettings, updateUserSettings } = useKnoxStore();

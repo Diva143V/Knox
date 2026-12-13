@@ -1,4 +1,4 @@
-import type { ViewTab } from "@/types/knox";
+import type { ViewTab } from "@/types/ui";
 
 export interface NavItemDef {
   id: ViewTab;

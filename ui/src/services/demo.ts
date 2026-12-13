@@ -244,7 +244,7 @@ export const DemoAPI = {
       {
         id: "p-001",
         name: "Knox",
-        path: "D:\\Knox",
+        path: "/demo/knox-workspace",
         created_at: new Date().toISOString(),
         egress: false,
       },

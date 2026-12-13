@@ -351,7 +351,7 @@ export const McpView: React.FC = () => {
 
   const getConfigSnippet = (target: ConfigTarget): string => {
     const cmd =
-      commandMode === "system" ? "knox" : "D:\\Knox\\target\\release\\knox.exe";
+      commandMode === "system" ? "knox" : "./target/release/knox.exe";
     switch (target) {
       case "cursor":
       case "claude":

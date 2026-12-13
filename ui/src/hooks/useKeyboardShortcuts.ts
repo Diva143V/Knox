@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { useKnoxStore } from "@/store/useKnoxStore";
-import type { ViewTab } from "@/types/knox";
+import type { ViewTab } from "@/types/ui";
 
 export const useKeyboardShortcuts = () => {
   const {

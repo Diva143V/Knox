@@ -49,7 +49,7 @@ describe("Project Egress & Workspace Detection Logic", () => {
       true
     );
     assert.equal(
-      isAgentWorkspace("D:\\Knox", "Knox"),
+      isAgentWorkspace("C:\\Projects\\MyRepo", "MyRepo"),
       false
     );
     assert.equal(

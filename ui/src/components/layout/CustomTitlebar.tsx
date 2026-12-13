@@ -17,6 +17,7 @@ import { useKnoxStore } from "@/store/useKnoxStore";
 import { KnoxAPI } from "@/services/api";
 import { APP_VERSION } from "@/lib/navigation";
 import { cn } from "@/lib/cn";
+import { folderNameFromPath, pathsEqual } from "@/lib/projectScope";
 import { ThemeSwitcher } from "@/components/ui/ThemeSwitcher";
 
 const isTauri =
@@ -113,9 +114,7 @@ export const CustomTitlebar: React.FC = () => {
     }
   };
 
-  const currentProjectName = activeProjectScope
-    ? activeProjectScope.replace(/\\/g, "/").split("/").filter(Boolean).pop() || activeProjectScope
-    : null;
+  const currentProjectName = activeProjectScope ? folderNameFromPath(activeProjectScope) : null;
 
   return (
     <div
@@ -206,7 +205,7 @@ export const CustomTitlebar: React.FC = () => {
               <div className="max-h-44 overflow-y-auto space-y-0.5 pr-0.5">
                 {recentProjects.map((proj) => {
                   const isSelected =
-                    activeProjectScope?.toLowerCase() === proj.path.toLowerCase();
+                    activeProjectScope != null && pathsEqual(activeProjectScope, proj.path);
                   return (
                     <div
                       key={proj.path}
