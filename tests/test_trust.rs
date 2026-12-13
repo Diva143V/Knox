@@ -4,7 +4,7 @@ use chrono::{Duration as ChronoDuration, Utc};
 use serde_json::json;
 
 use knox::commands::begin::cmd_begin;
-use knox::commands::check::cmd_check;
+use knox::commands::check::cmd_check_from_value;
 use knox::commands::context::cmd_context;
 use knox::commands::doctor::{cmd_doctor, format_doctor_report};
 use knox::commands::handoff::cmd_handoff;
@@ -94,7 +94,7 @@ fn test_c1_empty_reasons_on_read_tools() {
 
     // 2. knox_check empty reasons
     // 2a: out_of_scope via upward path
-    let check_out = cmd_check(
+    let check_out = cmd_check_from_value(
         &db,
         json!({
             "files": ["../../sensitive.rs"],
@@ -102,10 +102,10 @@ fn test_c1_empty_reasons_on_read_tools() {
         }),
     )
     .unwrap();
-    assert_eq!(check_out.get("reason").and_then(|r| r.as_str()), Some("out_of_scope"));
+    assert_eq!(check_out.reason.as_deref(), Some("out_of_scope"));
 
     // 2b: no_records on project with 0 actions
-    let check_no_rec = cmd_check(
+    let check_no_rec = cmd_check_from_value(
         &db,
         json!({
             "files": ["src/main.rs"],
@@ -113,10 +113,10 @@ fn test_c1_empty_reasons_on_read_tools() {
         }),
     )
     .unwrap();
-    assert_eq!(check_no_rec.get("reason").and_then(|r| r.as_str()), Some("no_records"));
+    assert_eq!(check_no_rec.reason.as_deref(), Some("no_records"));
 
     // 2c: no_match on project with actions but no matching decisions
-    let check_no_match = cmd_check(
+    let check_no_match = cmd_check_from_value(
         &db,
         json!({
             "files": ["src/core.rs"],
@@ -124,7 +124,7 @@ fn test_c1_empty_reasons_on_read_tools() {
         }),
     )
     .unwrap();
-    assert_eq!(check_no_match.get("reason").and_then(|r| r.as_str()), Some("no_match"));
+    assert_eq!(check_no_match.reason.as_deref(), Some("no_match"));
 
     // 3. knox_trace empty reasons
     // 3a: out_of_scope via path
@@ -237,7 +237,7 @@ fn test_c2_telemetry_query_log_privacy_and_recording() {
             "file_path": "confidential/keys.pem"
         }),
     );
-    let _ = cmd_check(
+    let _ = cmd_check_from_value(
         &db,
         json!({
             "files": ["src/main.rs"],

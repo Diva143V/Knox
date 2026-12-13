@@ -37,7 +37,7 @@ pub fn cmd_handoff(db: &KnoxDb, params: Value) -> KnoxResult<Value> {
     let project_id_str = session.project_id.as_ref().map(|p| p.to_string());
     let digest = {
         let project_param = project_id_str.clone();
-        crate::mcp::handlers::get_context::handle_context(
+        crate::commands::context::cmd_context_compact(
             db,
             json!({
                 "session_id": session_id,

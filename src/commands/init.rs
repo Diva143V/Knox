@@ -147,7 +147,7 @@ pub fn render_knox_md(project_id: &str, kg_path: &str, created_at: &str) -> Stri
 
 /// Renders the YAML configuration frontmatter block for `knox.md`.
 fn render_knox_config_header(project_id: &str, kg_path: &str, created_at: &str) -> String {
-    let tools_yaml = crate::mcp::tools::LISTED_TOOL_NAMES
+    let tools_yaml = crate::core::LISTED_TOOL_NAMES
         .iter()
         .map(|name| format!("  - {name}\n"))
         .collect::<String>();
@@ -368,7 +368,7 @@ mod tests {
         assert!(rendered.contains(&format!("knox_version: \"{}\"", env!("CARGO_PKG_VERSION"))));
 
         // All advertised tools must be present
-        for tool_name in crate::mcp::tools::LISTED_TOOL_NAMES {
+        for tool_name in crate::core::LISTED_TOOL_NAMES {
             assert!(
                 rendered.contains(tool_name),
                 "knox.md missing listed tool: {tool_name}"

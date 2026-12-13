@@ -3,10 +3,14 @@
 pub mod budget;
 pub mod config;
 pub mod error;
+pub mod format;
 pub mod guardrails;
 pub mod ids;
 pub mod remote;
+pub mod tools_catalog;
 pub mod types;
+
+pub use tools_catalog::{LISTED_TOOL_NAMES, TOOL_COUNT};
 
 pub use config::{
     DEFAULT_DB_FILENAME, DEFAULT_KNOX_DIR, DEFAULT_SESSION_TIMEOUT, KnoxConfig, expand_tilde,

@@ -10,9 +10,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::core::error::KnoxResult;
 use crate::core::types::KnoxAction;
-use crate::mcp::handlers::match_rejected_alternative_threshold;
-use crate::mcp::tools::all_tools;
-use crate::metrics::measure_token_efficiency;
+use crate::commands::guardrails::match_rejected_alternative_threshold;
+use crate::metrics::measure_registered_tool_efficiency;
 use crate::storage::db::KnoxDb;
 use crate::storage::{
     get_action_duplicate_stats, get_query_latencies, get_query_log_stats,
@@ -532,7 +531,6 @@ pub fn cmd_metrics(
         (latencies[p50_idx] as f64, latencies[p95_idx] as f64)
     };
 
-    let tools = all_tools();
     let sample_actions = vec![KnoxAction {
         actor: "metrics-probe".to_string(),
         action_type: "decide".to_string(),
@@ -540,7 +538,7 @@ pub fn cmd_metrics(
         files: vec!["src/commands/metrics.rs".to_string()],
         ..Default::default()
     }];
-    let efficiency = measure_token_efficiency(&tools, &sample_actions);
+    let efficiency = measure_registered_tool_efficiency(&sample_actions);
 
     let calibration = if include_calibration {
         Some(run_calibration())
@@ -746,7 +744,7 @@ mod tests {
         assert_eq!(report.empty_rate, 0.0);
         assert_eq!(report.latency_p50_ms, 0.0);
         assert_eq!(report.latency_p95_ms, 0.0);
-        assert_eq!(report.tool_count, crate::mcp::tools::TOOL_COUNT);
+        assert_eq!(report.tool_count, crate::core::TOOL_COUNT);
         assert!(report.tool_definition_tokens <= 850, "tool_definition_tokens was {}", report.tool_definition_tokens);
         assert!(report.calibration.is_none());
 

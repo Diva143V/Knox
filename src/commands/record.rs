@@ -606,14 +606,16 @@ pub fn prepare_record_entries(
                     let reason = format!(
                         "Unknown relation type '{raw_type}'. Allowed types: 'caused_by', 'implements', 'resolves', 'verifies', 'depends_on', 'relates_to', 'contradicts', 'supersedes', 'reverts'."
                     );
-                    let _ = crate::storage::edges::record_edge_rejection(
+                    if let Err(e) = crate::storage::edges::record_edge_rejection(
                         db,
                         project_id.as_ref().map(|p| p.as_str()),
                         Some(prepared_entry.action.id.as_str()),
                         Some(target.as_str()),
                         raw_type,
                         &reason,
-                    );
+                    ) {
+                        tracing::warn!(error = %e, "failed to record edge rejection telemetry");
+                    }
                     return Err(KnoxError::InvalidRelation(reason));
                 }
             };
@@ -632,28 +634,32 @@ pub fn prepare_record_entries(
                         let reason = format!(
                             "Invalid relation direction for 'implements': a {source_type} cannot implement another action. Code actions ('write', 'debug') implement decisions ('decide'). Reverse the relation or use 'caused_by'."
                         );
-                        let _ = crate::storage::edges::record_edge_rejection(
+                        if let Err(e) = crate::storage::edges::record_edge_rejection(
                             db,
                             project_id.as_ref().map(|p| p.as_str()),
                             Some(prepared_entry.action.id.as_str()),
                             Some(target.as_str()),
                             "implements",
                             &reason,
-                        );
+                        ) {
+                            tracing::warn!(error = %e, "failed to record edge rejection telemetry");
+                        }
                         return Err(KnoxError::InvalidRelation(reason));
                     }
                 }
                 RelationType::Resolves => {
                     if source_type == "doubt" {
                         let reason = "Invalid relation direction for 'resolves': a doubt cannot resolve an action. Actions ('write', 'decide') resolve doubts ('doubt'). Reverse the relation.".to_string();
-                        let _ = crate::storage::edges::record_edge_rejection(
+                        if let Err(e) = crate::storage::edges::record_edge_rejection(
                             db,
                             project_id.as_ref().map(|p| p.as_str()),
                             Some(prepared_entry.action.id.as_str()),
                             Some(target.as_str()),
                             "resolves",
                             &reason,
-                        );
+                        ) {
+                            tracing::warn!(error = %e, "failed to record edge rejection telemetry");
+                        }
                         return Err(KnoxError::InvalidRelation(reason));
                     }
                     if let Some(ref target_type) = target_type_opt {
@@ -661,14 +667,16 @@ pub fn prepare_record_entries(
                             let reason = format!(
                                 "Invalid relation target for 'resolves': 'resolves' must target a doubt, but target '{target}' has kind '{target_type}'."
                             );
-                            let _ = crate::storage::edges::record_edge_rejection(
+                            if let Err(e) = crate::storage::edges::record_edge_rejection(
                                 db,
                                 project_id.as_ref().map(|p| p.as_str()),
                                 Some(prepared_entry.action.id.as_str()),
                                 Some(target.as_str()),
                                 "resolves",
                                 &reason,
-                            );
+                            ) {
+                                tracing::warn!(error = %e, "failed to record edge rejection telemetry");
+                            }
                             return Err(KnoxError::InvalidRelation(reason));
                         }
                     }
@@ -678,14 +686,16 @@ pub fn prepare_record_entries(
                         let reason = format!(
                             "Invalid relation direction for 'verifies': a {source_type} cannot verify an implementation action. Testing or verification actions verify plans or decisions."
                         );
-                        let _ = crate::storage::edges::record_edge_rejection(
+                        if let Err(e) = crate::storage::edges::record_edge_rejection(
                             db,
                             project_id.as_ref().map(|p| p.as_str()),
                             Some(prepared_entry.action.id.as_str()),
                             Some(target.as_str()),
                             "verifies",
                             &reason,
-                        );
+                        ) {
+                            tracing::warn!(error = %e, "failed to record edge rejection telemetry");
+                        }
                         return Err(KnoxError::InvalidRelation(reason));
                     }
                 }
@@ -762,12 +772,18 @@ pub fn commit_record_batch(
                 crate::storage::nodes::insert_action_conn(conn, &action)?;
                 if router.is_enabled() {
                     if let Ok(vec) = router.embed(&action.summary) {
-                        let _ = crate::storage::embeddings::insert_embedding_conn(
+                        if let Err(e) = crate::storage::embeddings::insert_embedding_conn(
                             conn,
                             &action.id,
                             &vec,
                             &router.profile.embedding_model,
-                        );
+                        ) {
+                            tracing::warn!(
+                                error = %e,
+                                action_id = %action.id,
+                                "failed to persist embedding for recorded action"
+                            );
+                        }
                     }
                     crate::storage::record::check_and_persist_contradictions_conn(
                         conn,

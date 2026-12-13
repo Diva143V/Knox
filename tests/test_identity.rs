@@ -8,7 +8,7 @@ use chrono::Utc;
 use serde_json::json;
 use tempfile::tempdir;
 
-use knox::commands::check::cmd_check;
+use knox::commands::check::cmd_check_from_value;
 use knox::commands::context::cmd_context;
 use knox::commands::init::cmd_init;
 use knox::commands::record::cmd_record;
@@ -330,7 +330,7 @@ fn test_e4_same_remote_different_path_shared_memory() {
     );
 
     // 3. Pre-flight guardrail check from clone 2 proposing a violation
-    let check_clone2 = cmd_check(
+    let check_clone2 = cmd_check_from_value(
         &db,
         json!({
             "project": clone2.to_string_lossy().to_string(),
@@ -340,10 +340,10 @@ fn test_e4_same_remote_different_path_shared_memory() {
     )
     .unwrap();
 
-    assert_eq!(check_clone2["pass"], false);
-    assert_eq!(check_clone2["violations_count"], 1);
+    assert!(!check_clone2.pass);
+    assert_eq!(check_clone2.violations_count, 1);
     assert_eq!(
-        check_clone2["violation_details"][0]["alternative"],
+        check_clone2.violation_details[0].alternative,
         "ChaCha20-Poly1305"
     );
 

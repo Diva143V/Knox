@@ -104,8 +104,8 @@ pub fn check_knox_md(project: Option<&str>) -> KnoxMdStatus {
             exists: false,
             path: None,
             tool_count: 0,
-            expected_tool_count: crate::mcp::tools::TOOL_COUNT,
-            missing_tools: crate::mcp::tools::LISTED_TOOL_NAMES
+            expected_tool_count: crate::core::TOOL_COUNT,
+            missing_tools: crate::core::LISTED_TOOL_NAMES
                 .iter()
                 .map(|s| s.to_string())
                 .collect(),
@@ -118,7 +118,7 @@ pub fn check_knox_md(project: Option<&str>) -> KnoxMdStatus {
     let mut missing_tools = Vec::new();
     let mut found_tools = Vec::new();
 
-    for &tool in &crate::mcp::tools::LISTED_TOOL_NAMES {
+    for &tool in &crate::core::LISTED_TOOL_NAMES {
         if content.contains(tool) {
             found_tools.push(tool.to_string());
         } else {
@@ -134,14 +134,14 @@ pub fn check_knox_md(project: Option<&str>) -> KnoxMdStatus {
             missing_tools
         )
     } else {
-        format!("knox.md protocol reference is up to date ({} tools).", crate::mcp::tools::TOOL_COUNT)
+        format!("knox.md protocol reference is up to date ({} tools).", crate::core::TOOL_COUNT)
     };
 
     KnoxMdStatus {
         exists: true,
         path: Some(path.display().to_string()),
         tool_count: found_tools.len(),
-        expected_tool_count: crate::mcp::tools::TOOL_COUNT,
+        expected_tool_count: crate::core::TOOL_COUNT,
         missing_tools,
         is_stale,
         message,

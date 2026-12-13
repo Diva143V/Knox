@@ -15,7 +15,7 @@ use crate::core::ids::SessionId;
 use crate::core::error::KnoxResult;
 use crate::core::types::QueryFilter;
 use crate::ingest::summary::normalize_query_file_path;
-use crate::mcp::format::{
+use crate::core::format::{
     format_compact_digest_with_reason, format_markdown_digest_with_reason,
 };
 use crate::models::router::ModelRouter;

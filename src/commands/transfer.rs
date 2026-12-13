@@ -151,7 +151,7 @@ mod tests {
         };
         insert_project(db, &project).unwrap();
         let session = crate::storage::sessions::start_session(db, "gemini", Some("demo")).unwrap();
-        crate::mcp::handlers::handle_record(
+        crate::commands::record::cmd_record(
             db,
             json!({
                 "actor": "gemini",

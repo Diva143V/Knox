@@ -178,7 +178,15 @@ pub fn cmd_trace(db: &KnoxDb, params: Value) -> KnoxResult<Value> {
             map.entry("format".to_string())
                 .or_insert_with(|| Value::String("markdown".to_string()));
         }
-        let result = crate::mcp::handlers::get_lineage::handle_get_lineage(db, lineage)?;
+        let lineage_input: crate::commands::lineage::GetLineageParams =
+            serde_json::from_value(lineage).map_err(|e| {
+                KnoxError::InvalidInput(format!("Invalid lineage params: {e}"))
+            })?;
+        let result = serde_json::to_value(crate::commands::lineage::cmd_get_lineage(
+            db,
+            lineage_input,
+        )?)
+        .map_err(KnoxError::Json)?;
         return render_trace_budget(db, result, budget, project, start_instant);
     }
     if let Some(file_path) = object.get("file_path").and_then(Value::as_str) {
@@ -198,7 +206,15 @@ pub fn cmd_trace(db: &KnoxDb, params: Value) -> KnoxResult<Value> {
         if let Some(mn) = max_nodes {
             lineage_params["max_nodes"] = json!(mn);
         }
-        let result = crate::mcp::handlers::get_lineage::handle_get_lineage(db, lineage_params)?;
+        let lineage_input: crate::commands::lineage::GetLineageParams =
+            serde_json::from_value(lineage_params).map_err(|e| {
+                KnoxError::InvalidInput(format!("Invalid lineage params: {e}"))
+            })?;
+        let result = serde_json::to_value(crate::commands::lineage::cmd_get_lineage(
+            db,
+            lineage_input,
+        )?)
+        .map_err(KnoxError::Json)?;
         return render_trace_budget(db, result, budget, project, start_instant);
     }
     Err(KnoxError::InvalidInput(

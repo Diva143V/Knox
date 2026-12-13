@@ -4,7 +4,7 @@ use serde::Serialize;
 
 use crate::core::budget::estimate_tokens;
 use crate::core::types::KnoxAction;
-use crate::mcp::format::{format_compact_digest, format_markdown_digest};
+use crate::core::format::{format_compact_digest, format_markdown_digest};
 use crate::mcp::protocol::ToolDescription;
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -26,6 +26,11 @@ impl TokenEfficiencyReport {
     }
 }
 
+/// Measures token efficiency using the registered MCP tool catalog (transport layer).
+pub fn measure_registered_tool_efficiency(actions: &[KnoxAction]) -> TokenEfficiencyReport {
+    measure_token_efficiency(&crate::mcp::tools::all_tools(), actions)
+}
+
 pub fn measure_token_efficiency(
     tools: &[ToolDescription],
     actions: &[KnoxAction],
@@ -33,13 +38,19 @@ pub fn measure_token_efficiency(
     let tool_definitions = tools
         .iter()
         .map(|tool| {
-            serde_json::to_string(tool).expect("ToolDescription must remain JSON serializable")
+            serde_json::to_string(tool).unwrap_or_else(|e| {
+                tracing::warn!(error = %e, tool = %tool.name, "failed to serialize tool definition for metrics");
+                "{}".to_string()
+            })
         })
         .collect::<Vec<_>>()
         .join("\n");
     let compact = format_compact_digest(actions);
     let markdown = format_markdown_digest("Context", actions, false);
-    let json = serde_json::to_string(actions).expect("KnoxAction must remain JSON serializable");
+    let json = serde_json::to_string(actions).unwrap_or_else(|e| {
+        tracing::warn!(error = %e, "failed to serialize actions for token efficiency metrics");
+        "[]".to_string()
+    });
 
     TokenEfficiencyReport {
         tool_count: tools.len(),

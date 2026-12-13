@@ -4,68 +4,95 @@
 //! to `proposed_action`, and delegates to the guardrail rule matcher with a
 //! token budget (default 600).
 
-use serde_json::{json, Value};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
+use crate::commands::guardrails::{CheckGuardrailsParams, cmd_check_guardrails};
 use crate::core::budget::{DEFAULT_CHECK_BUDGET, truncate_to_budget};
 use crate::core::error::{KnoxError, KnoxResult};
 use crate::storage::db::KnoxDb;
 
+/// Input for `knox_check` (CLI / orchestration).
+#[derive(Debug, Deserialize, Default)]
+pub struct CheckParams {
+    pub files: Vec<String>,
+    #[serde(default)]
+    pub intent: Option<String>,
+    #[serde(default)]
+    pub proposed_action: Option<String>,
+    #[serde(default)]
+    pub budget: Option<usize>,
+    #[serde(default)]
+    pub strict: Option<bool>,
+    #[serde(default)]
+    pub format: Option<String>,
+    #[serde(default)]
+    pub project: Option<String>,
+    #[serde(default)]
+    pub symbols: Vec<String>,
+}
+
+/// Budgeted guardrail report returned by `cmd_check`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CheckResult {
+    pub pass: bool,
+    pub violations_count: usize,
+    pub violations: Vec<String>,
+    pub violation_details: Vec<crate::commands::guardrails::GuardrailViolationDetail>,
+    pub decision_count: usize,
+    pub open_doubts_count: usize,
+    pub open_doubts: Vec<crate::core::types::KnoxAction>,
+    pub files: Vec<String>,
+    pub active_constraints_count: usize,
+    pub active_constraints: Vec<crate::core::types::KnoxAction>,
+    pub superseded_patterns: Vec<crate::core::types::KnoxAction>,
+    pub markdown: String,
+    pub budget: usize,
+    pub budget_used: usize,
+    pub truncated: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
 /// Runs the pre-flight guardrail check for `knox_check`.
-///
-/// Validates that `files` is a non-empty list, normalizes `intent` to
-/// `proposed_action`, renders the guardrail report as Markdown, and truncates
-/// it to the caller's token budget (default 600).
-pub fn cmd_check(db: &KnoxDb, mut params: Value) -> KnoxResult<Value> {
+pub fn cmd_check(db: &KnoxDb, params: CheckParams) -> KnoxResult<CheckResult> {
     let start_instant = std::time::Instant::now();
-    let budget = params
-        .as_object()
-        .and_then(|o| o.get("budget"))
-        .and_then(Value::as_u64)
-        .unwrap_or(DEFAULT_CHECK_BUDGET as u64) as usize;
+    let budget = params.budget.unwrap_or(DEFAULT_CHECK_BUDGET);
 
-    let project = params
-        .get("project")
-        .and_then(Value::as_str)
-        .map(String::from);
-
-    if let Value::Object(ref mut object) = params {
-        let files = object
-            .get("files")
-            .and_then(Value::as_array)
-            .ok_or_else(|| KnoxError::InvalidInput("check requires 'files'".to_string()))?;
-        if files.is_empty()
-            || files
-                .iter()
-                .any(|file| file.as_str().is_none_or(|path| path.trim().is_empty()))
-        {
-            return Err(KnoxError::InvalidInput(
-                "check requires at least one non-empty file path".to_string(),
-            ));
-        }
-        if let Some(intent) = object.remove("intent") {
-            object
-                .entry("proposed_action".to_string())
-                .or_insert(intent);
-        }
-        // Default format is markdown so the response can be truncated to budget.
-        object
-            .entry("format".to_string())
-            .or_insert_with(|| Value::String("markdown".to_string()));
-    } else {
+    if params.files.is_empty()
+        || params
+            .files
+            .iter()
+            .any(|path| path.trim().is_empty())
+    {
         return Err(KnoxError::InvalidInput(
-            "check params must be an object".to_string(),
+            "check requires at least one non-empty file path".to_string(),
         ));
     }
 
-    let result = crate::mcp::handlers::check_guardrails::handle_check_guardrails(db, params)?;
+    let proposed_action = params
+        .proposed_action
+        .or(params.intent);
 
-    let markdown = result
-        .get("markdown")
-        .and_then(Value::as_str)
-        .unwrap_or("");
+    let format = params
+        .format
+        .unwrap_or_else(|| "markdown".to_string());
+
+    let guardrails = cmd_check_guardrails(
+        db,
+        CheckGuardrailsParams {
+            files: params.files,
+            proposed_action,
+            strict: params.strict,
+            project: params.project.clone(),
+            symbols: params.symbols,
+            format: Some(format),
+        },
+    )?;
+
+    let markdown = guardrails.markdown.as_deref().unwrap_or("");
     let (md, budget_used, truncated) = truncate_to_budget(markdown, budget);
-
-    let reason = result.get("reason").and_then(Value::as_str);
+    let reason = guardrails.reason.clone();
 
     let latency_ms = start_instant.elapsed().as_millis() as u64;
     crate::storage::record_query_log_best_effort(
@@ -74,36 +101,45 @@ pub fn cmd_check(db: &KnoxDb, mut params: Value) -> KnoxResult<Value> {
             id: format!("ql_{}", uuid::Uuid::new_v4().simple()),
             ts_ms: chrono::Utc::now().timestamp_millis(),
             tool: "knox_check".to_string(),
-            project_id: project,
-            rows: result.get("decision_count").and_then(Value::as_u64).unwrap_or(0) as usize,
+            project_id: params.project,
+            rows: guardrails.decision_count,
             tokens: budget_used,
             latency_ms,
-            reason: reason.map(String::from),
+            reason: reason.clone(),
         },
     );
 
-    let mut response = json!({
-        "pass": result.get("pass"),
-        "violations_count": result.get("violations_count"),
-        "violations": result.get("violations"),
-        "violation_details": result.get("violation_details"),
-        "decision_count": result.get("decision_count"),
-        "open_doubts_count": result.get("open_doubts_count"),
-        "open_doubts": result.get("open_doubts"),
-        "files": result.get("files"),
-        "active_constraints_count": result.get("active_constraints_count"),
-        "active_constraints": result.get("active_constraints"),
-        "superseded_patterns": result.get("superseded_patterns"),
-        "markdown": md,
-        "budget": budget,
-        "budget_used": budget_used,
-        "truncated": truncated,
-    });
-    if let Some(r) = reason {
-        response["reason"] = json!(r);
-    }
+    Ok(CheckResult {
+        pass: guardrails.pass,
+        violations_count: guardrails.violations_count,
+        violations: guardrails.violations,
+        violation_details: guardrails.violation_details,
+        decision_count: guardrails.decision_count,
+        open_doubts_count: guardrails.open_doubts_count,
+        open_doubts: guardrails.open_doubts,
+        files: guardrails.files,
+        active_constraints_count: guardrails.active_constraints_count,
+        active_constraints: guardrails.active_constraints,
+        superseded_patterns: guardrails.superseded_patterns,
+        markdown: md,
+        budget,
+        budget_used,
+        truncated,
+        reason,
+    })
+}
 
-    Ok(response)
+/// JSON adapter used by CLI and MCP transport boundaries.
+pub fn cmd_check_from_value(db: &KnoxDb, params: Value) -> KnoxResult<CheckResult> {
+    let mut input: CheckParams = serde_json::from_value(params).map_err(|e| {
+        KnoxError::InvalidInput(format!("check params must be an object: {e}"))
+    })?;
+    if input.proposed_action.is_none() {
+        if let Some(intent) = input.intent.take() {
+            input.proposed_action = Some(intent);
+        }
+    }
+    cmd_check(db, input)
 }
 
 #[cfg(test)]
@@ -114,26 +150,24 @@ mod tests {
     #[test]
     fn adapts_intent_to_guardrail_proposal() {
         let db = KnoxDb::open_memory().unwrap();
-        let result = cmd_check(
+        let result = cmd_check_from_value(
             &db,
             json!({"files": ["src/parser.rs"], "intent": "change parser"}),
         )
         .unwrap();
-        assert!(result.get("violations").is_some());
-        assert_eq!(result["files"][0], "src/parser.rs");
-        assert!(result.get("budget_used").is_some());
+        assert!(result.violations.is_empty());
+        assert_eq!(result.files[0], "src/parser.rs");
+        assert!(result.budget_used <= result.budget);
     }
 
     #[test]
     fn truncates_to_budget() {
         let db = KnoxDb::open_memory().unwrap();
-        // A tiny budget should truncate the markdown.
-        let result = cmd_check(
+        let result = cmd_check_from_value(
             &db,
             json!({"files": ["src/parser.rs"], "budget": 10}),
         )
         .unwrap();
-        let budget_used: usize = result["budget_used"].as_u64().unwrap() as usize;
-        assert!(budget_used <= 10);
+        assert!(result.budget_used <= 10);
     }
 }

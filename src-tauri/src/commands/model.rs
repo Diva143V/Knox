@@ -1,7 +1,7 @@
 //! IPC command handler for model configuration testing.
 
 use knox::core::config::KnoxConfig;
-use knox::mcp::handlers::ask::{execute_ask, AskResultDto};
+use knox::commands::ask::{execute_ask, AskResultDto};
 use knox::models::router::ModelRouter;
 use knox::models::traits::AskRequest;
 use serde::{Deserialize, Serialize};

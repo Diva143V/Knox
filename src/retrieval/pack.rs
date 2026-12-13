@@ -2,7 +2,7 @@
 
 use crate::core::budget::estimate_tokens;
 use crate::core::types::KnoxAction;
-use crate::mcp::format::format_compact_digest;
+use crate::core::format::format_compact_digest;
 
 /// Selects the highest-value actions that fit in a compact context budget.
 ///

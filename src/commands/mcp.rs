@@ -495,7 +495,9 @@ pub fn atomic_write_file(path: &Path, content: &str) -> KnoxResult<()> {
     let temp_path = parent.join(temp_name);
     fs::write(&temp_path, content).map_err(KnoxError::Io)?;
     if let Err(e) = fs::rename(&temp_path, path) {
-        let _ = fs::remove_file(&temp_path);
+        if let Err(cleanup_err) = fs::remove_file(&temp_path) {
+            tracing::warn!(error = %cleanup_err, path = %temp_path.display(), "failed to remove temp MCP config file after rename error");
+        }
         return Err(KnoxError::Io(e));
     }
     Ok(())
@@ -512,7 +514,9 @@ pub fn cmd_inject_mcp_config(file_path: &str, use_system_command: Option<bool>) 
     if path.exists() {
         let backup_path = path.with_extension("bak");
         if !backup_path.exists() {
-            let _ = fs::copy(&path, &backup_path);
+            if let Err(e) = fs::copy(&path, &backup_path) {
+                tracing::warn!(error = %e, "failed to back up MCP config before inject");
+            }
         }
     }
 
@@ -585,7 +589,9 @@ pub fn cmd_remove_mcp_config(file_path: &str) -> KnoxResult<bool> {
 
     let backup_path = path.with_extension("bak");
     if !backup_path.exists() {
-        let _ = fs::copy(&path, &backup_path);
+        if let Err(e) = fs::copy(&path, &backup_path) {
+            tracing::warn!(error = %e, "failed to back up MCP config before remove");
+        }
     }
 
     let content = fs::read_to_string(&path)?;

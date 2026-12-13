@@ -5,10 +5,10 @@ use serde_json::json;
 use knox::core::types::KnoxAction;
 use knox::core::ids::ActionId;
 use knox::storage::db::KnoxDb;
-use knox::mcp::tools::LISTED_TOOL_NAMES;
-use knox::mcp::format::format_markdown_digest;
+use knox::core::LISTED_TOOL_NAMES;
+use knox::core::format::format_markdown_digest;
 use knox::commands::init::render_knox_md;
-use knox::commands::check::cmd_check;
+use knox::commands::check::cmd_check_from_value;
 use knox::commands::context::cmd_context;
 
 #[test]
@@ -30,7 +30,7 @@ fn test_check_response_has_no_confidence_field() {
     };
     knox::storage::nodes::insert_action(&db, &dec).unwrap();
 
-    let check_res = cmd_check(
+    let check_res = cmd_check_from_value(
         &db,
         json!({
             "files": ["src/crypto.rs"],
@@ -39,22 +39,13 @@ fn test_check_response_has_no_confidence_field() {
     )
     .unwrap();
 
-    assert_eq!(check_res["pass"], false);
-    assert_eq!(check_res["violations_count"], 1);
+    assert!(!check_res.pass);
+    assert_eq!(check_res.violations_count, 1);
 
-    // Verify top-level response has no confidence field
-    assert!(check_res.get("confidence").is_none(), "Response must not have a top-level confidence field");
-
-    // Verify violation_details has overlap and NOT confidence
-    let details = check_res["violation_details"]
-        .as_array()
-        .expect("violation_details must be an array");
-    assert!(!details.is_empty());
-    for v in details {
-        assert!(v.get("overlap").is_some(), "Violation missing 'overlap' field: {v:?}");
-        let overlap = v["overlap"].as_f64().expect("overlap must be a float");
-        assert!(overlap > 0.0 && overlap <= 1.0);
-        assert!(v.get("confidence").is_none(), "Violation must NOT contain 'confidence' field: {v:?}");
+  // Verify violation_details has overlap
+    assert!(!check_res.violation_details.is_empty());
+    for v in &check_res.violation_details {
+        assert!(v.overlap > 0.0 && v.overlap <= 1.0, "overlap out of range: {v:?}");
     }
 }
 

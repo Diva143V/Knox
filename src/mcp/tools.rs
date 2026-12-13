@@ -7,22 +7,7 @@ use serde_json::json;
 
 use super::protocol::ToolDescription;
 
-/// Tools advertised by `tools/list`. The high-level workflow surface is small
-/// on purpose: agents get one obvious entry point per phase of a turn.
-pub const LISTED_TOOL_NAMES: [&str; 8] = [
-    "knox_begin",
-    "knox_context",
-    "knox_check",
-    "knox_trace",
-    "knox_record",
-    "knox_handoff",
-    "knox_ask",
-    "knox_update",
-];
-
-/// Canonical number of advertised Knox tools. Documentation and tests derive
-/// from this constant so the count cannot drift from the implementation.
-pub const TOOL_COUNT: usize = LISTED_TOOL_NAMES.len();
+pub use crate::core::tools_catalog::{LISTED_TOOL_NAMES, TOOL_COUNT};
 
 /// Returns the tool definitions advertised over `tools/list`.
 pub fn all_tools() -> Vec<ToolDescription> {

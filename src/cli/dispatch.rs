@@ -8,7 +8,8 @@ use crate::cli::args::{
     UpdateArgs,
 };
 use crate::commands::{
-    cmd_ask, cmd_check, cmd_doctor, cmd_export, cmd_hook_install, cmd_hook_uninstall, cmd_ingest, cmd_init, cmd_metrics,
+    cmd_ask_from_value, cmd_check_from_value, cmd_doctor, cmd_export, cmd_hook_install, cmd_hook_uninstall, cmd_ingest,
+    cmd_init, cmd_metrics,
     cmd_query, cmd_scan, cmd_status, cmd_trace, export_to_file, format_ask_response, format_doctor_report, format_ingest_report,
     format_metrics_report, format_query_results_json, format_query_results_table,
     format_scan_report, format_status_json, format_status_report, import_from_file,
@@ -102,7 +103,7 @@ pub fn handle_ask(args: AskArgs, db: &KnoxDb) -> anyhow::Result<()> {
         "file_path": args.file,
         "strict_citations": args.strict,
     });
-    let res = cmd_ask(db, params).context("Failed to execute knox ask")?;
+    let res = cmd_ask_from_value(db, params).context("Failed to execute knox ask")?;
     if args.json {
         println!("{}", serde_json::to_string_pretty(&res)?);
     } else {
@@ -124,11 +125,11 @@ pub fn handle_check(args: CheckArgs, db: &KnoxDb) -> anyhow::Result<()> {
     if let Some(project) = args.project {
         params["project"] = serde_json::json!(project);
     }
-    let res = cmd_check(db, params).context("Failed to execute knox check")?;
+    let res = cmd_check_from_value(db, params).context("Failed to execute knox check")?;
     if args.json {
         println!("{}", serde_json::to_string_pretty(&res)?);
-    } else if let Some(md) = res.get("markdown").and_then(serde_json::Value::as_str) {
-        println!("{md}");
+    } else if !res.markdown.is_empty() {
+        println!("{}", res.markdown);
     } else {
         println!("{}", serde_json::to_string_pretty(&res)?);
     }
