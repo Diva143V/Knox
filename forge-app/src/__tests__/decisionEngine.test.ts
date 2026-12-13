@@ -130,6 +130,43 @@ describe('DecisionEngine & GuardrailMatcher', () => {
     expect(warningOnly.passed).toBe(true);
     expect(warningOnly.findings).toHaveLength(1);
     expect(warningOnly.findings[0].severity).toBe('warning');
+
+    await engine.recordDecision({
+      projectKey: 'KNOX',
+      actor: 'alice',
+      kind: 'guardrail',
+      summary: 'TypeScript adapters glob guardrail',
+      files: ['src/**/*.ts'],
+    });
+    const globMatch = await matcher.checkFiles('KNOX', ['src/adapters/forgeSqlStorage.ts']);
+    expect(globMatch.passed).toBe(false);
+    expect(globMatch.findings.some((f) => f.decision.summary.includes('glob guardrail'))).toBe(true);
+  });
+
+  it('supports filtering by isResolved true and false', async () => {
+    const storage = new InMemoryStorageAdapter();
+    const engine = new DecisionEngine(storage);
+
+    await engine.recordDecision({
+      projectKey: 'KNOX',
+      actor: 'alice',
+      kind: 'decide',
+      summary: 'Resolved decision',
+    });
+    await engine.recordDecision({
+      projectKey: 'KNOX',
+      actor: 'bob',
+      kind: 'doubt',
+      summary: 'Open doubt',
+    });
+
+    const resolvedOnly = await engine.listDecisions({ projectKey: 'KNOX', isResolved: true });
+    expect(resolvedOnly).toHaveLength(1);
+    expect(resolvedOnly[0].summary).toBe('Resolved decision');
+
+    const unresolvedOnly = await engine.listDecisions({ projectKey: 'KNOX', isResolved: false });
+    expect(unresolvedOnly).toHaveLength(1);
+    expect(unresolvedOnly[0].summary).toBe('Open doubt');
   });
 
   it('answers architectural questions with grounded citations', async () => {

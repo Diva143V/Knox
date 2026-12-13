@@ -1,4 +1,4 @@
-/** Shared pure normalization, tokenization, and path-matching helpers for Knox domain modules. */
+/** Shared pure normalization, tokenization, and path/glob matching helpers for Knox domain modules. */
 
 export function normalizeList(items?: string[]): string[] {
   if (!items) return [];
@@ -24,12 +24,47 @@ export function tokenize(text: string, minLength = 2): string[] {
 }
 
 /**
- * Checks whether `filePath` matches `pattern` on a path-segment boundary
- * (e.g. `src/app` matches `src/app/index.ts`, not `src/apple.ts`).
+ * Checks whether `filePath` matches `pattern` as a glob (`**`, `*`, `?`) or
+ * directory/file path on a `/` segment boundary (e.g. `src/app` matches
+ * `src/app/index.ts`, not `src/apple.ts`).
  */
 export function matchesPathPrefix(filePath: string, pattern: string): boolean {
   const file = filePath.trim().replace(/\\/g, '/').replace(/\/+$/, '');
-  const cleanPattern = pattern.trim().replace(/\\/g, '/').replace(/\*+$/, '').replace(/\/+$/, '');
-  if (!file || !cleanPattern) return false;
-  return file === cleanPattern || file.startsWith(`${cleanPattern}/`);
+  const rawPattern = pattern.trim().replace(/\\/g, '/').replace(/\/+$/, '');
+  if (!file || !rawPattern) return false;
+
+  if (/[*?]/.test(rawPattern)) {
+    const regex = globToRegExp(rawPattern);
+    return regex.test(file);
+  }
+
+  return file === rawPattern || file.startsWith(`${rawPattern}/`);
+}
+
+function globToRegExp(glob: string): RegExp {
+  let regexStr = '^';
+  for (let i = 0; i < glob.length; i += 1) {
+    const ch = glob[i]!;
+    if (ch === '*') {
+      if (glob[i + 1] === '*') {
+        if (glob[i + 2] === '/') {
+          regexStr += '(?:.*/)?';
+          i += 2;
+        } else {
+          regexStr += '.*';
+          i += 1;
+        }
+      } else {
+        regexStr += '[^/]*';
+      }
+    } else if (ch === '?') {
+      regexStr += '[^/]';
+    } else if ('.+^${}()|[]\\'.includes(ch)) {
+      regexStr += `\\${ch}`;
+    } else {
+      regexStr += ch;
+    }
+  }
+  regexStr += '$';
+  return new RegExp(regexStr);
 }

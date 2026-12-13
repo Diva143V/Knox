@@ -118,6 +118,7 @@ export class ForgeSqlStorageAdapter implements StoragePort {
   }
 
   async listIssueLinkedDecisions(): Promise<KnoxDecision[]> {
+    await this.ensureReady();
     const result = await sql
       .prepare<DecisionRow>(
         `SELECT * FROM knox_decisions
@@ -130,6 +131,7 @@ export class ForgeSqlStorageAdapter implements StoragePort {
   }
 
   async listDecisions(filter: DecisionFilter): Promise<KnoxDecision[]> {
+    await this.ensureReady();
     const clauses: string[] = ['project_key = ?'];
     const params: Array<string | number> = [filter.projectKey];
 
@@ -146,6 +148,9 @@ export class ForgeSqlStorageAdapter implements StoragePort {
     }
     if (filter.unresolvedOnly) {
       clauses.push('is_resolved = 0');
+    } else if (filter.isResolved !== undefined) {
+      clauses.push('is_resolved = ?');
+      params.push(filter.isResolved ? 1 : 0);
     }
 
     // Forge SQL rejects bound LIMIT placeholders (ER_WRONG_ARGUMENTS).

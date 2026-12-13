@@ -1,11 +1,13 @@
 import type { DecisionEngine } from './decisionEngine';
+import type { RosterEngine } from './rosterEngine';
 import type {
   CreatedJiraIssue,
+  DecisionKind,
   KnoxDecision,
   RelationType,
 } from './types';
 
-export function ticketRelationType(decisionKind: string): RelationType {
+export function ticketRelationType(decisionKind: DecisionKind): RelationType {
   return decisionKind === 'doubt' ? 'resolves' : 'implements';
 }
 
@@ -31,4 +33,51 @@ export async function linkTicketToDecision(
     relatedToId: input.source.id,
     relationType,
   });
+}
+
+/**
+ * Shared orchestration for creating a Jira ticket from a Knox decision and
+ * recording the causal link back to the source decision.
+ */
+export async function createAndLinkTicket(
+  deps: {
+    decisions: DecisionEngine;
+    roster: RosterEngine;
+  },
+  input: {
+    projectKey: string;
+    decisionId: string;
+    actor: string;
+    issueType?: string;
+    assigneeAccountId?: string | null;
+    summaryOverride?: string;
+  },
+): Promise<{
+  source: KnoxDecision;
+  created: CreatedJiraIssue;
+  linkDecision: KnoxDecision;
+  relationType: RelationType;
+}> {
+  const source = await deps.decisions.getDecision(input.projectKey, input.decisionId);
+  if (!source) {
+    throw new Error(`Decision ${input.decisionId} not found in ${input.projectKey}`);
+  }
+
+  const created = await deps.roster.draftAndCreateTicket({
+    projectKey: input.projectKey,
+    decisionId: input.decisionId,
+    issueType: input.issueType,
+    assigneeAccountId: input.assigneeAccountId,
+    summaryOverride: input.summaryOverride,
+  });
+
+  const relationType = ticketRelationType(source.kind);
+  const linkDecision = await linkTicketToDecision(deps.decisions, {
+    projectKey: input.projectKey,
+    source,
+    created,
+    actor: input.actor,
+  });
+
+  return { source, created, linkDecision, relationType };
 }

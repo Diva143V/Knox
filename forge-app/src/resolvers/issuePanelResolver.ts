@@ -1,10 +1,11 @@
 import Resolver from '@forge/resolver';
+import { optionalString, requireString } from '../actions/schemas';
 import { ForgeJiraAdapter } from '../adapters/forgeJiraAdapter';
 import { ForgeSqlStorageAdapter } from '../adapters/forgeSqlStorage';
 import { DecisionEngine } from '../domain/decisionEngine';
 import { GuardrailMatcher } from '../domain/guardrailMatcher';
 import { RosterEngine } from '../domain/rosterEngine';
-import { linkTicketToDecision } from '../domain/ticketLink';
+import { createAndLinkTicket } from '../domain/ticketLink';
 import type {
   CreatedJiraIssue,
   GuardrailCheckResult,
@@ -30,26 +31,10 @@ export interface IssuePanelContext {
 type ResolverPayload = Record<string, unknown>;
 
 export function createIssuePanelHandlers(deps: IssuePanelDeps) {
-  const requireProjectKey = (payload: ResolverPayload): string => {
-    const projectKey = String(payload.projectKey ?? '').trim();
-    if (!projectKey) {
-      throw new Error('projectKey is required');
-    }
-    return projectKey;
-  };
-
-  const requireIssueKey = (payload: ResolverPayload): string => {
-    const issueKey = String(payload.issueKey ?? '').trim();
-    if (!issueKey) {
-      throw new Error('issueKey is required');
-    }
-    return issueKey;
-  };
-
   return {
     loadIssueContext: async (payload: ResolverPayload): Promise<IssuePanelContext> => {
-      const projectKey = requireProjectKey(payload);
-      const issueKey = requireIssueKey(payload);
+      const projectKey = requireString(payload.projectKey, 'projectKey');
+      const issueKey = requireString(payload.issueKey, 'issueKey');
 
       const decisions = await deps.decisions.listDecisions({ projectKey, issueKey });
       const openDoubts = decisions.filter((d) => d.kind === 'doubt' && !d.isResolved);
@@ -69,75 +54,42 @@ export function createIssuePanelHandlers(deps: IssuePanelDeps) {
     },
 
     resolveDoubt: async (payload: ResolverPayload): Promise<KnoxDecision> => {
-      const projectKey = requireProjectKey(payload);
-      const decisionId = String(payload.decisionId ?? '').trim();
-      const resolutionNote = String(payload.resolutionNote ?? '').trim();
-      if (!decisionId) {
-        throw new Error('decisionId is required');
-      }
-      if (!resolutionNote) {
-        throw new Error('resolutionNote is required');
-      }
+      const projectKey = requireString(payload.projectKey, 'projectKey');
+      const decisionId = requireString(payload.decisionId, 'decisionId');
+      const resolutionNote = requireString(payload.resolutionNote, 'resolutionNote');
       return deps.decisions.resolveDoubt(projectKey, decisionId, resolutionNote);
     },
 
     suggestAssignee: async (payload: ResolverPayload) => {
-      const projectKey = requireProjectKey(payload);
-      const decisionId = String(payload.decisionId ?? '').trim();
-      if (!decisionId) {
-        throw new Error('decisionId is required');
-      }
+      const projectKey = requireString(payload.projectKey, 'projectKey');
+      const decisionId = requireString(payload.decisionId, 'decisionId');
       return deps.roster.suggestAssigneeForDecision(projectKey, decisionId);
+    },
+
+    getProjectIssueTypes: async (
+      payload: ResolverPayload,
+    ): Promise<{ issueTypes: string[] }> => {
+      const projectKey = requireString(payload.projectKey, 'projectKey');
+      const details = await deps.jira.getProjectDetails(projectKey);
+      return { issueTypes: details.issueTypes };
     },
 
     createFollowUpTicket: async (
       payload: ResolverPayload,
     ): Promise<CreatedJiraIssue> => {
-      const projectKey = requireProjectKey(payload);
-      const decisionId = String(payload.decisionId ?? '').trim();
-      if (!decisionId) {
-        throw new Error('decisionId is required');
-      }
-      const issueType =
-        typeof payload.issueType === 'string' && payload.issueType.trim()
-          ? payload.issueType.trim()
-          : undefined;
-      const assigneeAccountId =
-        typeof payload.assigneeAccountId === 'string' &&
-        payload.assigneeAccountId.trim()
-          ? payload.assigneeAccountId.trim()
-          : null;
-      const summaryOverride =
-        typeof payload.summaryOverride === 'string' &&
-        payload.summaryOverride.trim()
-          ? payload.summaryOverride.trim()
-          : undefined;
-
-      const source = await deps.storage.getDecision(projectKey, decisionId);
-      if (!source) {
-        throw new Error(`Decision ${decisionId} not found in ${projectKey}`);
-      }
-
-      const created = await deps.roster.draftAndCreateTicket({
-        projectKey,
-        decisionId,
-        issueType,
-        assigneeAccountId,
-        summaryOverride,
-      });
-
-      const actor =
-        typeof payload.actor === 'string' && payload.actor.trim()
-          ? payload.actor.trim()
-          : 'forge-ui';
-
-      await linkTicketToDecision(deps.decisions, {
-        projectKey,
-        source,
-        created,
-        actor,
-      });
-
+      const projectKey = requireString(payload.projectKey, 'projectKey');
+      const decisionId = requireString(payload.decisionId, 'decisionId');
+      const { created } = await createAndLinkTicket(
+        { decisions: deps.decisions, roster: deps.roster },
+        {
+          projectKey,
+          decisionId,
+          actor: optionalString(payload.actor) ?? 'forge-ui',
+          issueType: optionalString(payload.issueType),
+          assigneeAccountId: optionalString(payload.assigneeAccountId) ?? null,
+          summaryOverride: optionalString(payload.summaryOverride),
+        },
+      );
       return created;
     },
   };

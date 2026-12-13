@@ -80,6 +80,7 @@ export interface DecisionFilter {
   kind?: DecisionKind;
   currentOnly?: boolean;
   unresolvedOnly?: boolean;
+  isResolved?: boolean;
   limit?: number;
 }
 
@@ -181,8 +182,16 @@ export interface JiraPort {
   searchAssignableUsers(projectKey: string, query: string): Promise<JiraUserSummary[]>;
   getProjectDetails(projectKey: string): Promise<JiraProjectSummary>;
   createAndAssignIssue(input: CreateJiraIssueInput): Promise<CreatedJiraIssue>;
-  addIssueComment(issueKey: string, bodyText: string): Promise<void>;
-  issueCommentExists(issueKey: string, needle: string): Promise<boolean>;
+  addIssueComment(
+    issueKey: string,
+    bodyText: string,
+    options?: { asApp?: boolean },
+  ): Promise<void>;
+  issueCommentExists(
+    issueKey: string,
+    needle: string,
+    options?: { asApp?: boolean },
+  ): Promise<boolean>;
 }
 
 /**

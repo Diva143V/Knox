@@ -19,7 +19,11 @@ import type {
   RosterMember,
 } from '../domain/types';
 import { formatInvokeError } from './components/invokeError';
-import { knoxInvoke } from './components/knoxInvoke';
+import {
+  extractIssueKeyFromContext,
+  extractProjectKeyFromContext,
+  knoxInvoke,
+} from './components/knoxInvoke';
 
 interface IssuePanelContext {
   decisions: KnoxDecision[];
@@ -29,13 +33,10 @@ interface IssuePanelContext {
 
 function useIssueKeys() {
   const ctx = useProductContext();
-  const issueKey =
-    ctx?.extension?.issue?.key ??
-    (ctx as { platformContext?: { issueKey?: string } })?.platformContext?.issueKey;
-  const projectKey =
-    ctx?.extension?.project?.key ??
-    (ctx as { platformContext?: { projectKey?: string } })?.platformContext?.projectKey;
-  return { issueKey, projectKey };
+  return {
+    issueKey: extractIssueKeyFromContext(ctx),
+    projectKey: extractProjectKeyFromContext(ctx),
+  };
 }
 
 const App = () => {
@@ -44,6 +45,7 @@ const App = () => {
   const [resolutionNotes, setResolutionNotes] = useState<Record<string, string>>({});
   const [assignees, setAssignees] = useState<Record<string, RosterMember | null>>({});
   const [createdTickets, setCreatedTickets] = useState<Record<string, CreatedJiraIssue>>({});
+  const [defaultIssueType, setDefaultIssueType] = useState('Task');
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -53,11 +55,19 @@ const App = () => {
     setLoading(true);
     setError(null);
     try {
-      const data = await knoxInvoke<IssuePanelContext>('loadIssueContext', {
-        projectKey,
-        issueKey,
-      });
+      const [data, projectMeta] = await Promise.all([
+        knoxInvoke<IssuePanelContext>('loadIssueContext', {
+          projectKey,
+          issueKey,
+        }),
+        knoxInvoke<{ issueTypes: string[] }>('getProjectIssueTypes', {
+          projectKey,
+        }).catch(() => ({ issueTypes: ['Task'] })),
+      ]);
       setContext(data);
+      if (projectMeta.issueTypes.length > 0) {
+        setDefaultIssueType(projectMeta.issueTypes[0]!);
+      }
 
       const suggestions = await Promise.all(
         data.openDoubts.map(async (doubt) => {
@@ -113,7 +123,7 @@ const App = () => {
       const issue = await knoxInvoke<CreatedJiraIssue>('createFollowUpTicket', {
         projectKey,
         decisionId,
-        issueType: 'Task',
+        issueType: defaultIssueType,
         assigneeAccountId: assignees[decisionId]?.accountId ?? null,
       });
       setCreatedTickets((prev) => ({ ...prev, [decisionId]: issue }));

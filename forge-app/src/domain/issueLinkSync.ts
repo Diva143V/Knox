@@ -23,9 +23,11 @@ export async function syncKnoxIssueLinksToJira(
     const body = knoxIssueLinkCommentBody(decision);
 
     try {
-      const exists = await jira.issueCommentExists(decision.issueKey, marker);
+      const exists = await jira.issueCommentExists(decision.issueKey, marker, {
+        asApp: true,
+      });
       if (exists) continue;
-      await jira.addIssueComment(decision.issueKey, body);
+      await jira.addIssueComment(decision.issueKey, body, { asApp: true });
     } catch (error) {
       log(
         `Knox issue-link sync failed for ${decision.issueKey} (decision ${decision.id})`,

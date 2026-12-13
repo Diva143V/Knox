@@ -9,14 +9,14 @@ import ForgeReconciler, {
   useProductContext,
 } from '@forge/react';
 import React from 'react';
+import { extractProjectKeyFromContext } from './components/knoxInvoke';
 import { DecisionsLineageTab } from './components/DecisionsLineageTab';
 import { RosterTab } from './components/RosterTab';
 import { TicketCreatorTab } from './components/TicketCreatorTab';
 
 const App = () => {
   const ctx = useProductContext();
-  const projectKey =
-    ctx?.extension?.project?.key ?? (ctx as { platformContext?: { projectKey?: string } })?.platformContext?.projectKey;
+  const projectKey = extractProjectKeyFromContext(ctx);
 
   if (!projectKey) {
     return <Spinner label="Loading Jira project context…" />;

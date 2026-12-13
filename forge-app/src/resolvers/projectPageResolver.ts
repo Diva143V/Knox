@@ -1,10 +1,11 @@
 import Resolver from '@forge/resolver';
+import { optionalString, requireString } from '../actions/schemas';
 import { ForgeConfluenceAdapter } from '../adapters/forgeConfluenceAdapter';
 import { ForgeJiraAdapter } from '../adapters/forgeJiraAdapter';
 import { ForgeSqlStorageAdapter } from '../adapters/forgeSqlStorage';
 import { DecisionEngine, type SeedDemoResult } from '../domain/decisionEngine';
 import { RosterEngine } from '../domain/rosterEngine';
-import { linkTicketToDecision } from '../domain/ticketLink';
+import { createAndLinkTicket } from '../domain/ticketLink';
 import type {
   ConfluencePort,
   CreatedJiraIssue,
@@ -28,41 +29,27 @@ export interface ProjectPageDeps {
 type ResolverPayload = Record<string, unknown>;
 
 export function createProjectPageHandlers(deps: ProjectPageDeps) {
-  const requireProjectKey = (payload: ResolverPayload): string => {
-    const projectKey = String(payload.projectKey ?? '').trim();
-    if (!projectKey) {
-      throw new Error('projectKey is required');
-    }
-    return projectKey;
-  };
-
   return {
     listDecisions: async (payload: ResolverPayload): Promise<KnoxDecision[]> => {
-      const projectKey = requireProjectKey(payload);
+      const projectKey = requireString(payload.projectKey, 'projectKey');
       return deps.decisions.listDecisions({ projectKey });
     },
 
     traceLineage: async (payload: ResolverPayload): Promise<TraceResult> => {
-      const projectKey = requireProjectKey(payload);
-      const decisionId = String(payload.decisionId ?? '').trim();
-      if (!decisionId) {
-        throw new Error('decisionId is required');
-      }
+      const projectKey = requireString(payload.projectKey, 'projectKey');
+      const decisionId = requireString(payload.decisionId, 'decisionId');
       return deps.decisions.traceLineage(projectKey, decisionId);
     },
 
     seedDemoData: async (payload: ResolverPayload): Promise<SeedDemoResult> => {
-      const projectKey = requireProjectKey(payload);
+      const projectKey = requireString(payload.projectKey, 'projectKey');
       return deps.decisions.seedDemoProject(projectKey);
     },
 
     importConfluenceAdr: async (payload: ResolverPayload): Promise<KnoxDecision> => {
-      const projectKey = requireProjectKey(payload);
-      const pageId = String(payload.pageId ?? '').trim();
-      if (!pageId) {
-        throw new Error('pageId is required');
-      }
-      const actor = String(payload.actor ?? 'project-page-user').trim() || 'project-page-user';
+      const projectKey = requireString(payload.projectKey, 'projectKey');
+      const pageId = requireString(payload.pageId, 'pageId');
+      const actor = optionalString(payload.actor) ?? 'project-page-user';
       return deps.decisions.importConfluenceAdr(
         projectKey,
         pageId,
@@ -72,20 +59,20 @@ export function createProjectPageHandlers(deps: ProjectPageDeps) {
     },
 
     listRosterMembers: async (payload: ResolverPayload): Promise<RosterMember[]> => {
-      const projectKey = requireProjectKey(payload);
+      const projectKey = requireString(payload.projectKey, 'projectKey');
       return deps.roster.listMembers(projectKey);
     },
 
     searchAssignableUsers: async (
       payload: ResolverPayload,
     ): Promise<JiraUserSummary[]> => {
-      const projectKey = requireProjectKey(payload);
+      const projectKey = requireString(payload.projectKey, 'projectKey');
       const query = String(payload.query ?? '').trim();
       return deps.jira.searchAssignableUsers(projectKey, query);
     },
 
     addRosterMember: async (payload: ResolverPayload): Promise<RosterMember> => {
-      const projectKey = requireProjectKey(payload);
+      const projectKey = requireString(payload.projectKey, 'projectKey');
       const accountId = String(payload.accountId ?? '').trim();
       const displayName = String(payload.displayName ?? '').trim();
       const role = String(payload.role ?? '').trim() as RosterRole;
@@ -113,11 +100,8 @@ export function createProjectPageHandlers(deps: ProjectPageDeps) {
     },
 
     removeRosterMember: async (payload: ResolverPayload): Promise<{ ok: true }> => {
-      const projectKey = requireProjectKey(payload);
-      const accountId = String(payload.accountId ?? '').trim();
-      if (!accountId) {
-        throw new Error('accountId is required');
-      }
+      const projectKey = requireString(payload.projectKey, 'projectKey');
+      const accountId = requireString(payload.accountId, 'accountId');
       await deps.roster.removeMember(projectKey, accountId);
       return { ok: true };
     },
@@ -125,69 +109,34 @@ export function createProjectPageHandlers(deps: ProjectPageDeps) {
     suggestAssignee: async (
       payload: ResolverPayload,
     ): Promise<RosterMember | null> => {
-      const projectKey = requireProjectKey(payload);
-      const decisionId = String(payload.decisionId ?? '').trim();
-      if (!decisionId) {
-        throw new Error('decisionId is required');
-      }
+      const projectKey = requireString(payload.projectKey, 'projectKey');
+      const decisionId = requireString(payload.decisionId, 'decisionId');
       return deps.roster.suggestAssigneeForDecision(projectKey, decisionId);
     },
 
     createTicketFromDecision: async (
       payload: ResolverPayload,
     ): Promise<CreatedJiraIssue> => {
-      const projectKey = requireProjectKey(payload);
-      const decisionId = String(payload.decisionId ?? '').trim();
-      if (!decisionId) {
-        throw new Error('decisionId is required');
-      }
-      const issueType =
-        typeof payload.issueType === 'string' && payload.issueType.trim()
-          ? payload.issueType.trim()
-          : undefined;
-      const assigneeAccountId =
-        typeof payload.assigneeAccountId === 'string' &&
-        payload.assigneeAccountId.trim()
-          ? payload.assigneeAccountId.trim()
-          : null;
-      const summaryOverride =
-        typeof payload.summaryOverride === 'string' &&
-        payload.summaryOverride.trim()
-          ? payload.summaryOverride.trim()
-          : undefined;
-
-      const source = await deps.storage.getDecision(projectKey, decisionId);
-      if (!source) {
-        throw new Error(`Decision ${decisionId} not found in ${projectKey}`);
-      }
-
-      const created = await deps.roster.draftAndCreateTicket({
-        projectKey,
-        decisionId,
-        issueType,
-        assigneeAccountId,
-        summaryOverride,
-      });
-
-      const actor =
-        typeof payload.actor === 'string' && payload.actor.trim()
-          ? payload.actor.trim()
-          : 'forge-ui';
-
-      await linkTicketToDecision(deps.decisions, {
-        projectKey,
-        source,
-        created,
-        actor,
-      });
-
+      const projectKey = requireString(payload.projectKey, 'projectKey');
+      const decisionId = requireString(payload.decisionId, 'decisionId');
+      const { created } = await createAndLinkTicket(
+        { decisions: deps.decisions, roster: deps.roster },
+        {
+          projectKey,
+          decisionId,
+          actor: optionalString(payload.actor) ?? 'forge-ui',
+          issueType: optionalString(payload.issueType),
+          assigneeAccountId: optionalString(payload.assigneeAccountId) ?? null,
+          summaryOverride: optionalString(payload.summaryOverride),
+        },
+      );
       return created;
     },
 
     getProjectIssueTypes: async (
       payload: ResolverPayload,
     ): Promise<{ issueTypes: string[] }> => {
-      const projectKey = requireProjectKey(payload);
+      const projectKey = requireString(payload.projectKey, 'projectKey');
       const details = await deps.jira.getProjectDetails(projectKey);
       return { issueTypes: details.issueTypes };
     },

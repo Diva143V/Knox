@@ -1,13 +1,21 @@
 import { invoke } from '@forge/bridge';
 
-/** Unwraps Forge resolver payloads whether returned bare or in `{ body }`. */
 export async function knoxInvoke<T>(
-  functionKey: string,
-  payload: Record<string, unknown> = {},
+  resolverName: string,
+  payload: Record<string, unknown>,
 ): Promise<T> {
-  const raw: unknown = await invoke(functionKey, payload);
-  if (raw !== null && typeof raw === 'object' && 'body' in raw) {
-    return (raw as { body: T }).body;
-  }
-  return raw as T;
+  return (await invoke(resolverName, payload)) as T;
+}
+
+type ProductCtx = {
+  extension?: { project?: { key?: string }; issue?: { key?: string } };
+  platformContext?: { projectKey?: string; issueKey?: string };
+} | null | undefined;
+
+export function extractProjectKeyFromContext(ctx: ProductCtx): string | undefined {
+  return ctx?.extension?.project?.key ?? ctx?.platformContext?.projectKey;
+}
+
+export function extractIssueKeyFromContext(ctx: ProductCtx): string | undefined {
+  return ctx?.extension?.issue?.key ?? ctx?.platformContext?.issueKey;
 }

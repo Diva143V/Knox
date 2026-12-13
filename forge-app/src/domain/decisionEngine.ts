@@ -93,6 +93,12 @@ export class DecisionEngine {
     return updated;
   }
 
+  /** Retrieves a single decision by ID within a project. */
+  async getDecision(projectKey: string, id: string): Promise<KnoxDecision | null> {
+    await this.storage.ensureReady();
+    return this.storage.getDecision(projectKey, id);
+  }
+
   /** Lists decisions for a project or issue using typed filter parameters. */
   async listDecisions(filter: DecisionFilter): Promise<KnoxDecision[]> {
     await this.storage.ensureReady();

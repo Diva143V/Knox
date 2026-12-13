@@ -59,6 +59,9 @@ export class InMemoryStorageAdapter implements StoragePort {
       if (filter.kind && d.kind !== filter.kind) return false;
       if (filter.currentOnly && !d.isCurrent) return false;
       if (filter.unresolvedOnly && d.isResolved) return false;
+      if (filter.isResolved !== undefined && d.isResolved !== filter.isResolved) {
+        return false;
+      }
       return true;
     });
     matches.sort((a, b) => b.createdAt.localeCompare(a.createdAt));

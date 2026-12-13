@@ -4,7 +4,7 @@ import { ForgeSqlStorageAdapter } from '../adapters/forgeSqlStorage';
 import { DecisionEngine } from '../domain/decisionEngine';
 import { GuardrailMatcher } from '../domain/guardrailMatcher';
 import { RosterEngine } from '../domain/rosterEngine';
-import { linkTicketToDecision, ticketRelationType } from '../domain/ticketLink';
+import { createAndLinkTicket } from '../domain/ticketLink';
 import type { ConfluencePort } from '../domain/types';
 import {
   optionalString,
@@ -206,29 +206,17 @@ export function createKnoxActionHandlers(deps: KnoxActionDeps) {
     const projectKey = requireString(payload.projectKey, 'projectKey');
     const decisionId = requireString(payload.decisionId, 'decisionId');
 
-    const source = await decisions.listDecisions({
-      projectKey,
-      limit: 1000,
-    }).then((items) => items.find((item) => item.id === decisionId));
-    if (!source) {
-      throw new Error(`Decision ${decisionId} not found in ${projectKey}`);
-    }
-
-    const created = await roster.draftAndCreateTicket({
-      projectKey,
-      decisionId,
-      issueType: optionalString(payload.issueType),
-      assigneeAccountId: optionalString(payload.assigneeAccountId) ?? null,
-      summaryOverride: optionalString(payload.summaryOverride),
-    });
-
-    const relationType = ticketRelationType(source.kind);
-    const linkDecision = await linkTicketToDecision(decisions, {
-      projectKey,
-      source,
-      created,
-      actor: resolveActor(payload, context),
-    });
+    const { created, linkDecision, relationType } = await createAndLinkTicket(
+      { decisions, roster },
+      {
+        projectKey,
+        decisionId,
+        actor: resolveActor(payload, context),
+        issueType: optionalString(payload.issueType),
+        assigneeAccountId: optionalString(payload.assigneeAccountId) ?? null,
+        summaryOverride: optionalString(payload.summaryOverride),
+      },
+    );
 
     return formatMarkdown('Jira ticket created', [
       `- **Issue key:** **${created.key}**`,

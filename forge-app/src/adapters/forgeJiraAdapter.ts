@@ -34,14 +34,15 @@ export class ForgeJiraAdapter implements JiraPort {
   private async requestJiraJson<T>(
     label: string,
     targetRoute: Route,
-    init?: { method?: string; body?: unknown },
+    init?: { method?: string; body?: unknown; asApp?: boolean },
   ): Promise<T> {
     const headers: Record<string, string> = { Accept: 'application/json' };
     if (init?.body !== undefined) {
       headers['Content-Type'] = 'application/json';
     }
 
-    const response = await api.asUser().requestJira(targetRoute, {
+    const client = init?.asApp ? api.asApp() : api.asUser();
+    const response = await client.requestJira(targetRoute, {
       method: init?.method ?? 'GET',
       headers,
       body: init?.body !== undefined ? JSON.stringify(init.body) : undefined,
@@ -118,12 +119,17 @@ export class ForgeJiraAdapter implements JiraPort {
     };
   }
 
-  async addIssueComment(issueKey: string, bodyText: string): Promise<void> {
+  async addIssueComment(
+    issueKey: string,
+    bodyText: string,
+    options?: { asApp?: boolean },
+  ): Promise<void> {
     await this.requestJiraJson<unknown>(
       'Jira comment failed',
       route`/rest/api/3/issue/${issueKey}/comment`,
       {
         method: 'POST',
+        asApp: options?.asApp,
         body: {
           body: {
             version: 1,
@@ -140,26 +146,20 @@ export class ForgeJiraAdapter implements JiraPort {
     );
   }
 
-  async issueCommentExists(issueKey: string, needle: string): Promise<boolean> {
-    const response = await api.asUser().requestJira(
-      route`/rest/api/3/issue/${issueKey}/comment`,
-      {
-        method: 'GET',
-        headers: { Accept: 'application/json' },
-      },
-    );
-
-    if (!response.ok) {
-      throw new Error(
-        `Jira comment lookup failed (${response.status} ${response.statusText})`,
-      );
-    }
-
-    const payload = (await response.json()) as {
+  async issueCommentExists(
+    issueKey: string,
+    needle: string,
+    options?: { asApp?: boolean },
+  ): Promise<boolean> {
+    const payload = await this.requestJiraJson<{
       comments?: Array<{
         body?: { content?: Array<{ content?: Array<{ text?: string }> }> };
       }>;
-    };
+    }>(
+      'Jira comment lookup failed',
+      route`/rest/api/3/issue/${issueKey}/comment`,
+      { asApp: options?.asApp },
+    );
 
     return (payload.comments ?? []).some((comment) =>
       commentTextIncludes(comment.body, needle),
