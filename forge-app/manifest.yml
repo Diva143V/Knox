@@ -347,7 +347,7 @@ app:
     name: nodejs22.x
     memoryMB: 256
     architecture: arm64
-  id: ari:cloud:ecosystem::app/23054f6b-600c-418c-a71c-5a47a4f7e4e5
+  id: ari:cloud:ecosystem::app/ad3c5fa9-3353-4115-94fb-33c85b36f461
   licensing:
     enabled: false
   rovo:
