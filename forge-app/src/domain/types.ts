@@ -1,0 +1,190 @@
+/**
+ * Core domain types and seam interfaces for Knox for Atlassian Forge.
+ *
+ * This module owns zero Forge SDK dependencies so every domain module can be
+ * exercised deterministically through in-memory adapters or Forge runtime adapters.
+ */
+
+export type DecisionKind = 'decide' | 'doubt' | 'guardrail' | 'note';
+
+export type RelationType =
+  | 'depends_on'
+  | 'implements'
+  | 'verifies'
+  | 'resolves'
+  | 'contradicts'
+  | 'supersedes'
+  | 'relates_to';
+
+export type RosterRole =
+  | 'guardrail_owner'
+  | 'doubt_resolver'
+  | 'reviewer'
+  | 'contributor';
+
+export interface KnoxDecision {
+  id: string;
+  projectKey: string;
+  issueKey: string | null;
+  actor: string;
+  kind: DecisionKind;
+  summary: string;
+  rationale: string | null;
+  rejectedAlternatives: string[];
+  files: string[];
+  tags: string[];
+  isCurrent: boolean;
+  isResolved: boolean;
+  resolutionNote: string | null;
+  confluencePageId: string | null;
+  createdAt: string;
+}
+
+export interface DecisionRelation {
+  id: string;
+  projectKey: string;
+  sourceId: string;
+  targetId: string;
+  relationType: RelationType;
+}
+
+export interface RosterMember {
+  projectKey: string;
+  accountId: string;
+  displayName: string;
+  avatarUrl: string | null;
+  role: RosterRole;
+  ownedPaths: string[];
+  addedAt: string;
+}
+
+export interface RecordDecisionInput {
+  projectKey: string;
+  issueKey?: string | null;
+  actor: string;
+  kind: DecisionKind;
+  summary: string;
+  rationale?: string | null;
+  rejectedAlternatives?: string[];
+  files?: string[];
+  tags?: string[];
+  supersedesId?: string | null;
+  relatedToId?: string | null;
+  relationType?: RelationType;
+  confluencePageId?: string | null;
+}
+
+export interface DecisionFilter {
+  projectKey: string;
+  issueKey?: string;
+  kind?: DecisionKind;
+  currentOnly?: boolean;
+  unresolvedOnly?: boolean;
+  limit?: number;
+}
+
+export interface TraceResult {
+  root: KnoxDecision;
+  ancestors: KnoxDecision[];
+  descendants: KnoxDecision[];
+  relations: DecisionRelation[];
+}
+
+export interface AskResult {
+  answer: string;
+  citations: KnoxDecision[];
+}
+
+export interface GuardrailFinding {
+  decision: KnoxDecision;
+  reason: string;
+  matchedFiles: string[];
+  matchedRejectedAlternatives: string[];
+  severity: 'blocker' | 'warning';
+}
+
+export interface GuardrailCheckResult {
+  passed: boolean;
+  findings: GuardrailFinding[];
+}
+
+export interface JiraUserSummary {
+  accountId: string;
+  displayName: string;
+  avatarUrl: string | null;
+  active: boolean;
+}
+
+export interface JiraProjectSummary {
+  key: string;
+  name: string;
+  issueTypes: string[];
+}
+
+export interface CreateJiraIssueInput {
+  projectKey: string;
+  summary: string;
+  issueType: string;
+  assigneeAccountId?: string | null;
+  rationale?: string | null;
+  rejectedAlternatives?: string[];
+  files?: string[];
+  sourceDecisionId?: string | null;
+  parentIssueKey?: string | null;
+}
+
+export interface CreatedJiraIssue {
+  id: string;
+  key: string;
+  url: string;
+  assigneeAccountId: string | null;
+}
+
+export interface ConfluencePageSummary {
+  id: string;
+  title: string;
+  spaceId: string | null;
+  bodyText: string;
+}
+
+/**
+ * Persistence seam implemented by both ForgeSqlStorageAdapter and InMemoryStorageAdapter.
+ */
+export interface StoragePort {
+  ensureReady(): Promise<void>;
+  saveDecision(decision: KnoxDecision): Promise<void>;
+  getDecision(projectKey: string, id: string): Promise<KnoxDecision | null>;
+  listDecisions(filter: DecisionFilter): Promise<KnoxDecision[]>;
+  markSuperseded(projectKey: string, id: string): Promise<void>;
+  resolveDecisionDoubt(
+    projectKey: string,
+    id: string,
+    resolutionNote: string,
+  ): Promise<KnoxDecision | null>;
+  linkIssueToDecision(projectKey: string, id: string, issueKey: string): Promise<void>;
+
+  saveRelation(relation: DecisionRelation): Promise<void>;
+  listRelations(projectKey: string): Promise<DecisionRelation[]>;
+
+  upsertRosterMember(member: RosterMember): Promise<void>;
+  removeRosterMember(projectKey: string, accountId: string): Promise<void>;
+  listRosterMembers(projectKey: string): Promise<RosterMember[]>;
+}
+
+/**
+ * Jira REST integration seam implemented by ForgeJiraAdapter and FakeJiraAdapter.
+ */
+export interface JiraPort {
+  searchAssignableUsers(projectKey: string, query: string): Promise<JiraUserSummary[]>;
+  getProjectDetails(projectKey: string): Promise<JiraProjectSummary>;
+  createAndAssignIssue(input: CreateJiraIssueInput): Promise<CreatedJiraIssue>;
+  addIssueComment(issueKey: string, bodyText: string): Promise<void>;
+}
+
+/**
+ * Confluence REST integration seam implemented by ForgeConfluenceAdapter and FakeConfluenceAdapter.
+ */
+export interface ConfluencePort {
+  getPage(pageId: string): Promise<ConfluencePageSummary>;
+}
+

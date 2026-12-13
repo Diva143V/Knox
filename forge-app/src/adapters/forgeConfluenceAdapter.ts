@@ -1,0 +1,50 @@
+import api, { route } from '@forge/api';
+import type { ConfluencePageSummary, ConfluencePort } from '../domain/types.js';
+
+interface ConfluencePageApiResponse {
+  id: string;
+  title: string;
+  spaceId?: string;
+  body?: {
+    storage?: {
+      value?: string;
+    };
+  };
+}
+
+/**
+ * Atlassian Forge implementation of ConfluencePort using Confluence v2 REST API.
+ */
+export class ForgeConfluenceAdapter implements ConfluencePort {
+  async getPage(pageId: string): Promise<ConfluencePageSummary> {
+    const response = await api.asUser().requestConfluence(
+      route`/wiki/api/v2/pages/${pageId}?body-format=storage`,
+      { headers: { Accept: 'application/json' } },
+    );
+
+    if (!response.ok) {
+      throw new Error(
+        `Confluence page fetch failed (${response.status} ${response.statusText})`,
+      );
+    }
+
+    const page = (await response.json()) as ConfluencePageApiResponse;
+    const rawHtml = page.body?.storage?.value ?? '';
+
+    return {
+      id: page.id,
+      title: page.title,
+      spaceId: page.spaceId ?? null,
+      bodyText: stripHtml(rawHtml),
+    };
+  }
+}
+
+function stripHtml(html: string): string {
+  return html
+    .replace(/<\/(p|li|h[1-6]|div|tr)>/gi, '\n')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\n{2,}/g, '\n')
+    .trim();
+}

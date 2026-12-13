@@ -1,0 +1,125 @@
+import { describe, expect, it } from 'vitest';
+import { InMemoryStorageAdapter } from './fakes.js';
+import { DecisionEngine } from '../domain/decisionEngine.js';
+import { GuardrailMatcher } from '../domain/guardrailMatcher.js';
+
+describe('DecisionEngine & GuardrailMatcher', () => {
+  it('records a decision, supersedes an older one, and traces causal lineage', async () => {
+    const storage = new InMemoryStorageAdapter();
+    const engine = new DecisionEngine(storage);
+
+    const v1 = await engine.recordDecision({
+      projectKey: 'KNOX',
+      actor: 'alice',
+      kind: 'decide',
+      summary: 'Use KVS for decisions',
+      rationale: 'Quick prototype',
+      files: ['src/storage/index.ts'],
+      tags: ['storage'],
+    });
+
+    const v2 = await engine.recordDecision({
+      projectKey: 'KNOX',
+      issueKey: 'KNOX-12',
+      actor: 'bob',
+      kind: 'decide',
+      summary: 'Use Forge SQL for decisions and relations',
+      rationale: 'Supports relational queries and avoids 240 KiB KVS cap',
+      rejectedAlternatives: ['Raw KVS blobs for all graph nodes'],
+      files: ['src/adapters/forgeSqlStorage.ts'],
+      tags: ['storage', 'sql'],
+      supersedesId: v1.id,
+    });
+
+    const oldAfter = await storage.getDecision('KNOX', v1.id);
+    expect(oldAfter?.isCurrent).toBe(false);
+    expect(v2.isCurrent).toBe(true);
+
+    const trace = await engine.traceLineage('KNOX', v2.id);
+    expect(trace.root.id).toBe(v2.id);
+    expect(trace.descendants.map((d) => d.id)).toContain(v1.id);
+  });
+
+  it('records an open doubt and resolves it with a resolution note', async () => {
+    const storage = new InMemoryStorageAdapter();
+    const engine = new DecisionEngine(storage);
+
+    const doubt = await engine.recordDecision({
+      projectKey: 'KNOX',
+      issueKey: 'KNOX-5',
+      actor: 'carol',
+      kind: 'doubt',
+      summary: 'Should Forge SQL delete relations manually?',
+      files: ['src/adapters/forgeSqlStorage.ts'],
+    });
+    expect(doubt.isResolved).toBe(false);
+
+    const resolved = await engine.resolveDoubt(
+      'KNOX',
+      doubt.id,
+      'Yes, Forge SQL omits ON DELETE CASCADE so storage deletes child edges.',
+    );
+    expect(resolved.isResolved).toBe(true);
+    expect(resolved.resolutionNote).toContain('ON DELETE CASCADE');
+  });
+
+  it('flags rejected alternatives, touched files, and open doubts in GuardrailMatcher', async () => {
+    const storage = new InMemoryStorageAdapter();
+    const engine = new DecisionEngine(storage);
+    const matcher = new GuardrailMatcher(storage);
+
+    await engine.recordDecision({
+      projectKey: 'KNOX',
+      actor: 'alice',
+      kind: 'guardrail',
+      summary: 'Contain all SQL inside storage adapter',
+      rejectedAlternatives: ['Raw SQL outside storage'],
+      files: ['src/adapters/forgeSqlStorage.ts'],
+      tags: ['sql', 'architecture'],
+    });
+
+    await engine.recordDecision({
+      projectKey: 'KNOX',
+      actor: 'bob',
+      kind: 'doubt',
+      summary: 'Verify rate-limit backoff on bulk Jira ticket creation',
+      files: ['src/adapters/forgeJiraAdapter.ts'],
+    });
+
+    const check = await matcher.checkFiles(
+      'KNOX',
+      ['src/adapters/forgeSqlStorage.ts', 'src/adapters/forgeJiraAdapter.ts'],
+      'Add raw sql outside storage for quick query',
+    );
+
+    expect(check.passed).toBe(false);
+    expect(check.findings.length).toBe(2);
+    expect(check.findings[0].severity).toBe('blocker');
+    expect(check.findings[0].matchedRejectedAlternatives).toContain(
+      'Raw SQL outside storage',
+    );
+  });
+
+  it('answers architectural questions with grounded citations', async () => {
+    const storage = new InMemoryStorageAdapter();
+    const engine = new DecisionEngine(storage);
+
+    await engine.recordDecision({
+      projectKey: 'KNOX',
+      actor: 'alice',
+      kind: 'decide',
+      summary: 'Use api.asUser() for Jira issue creation',
+      rationale: 'Preserves invoking user permissions and creator attribution',
+      files: ['src/adapters/forgeJiraAdapter.ts'],
+      tags: ['jira', 'security'],
+    });
+
+    const result = await engine.askProjectMemory(
+      'KNOX',
+      'Why do we use asUser for Jira issue creation?',
+    );
+
+    expect(result.citations.length).toBe(1);
+    expect(result.answer).toContain('api.asUser()');
+  });
+});

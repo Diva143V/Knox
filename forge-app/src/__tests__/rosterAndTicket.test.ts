@@ -1,0 +1,92 @@
+import { describe, expect, it } from 'vitest';
+import { FakeJiraAdapter, InMemoryStorageAdapter } from './fakes.js';
+import { DecisionEngine } from '../domain/decisionEngine.js';
+import { RosterEngine } from '../domain/rosterEngine.js';
+
+describe('RosterEngine & Jira ticket creation', () => {
+  it('adds Jira users to the project roster and routes best assignee by file ownership', async () => {
+    const storage = new InMemoryStorageAdapter();
+    const jira = new FakeJiraAdapter();
+    jira.assignableUsers = [
+      {
+        accountId: 'acc-storage',
+        displayName: 'Priya Sharma',
+        avatarUrl: null,
+        active: true,
+      },
+      {
+        accountId: 'acc-ui',
+        displayName: 'Liam Chen',
+        avatarUrl: null,
+        active: true,
+      },
+    ];
+
+    const roster = new RosterEngine(storage, jira);
+    const searchHits = await roster.searchJiraUsers('KNOX', 'priya');
+    expect(searchHits.map((u) => u.accountId)).toEqual(['acc-storage']);
+
+    await roster.addMember({
+      projectKey: 'KNOX',
+      accountId: 'acc-storage',
+      displayName: 'Priya Sharma',
+      role: 'guardrail_owner',
+      ownedPaths: ['src/adapters/forgeSql*', 'src/domain/'],
+    });
+
+    await roster.addMember({
+      projectKey: 'KNOX',
+      accountId: 'acc-ui',
+      displayName: 'Liam Chen',
+      role: 'contributor',
+      ownedPaths: ['src/frontend/'],
+    });
+
+    const matched = await roster.resolveBestAssignee(
+      'KNOX',
+      ['src/adapters/forgeSqlStorage.ts'],
+      'guardrail',
+    );
+    expect(matched?.accountId).toBe('acc-storage');
+  });
+
+  it('creates and assigns a Jira ticket with rationale and rejected alternatives, linking back to Knox', async () => {
+    const storage = new InMemoryStorageAdapter();
+    const jira = new FakeJiraAdapter();
+    const decisions = new DecisionEngine(storage);
+    const roster = new RosterEngine(storage, jira);
+
+    await roster.addMember({
+      projectKey: 'KNOX',
+      accountId: 'acc-sec',
+      displayName: 'Alex Rivera',
+      role: 'doubt_resolver',
+      ownedPaths: ['src/adapters/'],
+    });
+
+    const doubt = await decisions.recordDecision({
+      projectKey: 'KNOX',
+      actor: 'cursor',
+      kind: 'doubt',
+      summary: 'Confirm Jira 429 retry policy in ForgeJiraAdapter',
+      rationale: 'Bulk follow-ups may hit Jira Cloud rate limits',
+      rejectedAlternatives: ['Silently drop failed issue requests'],
+      files: ['src/adapters/forgeJiraAdapter.ts'],
+    });
+
+    const created = await roster.draftAndCreateTicket({
+      projectKey: 'KNOX',
+      decisionId: doubt.id,
+      issueType: 'Task',
+    });
+
+    expect(created.key).toBe('KNOX-101');
+    expect(created.assigneeAccountId).toBe('acc-sec');
+    expect(jira.createdIssues[0].input.rejectedAlternatives).toContain(
+      'Silently drop failed issue requests',
+    );
+
+    const updated = await storage.getDecision('KNOX', doubt.id);
+    expect(updated?.issueKey).toBe('KNOX-101');
+  });
+});

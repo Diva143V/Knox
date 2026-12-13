@@ -1,0 +1,359 @@
+import { migrationRunner, sql } from '@forge/sql';
+import type {
+  DecisionFilter,
+  DecisionKind,
+  DecisionRelation,
+  KnoxDecision,
+  RelationType,
+  RosterMember,
+  RosterRole,
+  StoragePort,
+} from '../domain/types.js';
+
+interface DecisionRow {
+  id: string;
+  project_key: string;
+  issue_key: string | null;
+  actor: string;
+  kind: string;
+  summary: string;
+  rationale: string | null;
+  rejected_alternatives_json: string;
+  files_json: string;
+  tags_json: string;
+  is_current: number;
+  is_resolved: number;
+  resolution_note: string | null;
+  confluence_page_id: string | null;
+  created_at: string;
+}
+
+interface RelationRow {
+  id: string;
+  project_key: string;
+  source_id: string;
+  target_id: string;
+  relation_type: string;
+}
+
+interface RosterRow {
+  project_key: string;
+  account_id: string;
+  display_name: string;
+  avatar_url: string | null;
+  role: string;
+  owned_paths_json: string;
+  added_at: string;
+}
+
+let migrationPromise: Promise<void> | null = null;
+
+/**
+ * Forge SQL implementation of StoragePort using TiDB-compatible MySQL tables
+ * and idempotent migrationRunner checkpoints.
+ */
+export class ForgeSqlStorageAdapter implements StoragePort {
+  async ensureReady(): Promise<void> {
+    if (!migrationPromise) {
+      migrationPromise = runMigrations().catch((err) => {
+        migrationPromise = null;
+        throw err;
+      });
+    }
+    await migrationPromise;
+  }
+
+  async saveDecision(decision: KnoxDecision): Promise<void> {
+    const query = `
+      INSERT INTO knox_decisions (
+        id, project_key, issue_key, actor, kind, summary, rationale,
+        rejected_alternatives_json, files_json, tags_json,
+        is_current, is_resolved, resolution_note, confluence_page_id, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON DUPLICATE KEY UPDATE
+        issue_key = VALUES(issue_key),
+        summary = VALUES(summary),
+        rationale = VALUES(rationale),
+        rejected_alternatives_json = VALUES(rejected_alternatives_json),
+        files_json = VALUES(files_json),
+        tags_json = VALUES(tags_json),
+        is_current = VALUES(is_current),
+        is_resolved = VALUES(is_resolved),
+        resolution_note = VALUES(resolution_note),
+        confluence_page_id = VALUES(confluence_page_id)
+    `;
+
+    await sql
+      .prepare(query)
+      .bindParams(
+        decision.id,
+        decision.projectKey,
+        decision.issueKey,
+        decision.actor,
+        decision.kind,
+        decision.summary,
+        decision.rationale,
+        JSON.stringify(decision.rejectedAlternatives),
+        JSON.stringify(decision.files),
+        JSON.stringify(decision.tags),
+        decision.isCurrent ? 1 : 0,
+        decision.isResolved ? 1 : 0,
+        decision.resolutionNote,
+        decision.confluencePageId,
+        decision.createdAt,
+      )
+      .execute();
+  }
+
+  async getDecision(projectKey: string, id: string): Promise<KnoxDecision | null> {
+    const result = await sql
+      .prepare<DecisionRow>(
+        'SELECT * FROM knox_decisions WHERE project_key = ? AND id = ? LIMIT 1',
+      )
+      .bindParams(projectKey, id)
+      .execute();
+
+    const row = result.rows[0];
+    return row ? mapDecisionRow(row) : null;
+  }
+
+  async listDecisions(filter: DecisionFilter): Promise<KnoxDecision[]> {
+    const clauses: string[] = ['project_key = ?'];
+    const params: Array<string | number> = [filter.projectKey];
+
+    if (filter.issueKey) {
+      clauses.push('issue_key = ?');
+      params.push(filter.issueKey);
+    }
+    if (filter.kind) {
+      clauses.push('kind = ?');
+      params.push(filter.kind);
+    }
+    if (filter.currentOnly) {
+      clauses.push('is_current = 1');
+    }
+    if (filter.unresolvedOnly) {
+      clauses.push('is_resolved = 0');
+    }
+
+    let limitClause = '';
+    if (filter.limit !== undefined) {
+      limitClause = ' LIMIT ?';
+      params.push(Math.max(1, Math.min(200, filter.limit)));
+    }
+    const query = `SELECT * FROM knox_decisions WHERE ${clauses.join(' AND ')} ORDER BY created_at DESC${limitClause}`;
+
+    const result = await sql
+      .prepare<DecisionRow>(query)
+      .bindParams(...params)
+      .execute();
+
+    return result.rows.map(mapDecisionRow);
+  }
+
+  async markSuperseded(projectKey: string, id: string): Promise<void> {
+    await sql
+      .prepare('UPDATE knox_decisions SET is_current = 0 WHERE project_key = ? AND id = ?')
+      .bindParams(projectKey, id)
+      .execute();
+  }
+
+  async resolveDecisionDoubt(
+    projectKey: string,
+    id: string,
+    resolutionNote: string,
+  ): Promise<KnoxDecision | null> {
+    await sql
+      .prepare(
+        'UPDATE knox_decisions SET is_resolved = 1, resolution_note = ? WHERE project_key = ? AND id = ?',
+      )
+      .bindParams(resolutionNote, projectKey, id)
+      .execute();
+
+    return this.getDecision(projectKey, id);
+  }
+
+  async linkIssueToDecision(
+    projectKey: string,
+    id: string,
+    issueKey: string,
+  ): Promise<void> {
+    await sql
+      .prepare('UPDATE knox_decisions SET issue_key = ? WHERE project_key = ? AND id = ?')
+      .bindParams(issueKey, projectKey, id)
+      .execute();
+  }
+
+  async saveRelation(relation: DecisionRelation): Promise<void> {
+    const [source, target] = await Promise.all([
+      this.getDecision(relation.projectKey, relation.sourceId),
+      this.getDecision(relation.projectKey, relation.targetId),
+    ]);
+    if (!source || !target) {
+      throw new Error(
+        `Cannot save relation ${relation.sourceId} -> ${relation.targetId}: missing decision in ${relation.projectKey}`,
+      );
+    }
+
+    await sql
+      .prepare(
+        'INSERT INTO knox_relations (id, project_key, source_id, target_id, relation_type) VALUES (?, ?, ?, ?, ?)',
+      )
+      .bindParams(
+        relation.id,
+        relation.projectKey,
+        relation.sourceId,
+        relation.targetId,
+        relation.relationType,
+      )
+      .execute();
+  }
+
+  async listRelations(projectKey: string): Promise<DecisionRelation[]> {
+    const result = await sql
+      .prepare<RelationRow>(
+        'SELECT id, project_key, source_id, target_id, relation_type FROM knox_relations WHERE project_key = ?',
+      )
+      .bindParams(projectKey)
+      .execute();
+
+    return result.rows.map((row) => ({
+      id: row.id,
+      projectKey: row.project_key,
+      sourceId: row.source_id,
+      targetId: row.target_id,
+      relationType: row.relation_type as RelationType,
+    }));
+  }
+
+  async upsertRosterMember(member: RosterMember): Promise<void> {
+    const query = `
+      INSERT INTO knox_roster (
+        project_key, account_id, display_name, avatar_url, role, owned_paths_json, added_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON DUPLICATE KEY UPDATE
+        display_name = VALUES(display_name),
+        avatar_url = VALUES(avatar_url),
+        role = VALUES(role),
+        owned_paths_json = VALUES(owned_paths_json)
+    `;
+
+    await sql
+      .prepare(query)
+      .bindParams(
+        member.projectKey,
+        member.accountId,
+        member.displayName,
+        member.avatarUrl,
+        member.role,
+        JSON.stringify(member.ownedPaths),
+        member.addedAt,
+      )
+      .execute();
+  }
+
+  async removeRosterMember(projectKey: string, accountId: string): Promise<void> {
+    await sql
+      .prepare('DELETE FROM knox_roster WHERE project_key = ? AND account_id = ?')
+      .bindParams(projectKey, accountId)
+      .execute();
+  }
+
+  async listRosterMembers(projectKey: string): Promise<RosterMember[]> {
+    const result = await sql
+      .prepare<RosterRow>(
+        'SELECT project_key, account_id, display_name, avatar_url, role, owned_paths_json, added_at FROM knox_roster WHERE project_key = ? ORDER BY display_name ASC',
+      )
+      .bindParams(projectKey)
+      .execute();
+
+    return result.rows.map((row) => ({
+      projectKey: row.project_key,
+      accountId: row.account_id,
+      displayName: row.display_name,
+      avatarUrl: row.avatar_url,
+      role: row.role as RosterRole,
+      ownedPaths: parseJsonArray(row.owned_paths_json),
+      addedAt: row.added_at,
+    }));
+  }
+}
+
+async function runMigrations(): Promise<void> {
+  await migrationRunner
+    .enqueue(
+      'v001_decisions',
+      `CREATE TABLE IF NOT EXISTS knox_decisions (
+        id VARCHAR(64) PRIMARY KEY,
+        project_key VARCHAR(32) NOT NULL,
+        issue_key VARCHAR(32) NULL,
+        actor VARCHAR(128) NOT NULL,
+        kind VARCHAR(32) NOT NULL,
+        summary VARCHAR(500) NOT NULL,
+        rationale TEXT NULL,
+        rejected_alternatives_json TEXT NOT NULL,
+        files_json TEXT NOT NULL,
+        tags_json TEXT NOT NULL,
+        is_current TINYINT(1) NOT NULL DEFAULT 1,
+        is_resolved TINYINT(1) NOT NULL DEFAULT 1,
+        resolution_note TEXT NULL,
+        confluence_page_id VARCHAR(64) NULL,
+        created_at VARCHAR(40) NOT NULL
+      )`,
+    )
+    .enqueue(
+      'v002_relations',
+      `CREATE TABLE IF NOT EXISTS knox_relations (
+        id VARCHAR(64) PRIMARY KEY,
+        project_key VARCHAR(32) NOT NULL,
+        source_id VARCHAR(64) NOT NULL,
+        target_id VARCHAR(64) NOT NULL,
+        relation_type VARCHAR(32) NOT NULL
+      )`,
+    )
+    .enqueue(
+      'v003_roster',
+      `CREATE TABLE IF NOT EXISTS knox_roster (
+        project_key VARCHAR(32) NOT NULL,
+        account_id VARCHAR(128) NOT NULL,
+        display_name VARCHAR(255) NOT NULL,
+        avatar_url VARCHAR(512) NULL,
+        role VARCHAR(64) NOT NULL,
+        owned_paths_json TEXT NOT NULL,
+        added_at VARCHAR(40) NOT NULL,
+        PRIMARY KEY (project_key, account_id)
+      )`,
+    )
+    .run();
+}
+
+function mapDecisionRow(row: DecisionRow): KnoxDecision {
+  return {
+    id: row.id,
+    projectKey: row.project_key,
+    issueKey: row.issue_key,
+    actor: row.actor,
+    kind: row.kind as DecisionKind,
+    summary: row.summary,
+    rationale: row.rationale,
+    rejectedAlternatives: parseJsonArray(row.rejected_alternatives_json),
+    files: parseJsonArray(row.files_json),
+    tags: parseJsonArray(row.tags_json),
+    isCurrent: Boolean(row.is_current),
+    isResolved: Boolean(row.is_resolved),
+    resolutionNote: row.resolution_note,
+    confluencePageId: row.confluence_page_id,
+    createdAt: row.created_at,
+  };
+}
+
+function parseJsonArray(raw: string): string[] {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter((item): item is string => typeof item === 'string')
+      : [];
+  } catch {
+    return [];
+  }
+}
