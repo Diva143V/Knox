@@ -58,4 +58,28 @@ describe('ContextEngine (T-A8)', () => {
     expect(packed.truncated).toBe(true);
     expect(packed.items.map((i) => i.id)).toContain(doubt.id);
   });
+
+  it('expands 1-hop graph neighbors in askProjectMemory', async () => {
+    const storage = new InMemoryStorageAdapter();
+    const decisions = new DecisionEngine(storage);
+
+    const root = await decisions.recordDecision({
+      projectKey: 'KNOX',
+      actor: 'alice',
+      kind: 'decide',
+      summary: 'Adopt Forge SQL for persistence',
+    });
+    const neighbor = await decisions.recordDecision({
+      projectKey: 'KNOX',
+      actor: 'alice',
+      kind: 'guardrail',
+      summary: 'Always bind parameters in queries',
+      relatedToId: root.id,
+      relationType: 'depends_on',
+    });
+
+    const res = await decisions.askProjectMemory('KNOX', 'Forge SQL');
+    expect(res.citations.map((c) => c.id)).toContain(root.id);
+    expect(res.citations.map((c) => c.id)).toContain(neighbor.id);
+  });
 });

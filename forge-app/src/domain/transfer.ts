@@ -58,25 +58,33 @@ export async function importProjectBundle(
   let skippedDuplicates = 0;
 
   for (const item of bundle.decisions ?? []) {
-    const saved = await decisions.recordDecision({
+    const existing = item.id ? await storage.getDecision(projectKey, item.id) : null;
+    if (existing) {
+      idMap.set(item.id, existing.id);
+      skippedDuplicates += 1;
+      continue;
+    }
+
+    const newId = item.id || randomUUID();
+    const preserved: KnoxDecision = {
+      ...item,
+      id: newId,
       projectKey,
-      issueKey: item.issueKey ?? null,
       actor: item.actor || 'import',
       kind: item.kind ?? 'decide',
-      summary: item.summary,
-      rationale: item.rationale ?? null,
       rejectedAlternatives: item.rejectedAlternatives ?? [],
       files: item.files ?? [],
       tags: item.tags ?? [],
       symbols: item.symbols ?? [],
-      contextSummary: item.contextSummary ?? null,
-      significance: item.significance ?? 'major',
-      commitSha: item.commitSha ?? null,
-      confluencePageId: item.confluencePageId ?? null,
-    });
-    idMap.set(item.id, saved.id);
-    if ((saved.seenCount ?? 1) > 1) skippedDuplicates += 1;
-    else importedDecisions += 1;
+      isCurrent: item.isCurrent ?? true,
+      isResolved: item.isResolved ?? item.kind !== 'doubt',
+      resolutionNote: item.resolutionNote ?? null,
+      createdAt: item.createdAt || new Date().toISOString(),
+      seenCount: item.seenCount ?? 1,
+    };
+    await storage.saveDecision(preserved);
+    idMap.set(item.id, preserved.id);
+    importedDecisions += 1;
   }
 
   let importedRelations = 0;

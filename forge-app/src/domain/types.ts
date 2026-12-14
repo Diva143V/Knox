@@ -230,6 +230,15 @@ export interface ConfluencePageSummary {
   bodyText: string;
 }
 
+export interface QueryLogEntry {
+  id: string;
+  projectKey: string;
+  query: string;
+  resultCount: number;
+  emptyReason: string | null;
+  createdAt: string;
+}
+
 /**
  * Persistence seam implemented by both ForgeSqlStorageAdapter and InMemoryStorageAdapter.
  */
@@ -241,8 +250,14 @@ export interface StoragePort {
   listDecisions(filter: DecisionFilter): Promise<KnoxDecision[]>;
   queryActions(filter: DecisionFilter): Promise<QueryActionsResult>;
   getStatusReport(projectKey: string): Promise<StatusReport>;
-  findDedupeCandidate(projectKey: string, dedupeKey: string): Promise<KnoxDecision | null>;
+  findDedupeCandidate(
+    projectKey: string,
+    dedupeKey: string,
+    sinceIso?: string,
+  ): Promise<KnoxDecision | null>;
   bumpSeenCount(projectKey: string, id: string): Promise<void>;
+  recordQueryLog(entry: QueryLogEntry): Promise<void>;
+  listQueryLogs(projectKey: string, limit?: number): Promise<QueryLogEntry[]>;
   /** Current Knox decisions that carry a Jira issue key (cross-project). */
   listIssueLinkedDecisions(): Promise<KnoxDecision[]>;
   markSuperseded(projectKey: string, id: string): Promise<void>;

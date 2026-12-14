@@ -123,23 +123,56 @@ export class ContextEngine {
     input: ContextQueryInput,
   ): Promise<BudgetedContextResult> {
     await this.storage.ensureReady();
-    const all = await this.storage.listDecisions({
-      projectKey: input.projectKey,
-      currentOnly: true,
-    });
+    const [all, relations] = await Promise.all([
+      this.storage.listDecisions({
+        projectKey: input.projectKey,
+        currentOnly: true,
+      }),
+      this.storage.listRelations(input.projectKey),
+    ]);
 
     const targetFiles = [
       ...(input.filePath ? [input.filePath] : []),
       ...(input.files ?? []),
     ];
 
+    const seedIds = new Set<string>();
+    const lowerQuery = (input.query ?? '').trim().toLowerCase();
+    for (const d of all) {
+      const fileHit = targetFiles.some((tf) => d.files.some((f) => f === tf || f.startsWith(tf)));
+      const symHit = (input.symbols ?? []).some((s) =>
+        (d.symbols ?? []).some((ds) => ds.toLowerCase() === s.toLowerCase()),
+      );
+      const queryHit =
+        lowerQuery.length > 0 && d.summary.toLowerCase().includes(lowerQuery);
+      if (fileHit || symHit || queryHit) seedIds.add(d.id);
+    }
+
+    const anchorIds = new Set<string>(seedIds);
+    for (const rel of relations) {
+      if (seedIds.has(rel.sourceId)) anchorIds.add(rel.targetId);
+      if (seedIds.has(rel.targetId)) anchorIds.add(rel.sourceId);
+    }
+
     const ranked = rankDecisions(all, {
       files: targetFiles,
       symbols: input.symbols,
       query: input.query,
+      anchorIds,
     });
 
-    return packDecisions(ranked, input.budget ?? 1200);
+    const packed = packDecisions(ranked, input.budget ?? 1200);
+    if (lowerQuery.length > 0) {
+      await this.storage.recordQueryLog({
+        id: randomUUID(),
+        projectKey: input.projectKey,
+        query: input.query ?? '',
+        resultCount: packed.items.length,
+        emptyReason: packed.items.length === 0 ? 'no_matching_context' : null,
+        createdAt: new Date().toISOString(),
+      });
+    }
+    return packed;
   }
 }
 

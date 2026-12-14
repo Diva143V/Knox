@@ -17,6 +17,20 @@ export interface SeedDemoResult {
   alreadySeeded: boolean;
 }
 
+export function buildSearchHaystack(decision: KnoxDecision): string {
+  return [
+    decision.summary,
+    decision.rationale ?? '',
+    decision.contextSummary ?? '',
+    decision.rejectedAlternatives.join(' '),
+    decision.files.join(' '),
+    decision.tags.join(' '),
+    (decision.symbols ?? []).join(' '),
+  ]
+    .join(' ')
+    .toLowerCase();
+}
+
 /** Multi-factor relevance scoring shared by ContextEngine and DecisionEngine. */
 export function scoreDecisionRelevance(
   decision: KnoxDecision,
@@ -44,17 +58,7 @@ export function scoreDecisionRelevance(
 
   const terms = tokenize(options.query ?? '');
   if (terms.length > 0) {
-    const haystack = [
-      decision.summary,
-      decision.rationale ?? '',
-      decision.contextSummary ?? '',
-      decision.rejectedAlternatives.join(' '),
-      decision.files.join(' '),
-      decision.tags.join(' '),
-      (decision.symbols ?? []).join(' '),
-    ]
-      .join(' ')
-      .toLowerCase();
+    const haystack = buildSearchHaystack(decision);
 
     for (const term of terms) {
       if (haystack.includes(term)) {
@@ -97,7 +101,12 @@ export class DecisionEngine {
       computeDedupeKey(input.projectKey, input.kind, normalizedSummary, normalizedFiles);
 
     if (!input.supersedesId && !input.relatedToId) {
-      const duplicate = await this.storage.findDedupeCandidate(input.projectKey, dedupeKey);
+      const sinceIso = new Date(Date.now() - 86_400_000).toISOString();
+      const duplicate = await this.storage.findDedupeCandidate(
+        input.projectKey,
+        dedupeKey,
+        sinceIso,
+      );
       if (duplicate) {
         await this.storage.bumpSeenCount(input.projectKey, duplicate.id);
         return {
@@ -258,25 +267,47 @@ export class DecisionEngine {
   /** Answers a question grounded in multi-factor ranked project decisions. */
   async askProjectMemory(projectKey: string, question: string): Promise<AskResult> {
     await this.storage.ensureReady();
-    const decisions = await this.storage.listDecisions({
-      projectKey,
-      currentOnly: true,
-    });
+    const [decisions, relations] = await Promise.all([
+      this.storage.listDecisions({ projectKey, currentOnly: true }),
+      this.storage.listRelations(projectKey),
+    ]);
 
     const terms = tokenize(question);
+    const seedIds = new Set<string>();
+    for (const d of decisions) {
+      const haystack = buildSearchHaystack(d);
+      if (terms.some((t) => haystack.includes(t))) {
+        seedIds.add(d.id);
+      }
+    }
+
+    // Expand 1-hop causal neighbors as graph-proximity anchors
+    const anchorIds = new Set<string>(seedIds);
+    for (const rel of relations) {
+      if (seedIds.has(rel.sourceId)) anchorIds.add(rel.targetId);
+      if (seedIds.has(rel.targetId)) anchorIds.add(rel.sourceId);
+    }
+
     const ranked = decisions
-      .map((decision) => {
-        const haystack = `${decision.summary} ${decision.rationale ?? ''} ${decision.rejectedAlternatives.join(' ')} ${decision.files.join(' ')} ${decision.tags.join(' ')}`.toLowerCase();
-        const hasTermMatch = terms.some((t) => haystack.includes(t));
-        return {
-          decision,
-          score: hasTermMatch ? scoreDecisionRelevance(decision, { query: question }) : 0,
-        };
-      })
+      .map((decision) => ({
+        decision,
+        score: anchorIds.has(decision.id)
+          ? scoreDecisionRelevance(decision, { query: question, anchorIds })
+          : 0,
+      }))
       .filter((entry) => entry.score > 0)
       .sort((a, b) => b.score - a.score)
       .slice(0, 5)
       .map((entry) => entry.decision);
+
+    await this.storage.recordQueryLog({
+      id: randomUUID(),
+      projectKey,
+      query: question,
+      resultCount: ranked.length,
+      emptyReason: ranked.length === 0 ? 'no_keyword_or_graph_match' : null,
+      createdAt: new Date().toISOString(),
+    });
 
     if (ranked.length === 0) {
       return {

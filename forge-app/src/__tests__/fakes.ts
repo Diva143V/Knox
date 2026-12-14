@@ -12,6 +12,7 @@ import type {
   KnoxDecision,
   KnoxSession,
   QueryActionsResult,
+  QueryLogEntry,
   RosterMember,
   StatusReport,
   StoragePort,
@@ -26,6 +27,7 @@ export class InMemoryStorageAdapter implements StoragePort {
   private relations: DecisionRelation[] = [];
   private sessions = new Map<string, KnoxSession>();
   private roster = new Map<string, RosterMember>();
+  private queryLogs: QueryLogEntry[] = [];
 
   private key(projectKey: string, id: string): string {
     return `${projectKey}::${id}`;
@@ -105,10 +107,17 @@ export class InMemoryStorageAdapter implements StoragePort {
   async findDedupeCandidate(
     projectKey: string,
     dedupeKey: string,
+    sinceIso?: string,
   ): Promise<KnoxDecision | null> {
-    const found = Array.from(this.decisions.values()).find(
-      (d) => d.projectKey === projectKey && d.isCurrent && d.dedupeKey === dedupeKey,
-    );
+    const found = Array.from(this.decisions.values())
+      .filter(
+        (d) =>
+          d.projectKey === projectKey &&
+          d.isCurrent &&
+          d.dedupeKey === dedupeKey &&
+          (!sinceIso || d.createdAt >= sinceIso),
+      )
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
     return found ? { ...found } : null;
   }
 
@@ -120,6 +129,17 @@ export class InMemoryStorageAdapter implements StoragePort {
         seenCount: (existing.seenCount ?? 1) + 1,
       });
     }
+  }
+
+  async recordQueryLog(entry: QueryLogEntry): Promise<void> {
+    this.queryLogs.push({ ...entry });
+  }
+
+  async listQueryLogs(projectKey: string, limit = 25): Promise<QueryLogEntry[]> {
+    return this.queryLogs
+      .filter((l) => l.projectKey === projectKey)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .slice(0, limit);
   }
 
   async listIssueLinkedDecisions(): Promise<KnoxDecision[]> {

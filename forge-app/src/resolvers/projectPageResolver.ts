@@ -93,13 +93,7 @@ export function createProjectPageHandlers(deps: ProjectPageDeps) {
       const accountId = String(payload.accountId ?? '').trim();
       const displayName = String(payload.displayName ?? '').trim();
       const role = String(payload.role ?? '').trim() as RosterRole;
-      const ownedPathsRaw = payload.ownedPaths;
-      const ownedPaths =
-        typeof ownedPathsRaw === 'string'
-          ? ownedPathsRaw.split(',').map((p) => p.trim())
-          : Array.isArray(ownedPathsRaw)
-            ? ownedPathsRaw.map((p) => String(p).trim())
-            : [];
+      const ownedPaths = parseCsvOrJsonArray(payload.ownedPaths);
 
       if (!accountId || !displayName || !role) {
         throw new Error('accountId, displayName, and role are required');

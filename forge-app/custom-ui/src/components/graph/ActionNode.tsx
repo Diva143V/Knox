@@ -10,6 +10,7 @@ import {
   ShieldOff,
 } from 'lucide-react';
 import type { DecisionKind, KnoxDecision } from '../../../../src/domain/types';
+import { KIND_BADGE_STYLES } from '../../lib/kindStyles';
 
 export interface ActionNodeData {
   decision: KnoxDecision;
@@ -26,25 +27,25 @@ const KIND_STYLE: Record<
 > = {
   decide: {
     border: 'border-[#4a8ad6]/45 hover:border-[#4a8ad6]/80',
-    badge: 'border-[#4a8ad6]/40 bg-[rgba(74,138,214,0.14)] text-[#79b8ff]',
+    badge: KIND_BADGE_STYLES.decide,
     ring: 'ring-[#4a8ad6]',
     Icon: Scale,
   },
   doubt: {
     border: 'border-[#d9a441]/45 hover:border-[#d9a441]/80',
-    badge: 'border-[#d9a441]/40 bg-[rgba(217,164,65,0.14)] text-[#e3b341]',
+    badge: KIND_BADGE_STYLES.doubt,
     ring: 'ring-[#d9a441]',
     Icon: HelpCircle,
   },
   guardrail: {
     border: 'border-[#e5566f]/45 hover:border-[#e5566f]/80',
-    badge: 'border-[#e5566f]/40 bg-[rgba(229,86,111,0.14)] text-[#f47067]',
+    badge: KIND_BADGE_STYLES.guardrail,
     ring: 'ring-[#e5566f]',
     Icon: ShieldAlert,
   },
   note: {
     border: 'border-[#44a282]/45 hover:border-[#44a282]/80',
-    badge: 'border-[#44a282]/40 bg-[rgba(68,162,130,0.14)] text-[#56d364]',
+    badge: KIND_BADGE_STYLES.note,
     ring: 'ring-[#44a282]',
     Icon: StickyNote,
   },

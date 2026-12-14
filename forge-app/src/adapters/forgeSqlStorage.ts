@@ -8,6 +8,7 @@ import type {
   KnoxDecision,
   KnoxSession,
   QueryActionsResult,
+  QueryLogEntry,
   RelationType,
   RosterMember,
   RosterRole,
@@ -277,14 +278,16 @@ export class ForgeSqlStorageAdapter implements StoragePort {
   async findDedupeCandidate(
     projectKey: string,
     dedupeKey: string,
+    sinceIso?: string,
   ): Promise<KnoxDecision | null> {
     await this.ensureReady();
-    const result = await sql
-      .prepare<DecisionRow>(
-        'SELECT * FROM knox_decisions WHERE project_key = ? AND is_current = 1 AND dedupe_key = ? LIMIT 1',
-      )
-      .bindParams(projectKey, dedupeKey)
-      .execute();
+    const query = sinceIso
+      ? 'SELECT * FROM knox_decisions WHERE project_key = ? AND is_current = 1 AND dedupe_key = ? AND created_at >= ? ORDER BY created_at DESC LIMIT 1'
+      : 'SELECT * FROM knox_decisions WHERE project_key = ? AND is_current = 1 AND dedupe_key = ? ORDER BY created_at DESC LIMIT 1';
+    const stmt = sql.prepare<DecisionRow>(query);
+    const result = sinceIso
+      ? await stmt.bindParams(projectKey, dedupeKey, sinceIso).execute()
+      : await stmt.bindParams(projectKey, dedupeKey).execute();
 
     const row = result.rows[0];
     return row ? mapDecisionRow(row) : null;
@@ -298,6 +301,51 @@ export class ForgeSqlStorageAdapter implements StoragePort {
       )
       .bindParams(projectKey, id)
       .execute();
+  }
+
+  async recordQueryLog(entry: QueryLogEntry): Promise<void> {
+    await this.ensureReady();
+    await sql
+      .prepare(
+        `INSERT INTO knox_query_log (id, project_key, query_text, result_count, empty_reason, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+      )
+      .bindParams(
+        entry.id,
+        entry.projectKey,
+        entry.query.slice(0, 500),
+        entry.resultCount,
+        entry.emptyReason,
+        entry.createdAt,
+      )
+      .execute();
+  }
+
+  async listQueryLogs(projectKey: string, limit = 25): Promise<QueryLogEntry[]> {
+    await this.ensureReady();
+    const safeLimit = Math.floor(Math.max(1, Math.min(200, limit)));
+    const result = await sql
+      .prepare<{
+        id: string;
+        project_key: string;
+        query_text: string;
+        result_count: number;
+        empty_reason: string | null;
+        created_at: string;
+      }>(
+        `SELECT * FROM knox_query_log WHERE project_key = ? ORDER BY created_at DESC LIMIT ${safeLimit}`,
+      )
+      .bindParams(projectKey)
+      .execute();
+
+    return result.rows.map((r) => ({
+      id: r.id,
+      projectKey: r.project_key,
+      query: r.query_text,
+      resultCount: Number(r.result_count ?? 0),
+      emptyReason: r.empty_reason,
+      createdAt: r.created_at,
+    }));
   }
 
   async listIssueLinkedDecisions(): Promise<KnoxDecision[]> {
@@ -629,6 +677,17 @@ async function runMigrations(): Promise<void> {
         started_at VARCHAR(40) NOT NULL,
         ended_at VARCHAR(40) NULL,
         is_open TINYINT(1) NOT NULL DEFAULT 1
+      )`,
+    )
+    .enqueue(
+      'v006_query_log',
+      `CREATE TABLE IF NOT EXISTS knox_query_log (
+        id VARCHAR(64) PRIMARY KEY,
+        project_key VARCHAR(32) NOT NULL,
+        query_text VARCHAR(500) NOT NULL,
+        result_count INT NOT NULL DEFAULT 0,
+        empty_reason VARCHAR(200) NULL,
+        created_at VARCHAR(40) NOT NULL
       )`,
     )
     .run();

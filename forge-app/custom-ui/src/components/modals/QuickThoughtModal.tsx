@@ -13,6 +13,7 @@ import type {
   DecisionSignificance,
   KnoxDecision,
 } from '../../../../src/domain/types';
+import { KIND_BADGE_STYLES } from '../../lib/kindStyles';
 import type { KnoxUiPort } from '../../services/port';
 import type { ToastVariant } from '../layout/shellState';
 
@@ -88,7 +89,7 @@ const CATEGORIES: Array<{
     label: 'Open Doubt',
     desc: 'Hypothesis or architectural question to verify',
     Icon: HelpCircle,
-    accent: 'border-[#d9a441]/50 bg-[rgba(217,164,65,0.12)] text-[#e3b341]',
+    accent: KIND_BADGE_STYLES.doubt,
   },
   {
     id: 'minor_decision',
@@ -102,14 +103,14 @@ const CATEGORIES: Array<{
     label: 'Major ADR',
     desc: 'System contract, dependency, or boundary decision',
     Icon: Sparkles,
-    accent: 'border-[#4a8ad6]/50 bg-[rgba(74,138,214,0.12)] text-[#79b8ff]',
+    accent: KIND_BADGE_STYLES.decide,
   },
   {
     id: 'thought',
     label: 'Project Note',
     desc: 'Rationale, prompt context, or exploration note',
     Icon: MessageSquare,
-    accent: 'border-[#44a282]/50 bg-[rgba(68,162,130,0.12)] text-[#56d364]',
+    accent: KIND_BADGE_STYLES.note,
   },
 ];
 

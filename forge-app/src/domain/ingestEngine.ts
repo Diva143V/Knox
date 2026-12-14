@@ -95,7 +95,7 @@ export class IngestEngine {
       rawTexts = parseGenericText(raw);
     }
 
-    const entries: ParsedIngestEntry[] = [];
+    const rawEntries: ParsedIngestEntry[] = [];
     for (const item of rawTexts) {
       const classified = classifyByRules(
         item.text,
@@ -104,11 +104,11 @@ export class IngestEngine {
         item.commitSha,
       );
       if (classified) {
-        entries.push(classified);
+        rawEntries.push(classified);
       }
     }
 
-    return { format, entries };
+    return { format, entries: groupRelatedEntries(rawEntries) };
   }
 
   async previewIngest(
@@ -245,6 +245,70 @@ function classifyByRules(
     };
   }
 
+  // R08: workaround / temporary hack -> doubt
+  if (/\b(workaround|hack|temporary|temp fix|kludge|bypass)\b/i.test(lower)) {
+    return {
+      kind: 'doubt',
+      actor,
+      summary: clean.slice(0, 180),
+      rationale: clean.length > 180 ? clean : null,
+      rejectedAlternatives: [],
+      files,
+      tags: ['ingested', 'workaround'],
+      commitSha: commitSha ?? null,
+      confidence: 0.75,
+      ruleId: 'R08',
+    };
+  }
+
+  // R03: dependency / package / version decision
+  if (/\b(upgrade|downgrade|dependency|package|npm|pnpm|cargo|library|sdk)\b/i.test(lower)) {
+    return {
+      kind: 'decide',
+      actor,
+      summary: clean.slice(0, 180),
+      rationale: clean.length > 180 ? clean : null,
+      rejectedAlternatives: extractRejected(clean),
+      files,
+      tags: ['ingested', 'dependency'],
+      commitSha: commitSha ?? null,
+      confidence: 0.78,
+      ruleId: 'R03',
+    };
+  }
+
+  // R09: performance / caching / latency / timeout trade-off
+  if (/\b(performance|latency|cache|caching|timeout|memory|bottleneck|optimize)\b/i.test(lower)) {
+    return {
+      kind: 'decide',
+      actor,
+      summary: clean.slice(0, 180),
+      rationale: clean.length > 180 ? clean : null,
+      rejectedAlternatives: extractRejected(clean),
+      files,
+      tags: ['ingested', 'performance'],
+      commitSha: commitSha ?? null,
+      confidence: 0.78,
+      ruleId: 'R09',
+    };
+  }
+
+  // R02: structural refactor / extract / rename
+  if (/\b(refactor|extract|split|rename|dedupe|consolidate|decouple)\b/i.test(lower)) {
+    return {
+      kind: 'note',
+      actor,
+      summary: clean.slice(0, 180),
+      rationale: clean.length > 180 ? clean : null,
+      rejectedAlternatives: [],
+      files,
+      tags: ['ingested', 'refactor'],
+      commitSha: commitSha ?? null,
+      confidence: 0.72,
+      ruleId: 'R02',
+    };
+  }
+
   // R01/R10/R04 fallback note
   const ruleId = /\b(error|failed|exception|stack)\b/i.test(lower)
     ? 'R10'
@@ -264,6 +328,29 @@ function classifyByRules(
     confidence: files.length > 0 ? 0.9 : 0.6,
     ruleId,
   };
+}
+
+/** ActionGrouper: merges consecutive entries from the same actor sharing kind & files. */
+export function groupRelatedEntries(entries: ParsedIngestEntry[]): ParsedIngestEntry[] {
+  const grouped: ParsedIngestEntry[] = [];
+  for (const entry of entries) {
+    const prev = grouped[grouped.length - 1];
+    const sharesFile =
+      prev &&
+      prev.files.length > 0 &&
+      entry.files.some((f) => prev.files.includes(f));
+    if (prev && prev.actor === entry.actor && prev.kind === entry.kind && sharesFile) {
+      prev.rationale = [prev.rationale || prev.summary, entry.summary].join('\n');
+      prev.files = Array.from(new Set([...prev.files, ...entry.files]));
+      prev.tags = Array.from(new Set([...prev.tags, ...entry.tags]));
+      prev.rejectedAlternatives = Array.from(
+        new Set([...prev.rejectedAlternatives, ...entry.rejectedAlternatives]),
+      );
+    } else {
+      grouped.push({ ...entry });
+    }
+  }
+  return grouped;
 }
 
 function extractFilePaths(text: string): string[] {

@@ -60,4 +60,60 @@ describe('IngestEngine & Bundle Transfer (T-A9)', () => {
     expect(report.importedDecisions).toBe(2);
     expect(report.importedRelations).toBe(1);
   });
+
+  it('classifies R02/R03/R08/R09, groups consecutive entries, and preserves state on bundle import', async () => {
+    const srcStorage = new InMemoryStorageAdapter();
+    const ingest = new IngestEngine(srcStorage, new DecisionEngine(srcStorage));
+
+    const parsed = ingest.parseTranscript(
+      [
+        'Temporary workaround for Forge SQL LIMIT binding in src/adapters/forgeSqlStorage.ts',
+        'We must upgrade @forge/api package version for OAuth support in package.json',
+        'Optimize cache latency for query ranking in src/domain/decisionEngine.ts',
+        'Refactor helper in src/domain/decisionEngine.ts',
+        'Split query helper in src/domain/decisionEngine.ts',
+      ].join('\n\n'),
+      'generic',
+      'alice',
+    );
+    const ruleIds = parsed.entries.map((e) => e.ruleId);
+    expect(ruleIds).toContain('R08');
+    expect(ruleIds).toContain('R03');
+    expect(ruleIds).toContain('R09');
+    expect(ruleIds).toContain('R02');
+    // The two consecutive R02 notes on src/domain/decisionEngine.ts by alice should be grouped into 1
+    expect(parsed.entries.filter((e) => e.ruleId === 'R02')).toHaveLength(1);
+
+    await srcStorage.saveDecision({
+      id: 'waived-1',
+      projectKey: 'KNOX',
+      issueKey: 'KNOX-9',
+      actor: 'alice',
+      kind: 'guardrail',
+      summary: 'No console.log',
+      rationale: 'Keep logs structured',
+      rejectedAlternatives: [],
+      files: ['src/index.ts'],
+      tags: [],
+      isCurrent: false,
+      isResolved: true,
+      resolutionNote: 'Superseded',
+      confluencePageId: null,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      waivedBy: 'bob',
+      waiveReason: 'Approved hotfix',
+      waivedIssueKey: 'KNOX-9',
+    });
+
+    const bundle = await exportProjectBundle('KNOX', srcStorage);
+    const dstStorage = new InMemoryStorageAdapter();
+    const dstDecisions = new DecisionEngine(dstStorage);
+    await importProjectBundle('TARGET', bundle, dstStorage, dstDecisions);
+
+    const imported = await dstStorage.getDecision('TARGET', 'waived-1');
+    expect(imported?.isCurrent).toBe(false);
+    expect(imported?.waivedBy).toBe('bob');
+    expect(imported?.waivedIssueKey).toBe('KNOX-9');
+    expect(imported?.createdAt).toBe('2026-01-01T00:00:00.000Z');
+  });
 });

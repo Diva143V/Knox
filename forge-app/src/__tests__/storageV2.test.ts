@@ -96,4 +96,43 @@ describe('Storage V2/V3 query, sessions, and status report (T-A6)', () => {
     const closed = await storage.endSession('KNOX', 'sess-1', '2026-12-14T02:00:00.000Z');
     expect(closed?.isOpen).toBe(false);
   });
+
+  it('bounds dedupe lookup by sinceIso window and logs query telemetry', async () => {
+    const storage = new InMemoryStorageAdapter();
+    const engine = new DecisionEngine(storage);
+
+    await storage.saveDecision({
+      id: 'old-1',
+      projectKey: 'KNOX',
+      issueKey: null,
+      actor: 'alice',
+      kind: 'decide',
+      summary: 'Use Forge SQL',
+      rationale: null,
+      rejectedAlternatives: [],
+      files: ['src/adapters/forgeSqlStorage.ts'],
+      tags: [],
+      isCurrent: true,
+      isResolved: true,
+      resolutionNote: null,
+      confluencePageId: null,
+      createdAt: '2025-01-01T00:00:00.000Z',
+      dedupeKey: 'knox|decide|use forge sql|src/adapters/forgesqlstorage.ts',
+      seenCount: 1,
+    });
+
+    // Outside 24h window -> should NOT match old-1
+    const missed = await storage.findDedupeCandidate(
+      'KNOX',
+      'knox|decide|use forge sql|src/adapters/forgesqlstorage.ts',
+      '2026-12-13T00:00:00.000Z',
+    );
+    expect(missed).toBeNull();
+
+    const askRes = await engine.askProjectMemory('KNOX', 'nonexistentxyz');
+    expect(askRes.citations).toHaveLength(0);
+    const logs = await storage.listQueryLogs('KNOX');
+    expect(logs).toHaveLength(1);
+    expect(logs[0].emptyReason).toBe('no_keyword_or_graph_match');
+  });
 });
