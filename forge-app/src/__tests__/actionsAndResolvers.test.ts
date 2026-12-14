@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { createKnoxActionHandlers } from '../actions/index';
+import {
+  MAX_ARRAY_ITEMS,
+  MAX_BULK_TEXT_LEN,
+  MAX_ITEM_LEN,
+  MAX_RATIONALE_LEN,
+  MAX_SUMMARY_LEN,
+  parseCsvOrJsonArray,
+} from '../actions/schemas';
 import { ContextEngine } from '../domain/contextEngine';
 import { DecisionEngine } from '../domain/decisionEngine';
 import { GuardrailMatcher } from '../domain/guardrailMatcher';
@@ -641,5 +649,150 @@ describe('Knox Forge action handlers', () => {
     expect(rovoRecorded.body).toContain('Knox decision recorded');
     const afterRovo = await decisions.listDecisions({ projectKey: 'KNOX' });
     expect(afterRovo.find((d) => d.summary === 'Rovo fallback actor')?.actor).toBe('rovo');
+  });
+
+  it('enforces explicit input bounds on summary, rationale, bulk raw/diff, and array inputs', async () => {
+    const { handlers } = createTestHandlers();
+
+    await expect(
+      handlers.knoxRecordDecision({
+        payload: {
+          projectKey: 'KNOX',
+          kind: 'decide',
+          summary: 'x'.repeat(MAX_SUMMARY_LEN + 1),
+        },
+      }),
+    ).rejects.toThrow(/500/);
+
+    await expect(
+      handlers.knoxRecordDecision({
+        payload: {
+          projectKey: 'KNOX',
+          kind: 'decide',
+          summary: 'Valid summary',
+          rationale: 'r'.repeat(MAX_RATIONALE_LEN + 1),
+        },
+      }),
+    ).rejects.toThrow(/10000/);
+
+    // Bulk raw/diff allow > 500 chars but reject > 200,000 chars
+    const largeRawRes = await handlers.knoxUpdate({
+      payload: {
+        projectKey: 'KNOX',
+        raw: `We decided to use Forge SQL. ${'note '.repeat(300)}`,
+        dryRun: true,
+      },
+    });
+    expect(largeRawRes.body).toContain('Ingest preview');
+
+    await expect(
+      handlers.knoxUpdate({
+        payload: {
+          projectKey: 'KNOX',
+          raw: 'a'.repeat(MAX_BULK_TEXT_LEN + 1),
+        },
+      }),
+    ).rejects.toThrow(/200000/);
+
+    await expect(
+      handlers.knoxCheckDiff({
+        payload: {
+          projectKey: 'KNOX',
+          diff: 'd'.repeat(MAX_BULK_TEXT_LEN + 1),
+        },
+      }),
+    ).rejects.toThrow(/200000/);
+
+    const manyItems = Array.from({ length: 120 }, (_, i) => `item-${i}-${'z'.repeat(600)}`);
+    const capped = parseCsvOrJsonArray(manyItems);
+    expect(capped).toHaveLength(MAX_ARRAY_ITEMS);
+    expect(capped?.[0]).toHaveLength(MAX_ITEM_LEN);
+  });
+
+  it('knox-resolve-doubt, knox-update-decision, and knox-delete-decision enforce RBAC and mutate decisions', async () => {
+    const { handlers, jira, roster, decisions } = createTestHandlers();
+    jira.permissions = {
+      administerProjects: false,
+      createIssues: false,
+      assignIssues: false,
+    };
+
+    await roster.addMember({
+      projectKey: 'KNOX',
+      accountId: 'acc-resolver',
+      displayName: 'Doubt Resolver',
+      role: 'doubt_resolver',
+      ownedPaths: ['src/*'],
+    });
+
+    const doubt = await decisions.recordDecision({
+      projectKey: 'KNOX',
+      actor: 'architect',
+      kind: 'doubt',
+      summary: 'Should we cache SQL reads in memory?',
+    });
+
+    // Viewer cannot resolve, update, or delete
+    await expect(
+      handlers.knoxResolveDoubt({
+        payload: { projectKey: 'KNOX', decisionId: doubt.id, resolutionNote: 'No' },
+        context: { accountId: 'acc-viewer' },
+      }),
+    ).rejects.toThrow(/Forbidden/);
+
+    await expect(
+      handlers.knoxUpdateDecision({
+        payload: { projectKey: 'KNOX', decisionId: doubt.id, summary: 'Updated' },
+        context: { accountId: 'acc-viewer' },
+      }),
+    ).rejects.toThrow(/Forbidden/);
+
+    // Resolver can resolve and update, but cannot delete (canDeleteDecision requires admin)
+    const resolved = await handlers.knoxResolveDoubt({
+      payload: {
+        projectKey: 'KNOX',
+        decisionId: doubt.id,
+        resolutionNote: 'Use Forge SQL directly without in-memory cache.',
+      },
+      context: { accountId: 'acc-resolver' },
+    });
+    expect(resolved.body).toContain('Doubt resolved');
+    expect(resolved.body).toContain('Use Forge SQL directly');
+
+    const updated = await handlers.knoxUpdateDecision({
+      payload: {
+        projectKey: 'KNOX',
+        decisionId: doubt.id,
+        summary: 'Cache SQL reads? (Decided: No)',
+        rationale: 'Stateless Forge invocations',
+        files: 'src/adapters/forgeSqlStorage.ts',
+        tags: 'sql,perf',
+        symbols: 'ForgeSqlStorageAdapter',
+        isCurrent: false,
+      },
+      context: { accountId: 'acc-resolver' },
+    });
+    expect(updated.body).toContain('Decision updated');
+    expect(updated.body).toContain('Cache SQL reads? (Decided: No)');
+    const storedAfterUpdate = await decisions.getDecision('KNOX', doubt.id);
+    expect(storedAfterUpdate?.isResolved).toBe(true);
+    expect(storedAfterUpdate?.isCurrent).toBe(false);
+    expect(storedAfterUpdate?.symbols).toEqual(['ForgeSqlStorageAdapter']);
+
+    await expect(
+      handlers.knoxDeleteDecision({
+        payload: { projectKey: 'KNOX', decisionId: doubt.id },
+        context: { accountId: 'acc-resolver' },
+      }),
+    ).rejects.toThrow(/Forbidden/);
+
+    // Admin can delete
+    jira.permissions.administerProjects = true;
+    const deleted = await handlers.knoxDeleteDecision({
+      payload: { projectKey: 'KNOX', decisionId: doubt.id },
+      context: { accountId: 'acc-admin' },
+    });
+    expect(deleted.body).toContain('Decision deleted');
+    expect(await decisions.getDecision('KNOX', doubt.id)).toBeNull();
   });
 });

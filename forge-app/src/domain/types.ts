@@ -142,6 +142,7 @@ export interface UpdateDecisionInput {
   symbols?: string[];
   contextSummary?: string | null;
   significance?: DecisionSignificance;
+  isCurrent?: boolean;
   isResolved?: boolean;
   resolutionNote?: string | null;
   waivedBy?: string | null;

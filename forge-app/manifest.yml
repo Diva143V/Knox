@@ -47,6 +47,9 @@ modules:
         - knox-update
         - knox-check-diff
         - knox-waive-guardrail
+        - knox-resolve-doubt
+        - knox-update-decision
+        - knox-delete-decision
 
   rovo:mcp:
     - key: knox-rovo-mcp
@@ -65,6 +68,9 @@ modules:
         - knox-update
         - knox-check-diff
         - knox-waive-guardrail
+        - knox-resolve-doubt
+        - knox-update-decision
+        - knox-delete-decision
 
   jira:projectPage:
     - key: knox-project-page
@@ -517,6 +523,98 @@ modules:
           required: false
           description: Optional Jira issue key to scope this waiver to (for example DEV-42).
 
+    - key: knox-resolve-doubt
+      name: Resolve Knox doubt
+      function: knox-resolve-doubt-fn
+      actionVerb: UPDATE
+      description: >
+        Mark an open Knox doubt as resolved with an explanation note documenting
+        the final architectural resolution.
+      inputs:
+        projectKey:
+          title: Project key
+          type: string
+          required: true
+          description: Jira project key owning the doubt.
+        decisionId:
+          title: Doubt decision ID
+          type: string
+          required: true
+          description: Knox doubt UUID to mark as resolved.
+        resolutionNote:
+          title: Resolution note
+          type: string
+          required: true
+          description: Explanation of how the doubt was resolved.
+
+    - key: knox-update-decision
+      name: Update Knox decision
+      function: knox-update-decision-fn
+      actionVerb: UPDATE
+      description: >
+        Update mutable fields on an existing Knox decision node such as summary,
+        rationale, affected files, tags, symbols, or current status.
+      inputs:
+        projectKey:
+          title: Project key
+          type: string
+          required: true
+          description: Jira project key owning the decision.
+        decisionId:
+          title: Decision ID
+          type: string
+          required: true
+          description: Knox decision UUID to update.
+        summary:
+          title: Summary
+          type: string
+          required: false
+          description: Updated short title for the decision.
+        rationale:
+          title: Rationale
+          type: string
+          required: false
+          description: Updated rationale explaining the decision.
+        files:
+          title: Affected files
+          type: string
+          required: false
+          description: Comma-separated or JSON-array file paths touched by this decision.
+        tags:
+          title: Tags
+          type: string
+          required: false
+          description: Comma-separated or JSON-array tags for discovery.
+        symbols:
+          title: Symbols
+          type: string
+          required: false
+          description: Comma-separated or JSON-array code symbols associated with this decision.
+        isCurrent:
+          title: Is current
+          type: boolean
+          required: false
+          description: Whether this decision remains active and current in the graph.
+
+    - key: knox-delete-decision
+      name: Delete Knox decision
+      function: knox-delete-decision-fn
+      actionVerb: DELETE
+      description: >
+        Permanently delete a Knox decision node and its incident causal
+        relations from the project graph (admin only).
+      inputs:
+        projectKey:
+          title: Project key
+          type: string
+          required: true
+          description: Jira project key owning the decision.
+        decisionId:
+          title: Decision ID
+          type: string
+          required: true
+          description: Knox decision UUID to delete.
+
   function:
     - key: knox-lifecycle-fn
       handler: resolvers/triggerHandler.onAppLifecycle
@@ -546,6 +644,12 @@ modules:
       handler: actions/index.knoxCheckDiff
     - key: knox-waive-guardrail-fn
       handler: actions/index.knoxWaiveGuardrail
+    - key: knox-resolve-doubt-fn
+      handler: actions/index.knoxResolveDoubt
+    - key: knox-update-decision-fn
+      handler: actions/index.knoxUpdateDecision
+    - key: knox-delete-decision-fn
+      handler: actions/index.knoxDeleteDecision
     - key: project-page-resolver
       handler: resolvers/projectPageResolver.handler
     - key: knox-ip-resolver
