@@ -418,14 +418,22 @@ export const IngestView: React.FC<IngestViewProps> = ({
         </div>
 
         {commitCount !== null && (
-          <div className="flex items-center gap-2 rounded-lg border border-[#44a282]/40 bg-[rgba(68,162,130,0.12)] px-4 py-3 text-xs text-[#56d364]">
+          <div
+            role="status"
+            aria-live="polite"
+            className="flex items-center gap-2 rounded-lg border border-[#44a282]/40 bg-[rgba(68,162,130,0.12)] px-4 py-3 text-xs text-[#56d364]"
+          >
             <CheckCircle2 className="size-4 shrink-0" aria-hidden />
             <span>Committed {commitCount} new decisions into {projectKey}.</span>
           </div>
         )}
 
         {preview && (
-          <div className="rounded-lg border border-[var(--border)] bg-[var(--card)] p-5 space-y-4">
+          <div
+            role="status"
+            aria-live="polite"
+            className="rounded-lg border border-[var(--border)] bg-[var(--card)] p-5 space-y-4"
+          >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <div className="text-overline">Dry-Run Staging Preview</div>

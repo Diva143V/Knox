@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useReducer, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useReducer, useState } from 'react';
 import type { CapabilitySet, KnoxDecision, StatusReport } from '../../src/domain/types';
 import {
   createKnoxBridge,
@@ -15,25 +15,53 @@ import {
 } from './components/layout/shellState';
 import { ActionDetail, KnoxGraphCanvas } from './components/graph';
 import {
-  EditNodeModal,
-  OnboardingTourModal,
-  QuickThoughtModal,
-  SettingsModal,
-} from './components/modals';
-import {
   hasCompletedOnboarding,
   loadPreferences,
   updatePreferences,
   type ClientPreferences,
 } from './lib/preferences';
-import { DashboardView } from './components/views/DashboardView';
-import { QueryView } from './components/views/QueryView';
-import { StatsView } from './components/views/StatsView';
-import { IngestView } from './components/views/IngestView';
-import { McpView } from './components/views/McpView';
-import { RosterView } from './components/views/RosterView';
-
 import { READ_ONLY_CAPABILITIES } from './lib/capabilities';
+
+const DashboardView = lazy(() =>
+  import('./components/views/DashboardView').then((m) => ({ default: m.DashboardView })),
+);
+const QueryView = lazy(() =>
+  import('./components/views/QueryView').then((m) => ({ default: m.QueryView })),
+);
+const StatsView = lazy(() =>
+  import('./components/views/StatsView').then((m) => ({ default: m.StatsView })),
+);
+const IngestView = lazy(() =>
+  import('./components/views/IngestView').then((m) => ({ default: m.IngestView })),
+);
+const McpView = lazy(() =>
+  import('./components/views/McpView').then((m) => ({ default: m.McpView })),
+);
+const RosterView = lazy(() =>
+  import('./components/views/RosterView').then((m) => ({ default: m.RosterView })),
+);
+const EditNodeModal = lazy(() =>
+  import('./components/modals/EditNodeModal').then((m) => ({ default: m.EditNodeModal })),
+);
+const QuickThoughtModal = lazy(() =>
+  import('./components/modals/QuickThoughtModal').then((m) => ({ default: m.QuickThoughtModal })),
+);
+const SettingsModal = lazy(() =>
+  import('./components/modals/SettingsModal').then((m) => ({ default: m.SettingsModal })),
+);
+const OnboardingTourModal = lazy(() =>
+  import('./components/modals/OnboardingTourModal').then((m) => ({ default: m.OnboardingTourModal })),
+);
+
+const ViewLoadingFallback = () => (
+  <div
+    role="status"
+    aria-live="polite"
+    className="flex h-full min-h-[240px] items-center justify-center p-8 text-xs text-[var(--muted-foreground)]"
+  >
+    Loading view…
+  </div>
+);
 
 const defaultBridge = createKnoxBridge();
 
@@ -65,7 +93,7 @@ export function App({ port = defaultBridge, initialView = 'graph' }: AppProps) {
     dispatch({ type: 'SHOW_TOAST', message, variant });
   }, []);
 
-  const loadGraph = useCallback(async () => {
+  const loadGraph = useCallback(async (): Promise<boolean> => {
     setIsLoading(true);
     try {
       const key = projectKey || (await port.getProjectKey());
@@ -84,9 +112,11 @@ export function App({ port = defaultBridge, initialView = 'graph' }: AppProps) {
       if (webhook) {
         setWebhookInfo(webhook);
       }
+      return true;
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to load project graph';
       dispatch({ type: 'SHOW_TOAST', message, variant: 'error' });
+      return false;
     } finally {
       setIsLoading(false);
     }
@@ -240,8 +270,10 @@ export function App({ port = defaultBridge, initialView = 'graph' }: AppProps) {
         onSelectView={handleNavigate}
         onToggleCurrentOnly={() => dispatch({ type: 'TOGGLE_CURRENT_ONLY' })}
         onRefresh={() => {
-          void loadGraph().then(() => {
-            showToast('Knowledge graph refreshed', 'success');
+          void loadGraph().then((ok) => {
+            if (ok) {
+              showToast('Knowledge graph refreshed', 'success');
+            }
           });
         }}
         onSelectDecision={(decisionId) => {
@@ -276,10 +308,11 @@ export function App({ port = defaultBridge, initialView = 'graph' }: AppProps) {
           ) : undefined
         }
       >
-        {renderActiveView()}
+        <Suspense fallback={<ViewLoadingFallback />}>{renderActiveView()}</Suspense>
       </AppShell>
 
-      <EditNodeModal
+      <Suspense fallback={null}>
+        <EditNodeModal
         isOpen={editModalDecision !== null}
         decision={editModalDecision}
         projectKey={projectKey}
@@ -338,6 +371,7 @@ export function App({ port = defaultBridge, initialView = 'graph' }: AppProps) {
         onNavigateView={handleNavigate}
         onToast={showToast}
       />
+      </Suspense>
     </>
   );
 }

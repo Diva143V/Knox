@@ -512,7 +512,7 @@ export const QueryView: React.FC<QueryViewProps> = ({
           )}
 
           {currentAnswer && (
-            <div className="mx-auto max-w-3xl space-y-4">
+            <div aria-live="polite" className="mx-auto max-w-3xl space-y-4">
               <div className="space-y-4 rounded-xl border border-[var(--border)] bg-[var(--card)] p-5">
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--rule)] pb-3">
                   <div className="flex items-center gap-2">

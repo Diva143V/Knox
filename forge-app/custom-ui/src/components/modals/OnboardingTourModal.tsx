@@ -165,6 +165,9 @@ export const OnboardingTourModal: React.FC<OnboardingTourModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label="Knox Onboarding Tour"
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') handleFinish();
+      }}
       onClick={(e) => {
         if (e.target === e.currentTarget) handleFinish();
       }}
