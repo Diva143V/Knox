@@ -141,4 +141,52 @@ describe('DashboardView', () => {
     expect(html).toContain('Recent activity');
     expect(html).toContain('7-day activity');
   });
+
+  it('surfaces knowledgeGaps with Promote to Doubt / Decision, guardrailHealth, and ownershipCoverage', () => {
+    const statusWithTelemetry: StatusReport = {
+      ...sampleStatus,
+      knowledgeGaps: [
+        {
+          query: 'how to configure knox webhook secret',
+          count: 3,
+          lastAskedAt: '2026-12-14T14:30:00Z',
+          emptyReason: 'no_matching_decisions',
+        },
+      ],
+      guardrailHealth: { active: 2, waived: 1, total: 3 },
+      ownershipCoverage: {
+        unownedFiles: ['src/resolvers/gitWebhook.ts'],
+        ownerCount: 4,
+      },
+    };
+
+    const m = computeDashboardMetrics(sampleDecisions, statusWithTelemetry, nowMs);
+    expect(m.knowledgeGaps).toHaveLength(1);
+    expect(m.guardrailHealth).toEqual({ active: 2, waived: 1, total: 3 });
+    expect(m.ownershipCoverage).toEqual({
+      unownedFiles: ['src/resolvers/gitWebhook.ts'],
+      ownerCount: 4,
+    });
+
+    const port = new DemoBridgeAdapter();
+    const html = renderToStaticMarkup(
+      React.createElement(DashboardView, {
+        port,
+        projectKey: 'KNOX',
+        decisions: sampleDecisions,
+        status: statusWithTelemetry,
+        onSelectDecision: () => {},
+        onNavigate: () => {},
+        onPromoteGap: () => {},
+      }),
+    );
+
+    expect(html).toContain('Guardrail Health');
+    expect(html).toContain('1 waived');
+    expect(html).toContain('Ownership Coverage');
+    expect(html).toContain('src/resolvers/gitWebhook.ts');
+    expect(html).toContain('Knowledge Gaps');
+    expect(html).toContain('how to configure knox webhook secret');
+    expect(html).toContain('Promote to Doubt / Decision');
+  });
 });

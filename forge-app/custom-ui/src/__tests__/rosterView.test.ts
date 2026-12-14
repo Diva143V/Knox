@@ -3,14 +3,18 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { DemoBridgeAdapter } from '../services/demoBridge';
 import type { KnoxUiPort } from '../services/port';
+import type { CapabilitySet } from '../../../src/domain/types';
 import {
   FRAMEWORK_PACK_OPTIONS,
   ROSTER_ROLE_OPTIONS,
   RosterView,
   applyFrameworkPackAction,
+  buildAssigneeOptions,
+  checkDiffAction,
   checkGuardrailsAction,
   createTicketAction,
   parseCommaList,
+  reassignIssueAction,
 } from '../components/views/RosterView';
 
 describe('RosterView (T-B10)', () => {
@@ -79,5 +83,101 @@ describe('RosterView (T-B10)', () => {
       assigneeAccountId: 'demo-user-1',
     });
     expect(ticket.key).toContain('DEMO-');
+  });
+
+  it('evaluates PR / Diff guardrails via checkDiffAction and renders PR/Diff Evaluator', async () => {
+    const port: KnoxUiPort = new DemoBridgeAdapter();
+    const graph = await port.loadProjectGraph('DEMO');
+    const diffSpy = vi.spyOn(port, 'checkDiff');
+
+    const diffResult = await checkDiffAction(port, {
+      projectKey: 'DEMO',
+      repositorySlug: 'acme/knox',
+      prNumber: '42',
+      commitSha: 'deadbeef',
+      diff: '--- a/src/adapters/forgeJiraAdapter.ts\n+++ b/src/adapters/forgeJiraAdapter.ts\n@@ -1 +1 @@\n+api.asApp()',
+    });
+
+    expect(diffSpy).toHaveBeenCalledWith({
+      projectKey: 'DEMO',
+      repositorySlug: 'acme/knox',
+      prNumber: 42,
+      commitSha: 'deadbeef',
+      diff: '--- a/src/adapters/forgeJiraAdapter.ts\n+++ b/src/adapters/forgeJiraAdapter.ts\n@@ -1 +1 @@\n+api.asApp()',
+    });
+    expect(diffResult.parsedFiles).toContain('src/adapters/forgeJiraAdapter.ts');
+
+    const html = renderToStaticMarkup(
+      React.createElement(RosterView, {
+        port,
+        projectKey: 'DEMO',
+        decisions: graph.decisions,
+        roster: graph.roster,
+      }),
+    );
+
+    expect(html).toContain('PR / Diff Guardrail Evaluator');
+    expect(html).toContain('Repository slug');
+    expect(html).toContain('PR number');
+    expect(html).toContain('Commit SHA');
+    expect(html).toContain('Unified git diff');
+  });
+
+  it('surfaces Roster owners first in assignee picker and reassigns linked issues', async () => {
+    const port: KnoxUiPort = new DemoBridgeAdapter();
+    const graph = await port.loadProjectGraph('DEMO');
+    const users = await port.searchAssignableUsers('DEMO', '');
+
+    const options = buildAssigneeOptions(graph.roster, users, {
+      [graph.roster[0]!.accountId]: 3,
+    });
+    expect(options[0]?.isRosterOwner).toBe(true);
+    expect(options[0]?.openIssues).toBe(3);
+    expect(options.some((o) => o.accountId === graph.roster[0]!.accountId)).toBe(true);
+    // No duplicate accountIds
+    const ids = options.map((o) => o.accountId);
+    expect(new Set(ids).size).toBe(ids.length);
+
+    const reassignSpy = vi.spyOn(port, 'reassignIssue');
+    const res = await reassignIssueAction(port, 'DEMO', 'DEMO-12', 'demo-user-1');
+    expect(reassignSpy).toHaveBeenCalledWith('DEMO', 'DEMO-12', 'demo-user-1');
+    expect(res.ok).toBe(true);
+
+    const html = renderToStaticMarkup(
+      React.createElement(RosterView, {
+        port,
+        projectKey: 'DEMO',
+        decisions: graph.decisions,
+        roster: graph.roster,
+      }),
+    );
+    expect(html).toContain('Reassign Linked Issue');
+  });
+
+  it('gates Roster mutations, Waivers, and Ticket creation via CapabilitySet', async () => {
+    const port: KnoxUiPort = new DemoBridgeAdapter();
+    const graph = await port.loadProjectGraph('DEMO');
+    const viewerCaps: CapabilitySet = {
+      role: 'viewer',
+      canManageRoster: false,
+      canWaiveGuardrail: false,
+      canDeleteDecision: false,
+      canMutateDecisions: false,
+      canCreateTicket: false,
+    };
+
+    const html = renderToStaticMarkup(
+      React.createElement(RosterView, {
+        port,
+        projectKey: 'DEMO',
+        decisions: graph.decisions,
+        roster: graph.roster,
+        capabilities: viewerCaps,
+      }),
+    );
+
+    expect(html).toContain('Read-only');
+    // Remove member button should not be active/present or should be disabled
+    expect(html).toMatch(/disabled=""[^>]*aria-label="Remove Diwakar Venkat"|aria-label="Remove Diwakar Venkat"[^>]*disabled=""/);
   });
 });

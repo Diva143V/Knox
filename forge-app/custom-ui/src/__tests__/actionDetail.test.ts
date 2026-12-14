@@ -1,12 +1,13 @@
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import type { DecisionRelation, KnoxDecision } from '../../../src/domain/types';
+import type { CapabilitySet, DecisionRelation, KnoxDecision } from '../../../src/domain/types';
 import { DemoBridgeAdapter } from '../services/demoBridge';
 import {
   ActionDetail,
   createAndAssignTicket,
   deleteDecisionAction,
+  reassignLinkedIssueAction,
   resolveDoubtAction,
   waiveGuardrailAction,
 } from '../components/graph/ActionDetail';
@@ -153,5 +154,63 @@ describe('ActionDetail Inspector & KnoxUiPort mutations (T-B8)', () => {
 
     const del = await deleteDecisionAction(bridge, 'DEMO', doubt.id);
     expect(del.ok).toBe(true);
+  });
+
+  it('renders Reassign Linked Issue when issueKey is set and calls bridge.reassignIssue', async () => {
+    const bridge = new DemoBridgeAdapter();
+    const reassignSpy = vi.spyOn(bridge, 'reassignIssue');
+
+    const html = renderToStaticMarkup(
+      React.createElement(ActionDetail, {
+        decision: sampleDecisions[0],
+        allDecisions: sampleDecisions,
+        relations,
+        projectKey: 'KNOX',
+        bridge,
+        onSelectDecision: vi.fn(),
+        onOpenEdit: vi.fn(),
+        onUpdated: vi.fn(),
+        onDeleted: vi.fn(),
+        onToast: vi.fn(),
+      }),
+    );
+
+    expect(html).toContain('Reassign Linked Issue');
+
+    const res = await reassignLinkedIssueAction(bridge, 'KNOX', 'KNOX-1', 'demo-user-1');
+    expect(reassignSpy).toHaveBeenCalledWith('KNOX', 'KNOX-1', 'demo-user-1');
+    expect(res.ok).toBe(true);
+  });
+
+  it('gates Edit/Resolve/Waive/Delete/Ticket/Reassign actions via CapabilitySet', () => {
+    const viewerCaps: CapabilitySet = {
+      role: 'viewer',
+      canManageRoster: false,
+      canWaiveGuardrail: false,
+      canDeleteDecision: false,
+      canMutateDecisions: false,
+      canCreateTicket: false,
+    };
+
+    const htmlDoubt = renderToStaticMarkup(
+      React.createElement(ActionDetail, {
+        decision: sampleDecisions[1],
+        allDecisions: sampleDecisions,
+        relations,
+        projectKey: 'KNOX',
+        bridge: new DemoBridgeAdapter(),
+        capabilities: viewerCaps,
+        onSelectDecision: vi.fn(),
+        onOpenEdit: vi.fn(),
+        onUpdated: vi.fn(),
+        onDeleted: vi.fn(),
+      }),
+    );
+
+    expect(htmlDoubt).toContain('Read-only');
+    expect(htmlDoubt).not.toContain('>Delete<');
+    expect(htmlDoubt).not.toContain('>Edit / Supersede<');
+    expect(htmlDoubt).not.toContain('>Resolve Doubt<');
+    expect(htmlDoubt).not.toContain('>Create &amp; Assign Ticket<');
   });
 });
