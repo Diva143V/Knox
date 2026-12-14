@@ -1,16 +1,21 @@
 import { ForgeConfluenceAdapter } from '../adapters/forgeConfluenceAdapter';
 import { ForgeJiraAdapter } from '../adapters/forgeJiraAdapter';
 import { ForgeSqlStorageAdapter } from '../adapters/forgeSqlStorage';
+import { ContextEngine } from '../domain/contextEngine';
 import { DecisionEngine } from '../domain/decisionEngine';
 import { GuardrailMatcher } from '../domain/guardrailMatcher';
+import { IngestEngine } from '../domain/ingestEngine';
 import { RosterEngine } from '../domain/rosterEngine';
 import { createAndLinkTicket } from '../domain/ticketLink';
-import type { ConfluencePort } from '../domain/types';
+import type { ConfluencePort, StoragePort } from '../domain/types';
 import {
   optionalString,
+  parseContextView,
   parseCsvOrJsonArray,
   parseDecisionKind,
   parseFileList,
+  parseIngestToolName,
+  parseOptionalBoolean,
   parseOptionalInteger,
   parseRelationType,
   parseRosterRole,
@@ -26,10 +31,13 @@ export interface ActionResponse {
 }
 
 export interface KnoxActionDeps {
+  storage: StoragePort;
   decisions: DecisionEngine;
   guardrails: GuardrailMatcher;
   roster: RosterEngine;
   confluence: ConfluencePort;
+  context: ContextEngine;
+  ingest: IngestEngine;
 }
 
 type RawActionEvent = Record<string, unknown> & {
@@ -57,12 +65,42 @@ function resolveActor(payload: Record<string, unknown>, context: ForgeActionCont
   return context.accountId?.trim() || requireString(payload.actor, 'actor');
 }
 
+function resolveOptionalActor(
+  payload: Record<string, unknown>,
+  context: ForgeActionContext,
+  fallback = 'agent',
+): string {
+  return context.accountId?.trim() || optionalString(payload.actor) || fallback;
+}
+
 function formatMarkdown(title: string, lines: string[]): ActionResponse {
   return { body: `## ${title}\n\n${lines.join('\n')}` };
 }
 
+function formatGuardrailFindings(
+  findings: Array<{
+    severity: string;
+    decision: { id: string; summary: string };
+    reason: string;
+    matchedFiles: string[];
+    matchedRejectedAlternatives: string[];
+  }>,
+): string[] {
+  return findings.map((finding, idx) => {
+    const filesPart =
+      finding.matchedFiles.length > 0
+        ? ` files: ${finding.matchedFiles.join(', ')}`
+        : '';
+    const rejectedPart =
+      finding.matchedRejectedAlternatives.length > 0
+        ? ` rejected: ${finding.matchedRejectedAlternatives.join(', ')}`
+        : '';
+    return `${idx + 1}. **[${finding.severity}]** \`${finding.decision.id}\` ${finding.decision.summary} — ${finding.reason}${filesPart}${rejectedPart}`;
+  });
+}
+
 export function createKnoxActionHandlers(deps: KnoxActionDeps) {
-  const { decisions, guardrails, roster, confluence } = deps;
+  const { storage: storagePort, decisions, guardrails, roster, confluence, context: contextEngine, ingest } = deps;
 
   async function knoxRecordDecision(
     event: unknown,
@@ -114,19 +152,7 @@ export function createKnoxActionHandlers(deps: KnoxActionDeps) {
       ]);
     }
 
-    const lines = result.findings.map((finding, idx) => {
-      const filesPart =
-        finding.matchedFiles.length > 0
-          ? ` files: ${finding.matchedFiles.join(', ')}`
-          : '';
-      const rejectedPart =
-        finding.matchedRejectedAlternatives.length > 0
-          ? ` rejected: ${finding.matchedRejectedAlternatives.join(', ')}`
-          : '';
-      return `${idx + 1}. **[${finding.severity}]** \`${finding.decision.id}\` ${finding.decision.summary} — ${finding.reason}${filesPart}${rejectedPart}`;
-    });
-
-    return formatMarkdown('Guardrail findings', lines);
+    return formatMarkdown('Guardrail findings', formatGuardrailFindings(result.findings));
   }
 
   async function knoxAsk(event: unknown): Promise<ActionResponse> {
@@ -247,6 +273,198 @@ export function createKnoxActionHandlers(deps: KnoxActionDeps) {
     ]);
   }
 
+  async function knoxBegin(event: unknown): Promise<ActionResponse> {
+    const payload = unwrapPayload(event);
+    const actionContext = unwrapContext(event);
+    const result = await contextEngine.beginSession({
+      projectKey: requireString(payload.projectKey, 'projectKey'),
+      actor: resolveOptionalActor(payload, actionContext),
+      task: optionalString(payload.task) ?? null,
+      budget: parseOptionalInteger(payload.budget, 1200),
+    });
+
+    const title = result.resumed ? 'Session resumed' : 'Session started';
+    return formatMarkdown(title, [
+      `- **Session ID:** \`${result.session.id}\``,
+      `- **Project:** ${result.session.projectKey}`,
+      `- **Actor:** ${result.session.actor}`,
+      result.session.task ? `- **Task:** ${result.session.task}` : '',
+      `- **Context items:** ${result.items.length}${result.truncated ? ' (truncated to budget)' : ''}`,
+      '',
+      '**Context Digest**',
+      result.contextDigest || '_No active decisions recorded yet._',
+    ].filter((line, idx, arr) => line !== '' || arr[idx - 1] !== ''));
+  }
+
+  async function knoxContext(event: unknown): Promise<ActionResponse> {
+    const payload = unwrapPayload(event);
+    const projectKey = requireString(payload.projectKey, 'projectKey');
+    const view = parseContextView(payload.view);
+    const budget = parseOptionalInteger(payload.budget, 1200);
+
+    if (view === 'audit') {
+      const [report, packed] = await Promise.all([
+        storagePort.getStatusReport(projectKey),
+        contextEngine.buildBudgetedContext({
+          projectKey,
+          view: 'context',
+          budget,
+        }),
+      ]);
+
+      return formatMarkdown('Knox architectural audit', [
+        `- **Project:** ${report.projectKey}`,
+        `- **Total decisions:** ${report.totalDecisions}`,
+        `- **Current decisions:** ${report.currentDecisions}`,
+        `- **Open doubts:** ${report.openDoubts}`,
+        `- **Resolved doubts:** ${report.resolvedDoubts}`,
+        `- **Active guardrails:** ${report.activeGuardrails}`,
+        `- **Superseded decisions:** ${report.supersededCount}`,
+        `- **Open sessions:** ${report.openSessions} / ${report.totalSessions}`,
+        `- **Roster members:** ${report.rosterCount}`,
+        '',
+        '**Active Constraints Digest**',
+        packed.digest || '_No active decisions recorded yet._',
+      ]);
+    }
+
+    const packed = await contextEngine.buildBudgetedContext({
+      projectKey,
+      view,
+      filePath: optionalString(payload.filePath),
+      files: parseCsvOrJsonArray(payload.files),
+      symbols: parseCsvOrJsonArray(payload.symbols),
+      query: optionalString(payload.query),
+      budget,
+    });
+
+    return formatMarkdown(`Knox context (${view})`, [
+      `- **Project:** ${projectKey}`,
+      `- **Items:** ${packed.items.length}`,
+      `- **Estimated tokens:** ~${packed.estimatedTokens}${packed.truncated ? ' (truncated to budget)' : ''}`,
+      '',
+      packed.digest || '_No matching decisions found._',
+    ]);
+  }
+
+  async function knoxHandoff(event: unknown): Promise<ActionResponse> {
+    const payload = unwrapPayload(event);
+    const result = await contextEngine.handoffSession(
+      requireString(payload.projectKey, 'projectKey'),
+      requireString(payload.sessionId, 'sessionId'),
+      parseOptionalInteger(payload.budget, 800),
+    );
+
+    return formatMarkdown('Session handed off', [
+      `- **Session ID:** \`${result.session.id}\``,
+      `- **Project:** ${result.session.projectKey}`,
+      `- **Actor:** ${result.session.actor}`,
+      result.session.endedAt ? `- **Ended at:** ${result.session.endedAt}` : '',
+      `- **Decisions captured:** ${result.decisionsCount}`,
+      `- **Open doubts:** ${result.openDoubtsCount}`,
+      '',
+      '**Handoff Digest**',
+      result.digest || '_No decisions captured in this session._',
+    ].filter((line, idx, arr) => line !== '' || arr[idx - 1] !== ''));
+  }
+
+  async function knoxUpdate(event: unknown): Promise<ActionResponse> {
+    const payload = unwrapPayload(event);
+    const actionContext = unwrapContext(event);
+    const projectKey = requireString(payload.projectKey, 'projectKey');
+    const raw = requireString(payload.raw, 'raw');
+    const toolHint = parseIngestToolName(payload.toolHint);
+    const actor = optionalString(payload.actor) ?? actionContext.accountId?.trim();
+    const dryRun = parseOptionalBoolean(payload.dryRun, false);
+
+    if (dryRun) {
+      const preview = await ingest.previewIngest(projectKey, raw, toolHint, actor);
+      const entryLines = preview.entries.slice(0, 10).map(
+        (entry, idx) => `${idx + 1}. [${entry.kind}] ${entry.summary}`,
+      );
+      return formatMarkdown('Ingest preview', [
+        `- **Project:** ${projectKey}`,
+        `- **Detected format:** ${preview.detectedFormat}`,
+        `- **Total parsed:** ${preview.totalParsed}`,
+        `- **Duplicates:** ${preview.duplicateCount}`,
+        `- **Counts:** decide=${preview.countsByKind.decide}, doubt=${preview.countsByKind.doubt}, guardrail=${preview.countsByKind.guardrail}, note=${preview.countsByKind.note}`,
+        ...(entryLines.length > 0 ? ['', '**Sample entries**', ...entryLines] : []),
+      ]);
+    }
+
+    const committed = await ingest.commitIngest(projectKey, raw, toolHint, actor);
+    return formatMarkdown('Ingest committed', [
+      `- **Project:** ${projectKey}`,
+      `- **Detected format:** ${committed.detectedFormat}`,
+      `- **Total parsed:** ${committed.totalParsed}`,
+      `- **Stored decisions:** ${committed.storedCount}`,
+      `- **Duplicates:** ${committed.duplicateCount}`,
+      committed.createdIds.length > 0
+        ? `- **Created IDs:** ${committed.createdIds.map((id) => `\`${id}\``).join(', ')}`
+        : '- **Created IDs:** _(none)_',
+    ]);
+  }
+
+  async function knoxCheckDiff(event: unknown): Promise<ActionResponse> {
+    const payload = unwrapPayload(event);
+    const projectKey = requireString(payload.projectKey, 'projectKey');
+    const diff = requireString(payload.diff, 'diff');
+    const commitSha = optionalString(payload.commitSha);
+    const issueKey = optionalString(payload.issueKey);
+
+    const result = await guardrails.checkDiff(projectKey, diff, commitSha, issueKey);
+    const status = result.passed ? 'passed' : 'blocked';
+    const headerLines = [
+      `- **Project:** ${projectKey}`,
+      `- **Status:** ${status}`,
+      result.commitSha ? `- **Commit:** \`${result.commitSha}\`` : '',
+      `- **Changed files:** ${result.parsedFiles.length > 0 ? result.parsedFiles.join(', ') : '_(none parsed)_'}`,
+    ].filter(Boolean);
+
+    if (result.findings.length === 0) {
+      return formatMarkdown('Diff guardrail check', [
+        ...headerLines,
+        '',
+        'No guardrail blockers or warnings found.',
+      ]);
+    }
+
+    return formatMarkdown('Diff guardrail check', [
+      ...headerLines,
+      '',
+      ...formatGuardrailFindings(result.findings),
+    ]);
+  }
+
+  async function knoxWaiveGuardrail(event: unknown): Promise<ActionResponse> {
+    const payload = unwrapPayload(event);
+    const actionContext = unwrapContext(event);
+    const projectKey = requireString(payload.projectKey, 'projectKey');
+    const decisionId = requireString(payload.decisionId, 'decisionId');
+    const waivedBy =
+      optionalString(payload.waivedBy) ??
+      actionContext.accountId?.trim() ??
+      requireString(payload.waivedBy, 'waivedBy');
+    const reason = requireString(payload.reason, 'reason');
+    const issueKey = optionalString(payload.issueKey) ?? null;
+
+    const updated = await guardrails.waiveGuardrail(
+      projectKey,
+      decisionId,
+      waivedBy,
+      reason,
+      issueKey,
+    );
+
+    return formatMarkdown('Guardrail waived', [
+      `- **Decision ID:** \`${updated.id}\``,
+      `- **Summary:** ${updated.summary}`,
+      `- **Waived by:** ${updated.waivedBy}`,
+      `- **Reason:** ${updated.waiveReason}`,
+      updated.waivedIssueKey ? `- **Scoped issue:** ${updated.waivedIssueKey}` : '- **Scoped issue:** _(project-wide)_',
+    ]);
+  }
+
   return {
     knoxRecordDecision,
     knoxCheckGuardrails,
@@ -255,15 +473,25 @@ export function createKnoxActionHandlers(deps: KnoxActionDeps) {
     knoxAddRosterUser,
     knoxCreateTicket,
     knoxImportConfluenceAdr,
+    knoxBegin,
+    knoxContext,
+    knoxHandoff,
+    knoxUpdate,
+    knoxCheckDiff,
+    knoxWaiveGuardrail,
   };
 }
 
 const storage = new ForgeSqlStorageAdapter();
+const decisionsEngine = new DecisionEngine(storage);
 const defaultDeps: KnoxActionDeps = {
-  decisions: new DecisionEngine(storage),
+  storage,
+  decisions: decisionsEngine,
   guardrails: new GuardrailMatcher(storage),
   roster: new RosterEngine(storage, new ForgeJiraAdapter()),
   confluence: new ForgeConfluenceAdapter(),
+  context: new ContextEngine(storage),
+  ingest: new IngestEngine(storage, decisionsEngine),
 };
 
 const handlers = createKnoxActionHandlers(defaultDeps);
@@ -275,3 +503,9 @@ export const knoxTrace = handlers.knoxTrace;
 export const knoxAddRosterUser = handlers.knoxAddRosterUser;
 export const knoxCreateTicket = handlers.knoxCreateTicket;
 export const knoxImportConfluenceAdr = handlers.knoxImportConfluenceAdr;
+export const knoxBegin = handlers.knoxBegin;
+export const knoxContext = handlers.knoxContext;
+export const knoxHandoff = handlers.knoxHandoff;
+export const knoxUpdate = handlers.knoxUpdate;
+export const knoxCheckDiff = handlers.knoxCheckDiff;
+export const knoxWaiveGuardrail = handlers.knoxWaiveGuardrail;

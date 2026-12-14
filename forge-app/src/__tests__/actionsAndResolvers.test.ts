@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { createKnoxActionHandlers } from '../actions/index';
+import { ContextEngine } from '../domain/contextEngine';
 import { DecisionEngine } from '../domain/decisionEngine';
 import { GuardrailMatcher } from '../domain/guardrailMatcher';
+import { IngestEngine } from '../domain/ingestEngine';
 import { RosterEngine } from '../domain/rosterEngine';
 import { FakeConfluenceAdapter, FakeJiraAdapter, InMemoryStorageAdapter } from './fakes';
 
@@ -12,15 +14,20 @@ function createTestHandlers() {
   const decisions = new DecisionEngine(storage);
   const guardrails = new GuardrailMatcher(storage);
   const roster = new RosterEngine(storage, jira);
+  const context = new ContextEngine(storage);
+  const ingest = new IngestEngine(storage, decisions);
 
   const handlers = createKnoxActionHandlers({
+    storage,
     decisions,
     guardrails,
     roster,
     confluence,
+    context,
+    ingest,
   });
 
-  return { storage, jira, confluence, decisions, handlers };
+  return { storage, jira, confluence, decisions, context, ingest, handlers };
 }
 
 describe('Knox Forge action handlers', () => {
@@ -236,5 +243,225 @@ describe('Knox Forge action handlers', () => {
 
     expect(agentResult.body).toContain('Shared handler path');
     expect(mcpResult.body).toContain('Shared handler path');
+  });
+
+  it('knox-begin starts or resumes a session and returns a budgeted context digest', async () => {
+    const { handlers, decisions } = createTestHandlers();
+
+    await decisions.recordDecision({
+      projectKey: 'KNOX',
+      actor: 'architect',
+      kind: 'guardrail',
+      summary: 'All storage must go through ForgeSqlStorageAdapter',
+      files: ['src/adapters/forgeSqlStorage.ts'],
+    });
+
+    const first = await handlers.knoxBegin({
+      payload: {
+        projectKey: 'KNOX',
+        actor: 'cursor-agent',
+        task: 'storage refactor',
+        budget: 800,
+      },
+    });
+
+    expect(first.body).toContain('Session started');
+    expect(first.body).toMatch(/Session ID:\*\* `[0-9a-f-]{36}`/);
+    expect(first.body).toContain('All storage must go through ForgeSqlStorageAdapter');
+
+    const resumed = await handlers.knoxBegin({
+      payload: {
+        projectKey: 'KNOX',
+        actor: 'cursor-agent',
+        task: 'storage refactor',
+      },
+    });
+
+    expect(resumed.body).toContain('Session resumed');
+  });
+
+  it('knox-context returns token-budgeted context for file/query views and audit status for audit view', async () => {
+    const { handlers, decisions } = createTestHandlers();
+
+    await decisions.recordDecision({
+      projectKey: 'KNOX',
+      actor: 'architect',
+      kind: 'decide',
+      summary: 'Use InnoDB utf8mb4 for Forge SQL tables',
+      files: ['src/adapters/forgeSqlStorage.ts'],
+      symbols: ['ForgeSqlStorageAdapter'],
+    });
+    await decisions.recordDecision({
+      projectKey: 'KNOX',
+      actor: 'reviewer',
+      kind: 'doubt',
+      summary: 'Should we batch SQL writes?',
+      files: ['src/adapters/forgeSqlStorage.ts'],
+    });
+
+    const fileView = await handlers.knoxContext({
+      payload: {
+        projectKey: 'KNOX',
+        view: 'file',
+        filePath: 'src/adapters/forgeSqlStorage.ts',
+        budget: 600,
+      },
+    });
+
+    expect(fileView.body).toContain('Knox context (file)');
+    expect(fileView.body).toContain('Use InnoDB utf8mb4 for Forge SQL tables');
+
+    const auditView = await handlers.knoxContext({
+      payload: {
+        projectKey: 'KNOX',
+        view: 'audit',
+      },
+    });
+
+    expect(auditView.body).toContain('Knox architectural audit');
+    expect(auditView.body).toContain('Current decisions:** 2');
+    expect(auditView.body).toContain('Open doubts:** 1');
+  });
+
+  it('knox-handoff closes an active session and returns a compact handoff digest', async () => {
+    const { handlers, context, decisions } = createTestHandlers();
+
+    const started = await context.beginSession({
+      projectKey: 'KNOX',
+      actor: 'claude-code',
+      task: 'Implement handoff',
+    });
+
+    await decisions.recordDecision({
+      projectKey: 'KNOX',
+      actor: 'claude-code',
+      kind: 'doubt',
+      summary: 'Verify session cleanup on timeout',
+      sessionId: started.session.id,
+    });
+
+    const response = await handlers.knoxHandoff({
+      payload: {
+        projectKey: 'KNOX',
+        sessionId: started.session.id,
+        budget: 600,
+      },
+    });
+
+    expect(response.body).toContain('Session handed off');
+    expect(response.body).toContain(started.session.id);
+    expect(response.body).toContain('Decisions captured:** 1');
+    expect(response.body).toContain('Open doubts:** 1');
+    expect(response.body).toContain('Verify session cleanup on timeout');
+  });
+
+  it('knox-update previews with dryRun and commits parsed transcript decisions when dryRun is false', async () => {
+    const { handlers, storage } = createTestHandlers();
+
+    const rawTranscript = [
+      'We decided to use Forge SQL instead of external Postgres for storage.',
+      'Guardrail: Never bypass StoragePort in src/resolvers/projectPageResolver.ts.',
+    ].join('\n\n');
+
+    const preview = await handlers.knoxUpdate({
+      payload: {
+        projectKey: 'KNOX',
+        raw: rawTranscript,
+        toolHint: 'generic',
+        actor: 'cursor',
+        dryRun: true,
+      },
+    });
+
+    expect(preview.body).toContain('Ingest preview');
+    expect(preview.body).toContain('Total parsed:** 2');
+    expect(await storage.listDecisions({ projectKey: 'KNOX' })).toHaveLength(0);
+
+    const committed = await handlers.knoxUpdate({
+      payload: {
+        projectKey: 'KNOX',
+        raw: rawTranscript,
+        toolHint: 'generic',
+        actor: 'cursor',
+        dryRun: false,
+      },
+    });
+
+    expect(committed.body).toContain('Ingest committed');
+    expect(committed.body).toContain('Stored decisions:** 2');
+    expect(await storage.listDecisions({ projectKey: 'KNOX' })).toHaveLength(2);
+  });
+
+  it('knox-check-diff evaluates a unified git diff against guardrails with commitSha', async () => {
+    const { handlers, decisions } = createTestHandlers();
+
+    await decisions.recordDecision({
+      projectKey: 'KNOX',
+      actor: 'architect',
+      kind: 'guardrail',
+      summary: 'Keep @forge/sql queries inside StoragePort adapter',
+      files: ['src/resolvers/projectPageResolver.ts'],
+      rejectedAlternatives: ['Inline sql.prepare calls in UI resolvers'],
+    });
+
+    const diff = [
+      'diff --git a/src/resolvers/projectPageResolver.ts b/src/resolvers/projectPageResolver.ts',
+      '+++ b/src/resolvers/projectPageResolver.ts',
+      '@@ -1,2 +1,3 @@',
+      '+const rows = await sql.prepare("SELECT * FROM knox_decisions").execute();',
+    ].join('\n');
+
+    const response = await handlers.knoxCheckDiff({
+      payload: {
+        projectKey: 'KNOX',
+        diff,
+        commitSha: 'abc1234',
+        issueKey: 'KNOX-77',
+      },
+    });
+
+    expect(response.body).toContain('Diff guardrail check');
+    expect(response.body).toContain('abc1234');
+    expect(response.body).toContain('src/resolvers/projectPageResolver.ts');
+    expect(response.body).toContain('blocker');
+  });
+
+  it('knox-waive-guardrail records an owner waiver and downgrades subsequent diff blockers to warnings', async () => {
+    const { handlers, decisions } = createTestHandlers();
+
+    const guardrail = await decisions.recordDecision({
+      projectKey: 'KNOX',
+      actor: 'architect',
+      kind: 'guardrail',
+      summary: 'Do not mutate Forge SQL schema outside migrations',
+      files: ['src/adapters/forgeSqlStorage.ts'],
+    });
+
+    const waiveResponse = await handlers.knoxWaiveGuardrail({
+      payload: {
+        projectKey: 'KNOX',
+        decisionId: guardrail.id,
+        waivedBy: 'priya-owner',
+        reason: 'Approved hotfix migration for KNOX-88',
+        issueKey: 'KNOX-88',
+      },
+    });
+
+    expect(waiveResponse.body).toContain('Guardrail waived');
+    expect(waiveResponse.body).toContain(guardrail.id);
+    expect(waiveResponse.body).toContain('priya-owner');
+    expect(waiveResponse.body).toContain('KNOX-88');
+
+    const diffCheck = await handlers.knoxCheckDiff({
+      payload: {
+        projectKey: 'KNOX',
+        diff: 'diff --git a/src/adapters/forgeSqlStorage.ts b/src/adapters/forgeSqlStorage.ts\n+ALTER TABLE',
+        issueKey: 'KNOX-88',
+      },
+    });
+
+    expect(diffCheck.body).toContain('Status:** passed');
+    expect(diffCheck.body).toContain('[warning]');
+    expect(diffCheck.body).toContain('Waived by priya-owner');
   });
 });

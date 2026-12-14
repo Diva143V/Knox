@@ -37,6 +37,12 @@ modules:
         - knox-add-roster-user
         - knox-create-ticket
         - knox-import-confluence-adr
+        - knox-begin
+        - knox-context
+        - knox-handoff
+        - knox-update
+        - knox-check-diff
+        - knox-waive-guardrail
 
   rovo:mcp:
     - key: knox-rovo-mcp
@@ -49,6 +55,12 @@ modules:
         - knox-add-roster-user
         - knox-create-ticket
         - knox-import-confluence-adr
+        - knox-begin
+        - knox-context
+        - knox-handoff
+        - knox-update
+        - knox-check-diff
+        - knox-waive-guardrail
 
   jira:projectPage:
     - key: knox-project-page
@@ -307,6 +319,201 @@ modules:
           required: true
           description: Display name or account identifier performing the import.
 
+    - key: knox-begin
+      name: Begin Knox session
+      function: knox-begin-fn
+      actionVerb: CREATE
+      description: >
+        Start or resume an AI coding session for a project and return a
+        token-budgeted digest of active guardrails, decisions, and open doubts.
+      inputs:
+        projectKey:
+          title: Project key
+          type: string
+          required: true
+          description: Jira project key for the Knox session.
+        actor:
+          title: Actor
+          type: string
+          required: false
+          description: Optional agent or user identifier (defaults to current account or agent).
+        task:
+          title: Task focus
+          type: string
+          required: false
+          description: Optional task description used to rank relevant context.
+        budget:
+          title: Token budget
+          type: integer
+          required: false
+          description: Maximum approximate token budget for the returned digest (default 1200).
+
+    - key: knox-context
+      name: Get Knox budgeted context
+      function: knox-context-fn
+      actionVerb: GET
+      description: >
+        Retrieve token-budgeted Knox context scoped to project overview, file,
+        symbol, search query, or full architectural audit summary.
+      inputs:
+        projectKey:
+          title: Project key
+          type: string
+          required: true
+          description: Jira project key whose decision graph should be queried.
+        view:
+          title: View mode
+          type: string
+          required: false
+          description: Context view mode — context, file, symbol, query, or audit.
+        filePath:
+          title: File path
+          type: string
+          required: false
+          description: Primary file path for file-scoped context ranking.
+        files:
+          title: File paths
+          type: string
+          required: false
+          description: Comma-separated file paths for multi-file context ranking.
+        symbols:
+          title: Symbols
+          type: string
+          required: false
+          description: Comma-separated symbol names for symbol-scoped context ranking.
+        query:
+          title: Query
+          type: string
+          required: false
+          description: Natural-language query for relevance ranking.
+        budget:
+          title: Token budget
+          type: integer
+          required: false
+          description: Maximum approximate token budget for the digest (default 1200).
+
+    - key: knox-handoff
+      name: Handoff Knox session
+      function: knox-handoff-fn
+      actionVerb: UPDATE
+      description: >
+        Close an active Knox coding session and generate a compact handoff
+        digest summarizing captured decisions and remaining open doubts.
+      inputs:
+        projectKey:
+          title: Project key
+          type: string
+          required: true
+          description: Jira project key owning the session.
+        sessionId:
+          title: Session ID
+          type: string
+          required: true
+          description: Knox session UUID returned by knox-begin.
+        budget:
+          title: Token budget
+          type: integer
+          required: false
+          description: Maximum approximate token budget for the handoff digest (default 800).
+
+    - key: knox-update
+      name: Ingest transcript or log into Knox
+      function: knox-update-fn
+      actionVerb: CREATE
+      description: >
+        Deterministically extract decisions, doubts, and guardrails from an AI
+        transcript, JSON export, git log, or markdown text, with optional dry-run
+        preview.
+      inputs:
+        projectKey:
+          title: Project key
+          type: string
+          required: true
+          description: Jira project key where extracted decisions will be stored.
+        raw:
+          title: Raw transcript or log
+          type: string
+          required: true
+          description: Raw transcript, JSONL, git log, or markdown/text to parse.
+        toolHint:
+          title: Tool format hint
+          type: string
+          required: false
+          description: Source format — auto, antigravity, claude, cursor, chatgpt, git, or generic.
+        actor:
+          title: Actor override
+          type: string
+          required: false
+          description: Optional actor name to attribute extracted entries to.
+        dryRun:
+          title: Dry run preview
+          type: boolean
+          required: false
+          description: When true, preview extracted entries without writing to Knox storage.
+
+    - key: knox-check-diff
+      name: Check git diff against Knox guardrails
+      function: knox-check-diff-fn
+      actionVerb: GET
+      description: >
+        Evaluate a unified git diff (and optional commit SHA or Jira issue key)
+        against active Knox guardrails, rejected alternatives, and waivers.
+      inputs:
+        projectKey:
+          title: Project key
+          type: string
+          required: true
+          description: Jira project key whose guardrails should be evaluated.
+        diff:
+          title: Unified git diff
+          type: string
+          required: true
+          description: Unified git diff text whose changed files and added lines will be checked.
+        commitSha:
+          title: Commit SHA
+          type: string
+          required: false
+          description: Optional git commit SHA associated with this diff.
+        issueKey:
+          title: Issue key
+          type: string
+          required: false
+          description: Optional Jira issue key used to match issue-scoped guardrail waivers.
+
+    - key: knox-waive-guardrail
+      name: Waive Knox guardrail
+      function: knox-waive-guardrail-fn
+      actionVerb: UPDATE
+      description: >
+        Record an audit-trailed owner waiver on a Knox guardrail without deleting
+        it, optionally scoped to a specific Jira issue key.
+      inputs:
+        projectKey:
+          title: Project key
+          type: string
+          required: true
+          description: Jira project key owning the guardrail.
+        decisionId:
+          title: Guardrail decision ID
+          type: string
+          required: true
+          description: Knox guardrail UUID to waive.
+        waivedBy:
+          title: Waived by
+          type: string
+          required: false
+          description: Owner name or accountId approving the waiver (defaults to current account).
+        reason:
+          title: Waiver reason
+          type: string
+          required: true
+          description: Audit-trail justification for waiving this guardrail.
+        issueKey:
+          title: Scoped issue key
+          type: string
+          required: false
+          description: Optional Jira issue key to scope this waiver to (for example DEV-42).
+
   function:
     - key: knox-lifecycle-fn
       handler: resolvers/triggerHandler.onAppLifecycle
@@ -324,6 +531,18 @@ modules:
       handler: actions/index.knoxCreateTicket
     - key: knox-import-adr-fn
       handler: actions/index.knoxImportConfluenceAdr
+    - key: knox-begin-fn
+      handler: actions/index.knoxBegin
+    - key: knox-context-fn
+      handler: actions/index.knoxContext
+    - key: knox-handoff-fn
+      handler: actions/index.knoxHandoff
+    - key: knox-update-fn
+      handler: actions/index.knoxUpdate
+    - key: knox-check-diff-fn
+      handler: actions/index.knoxCheckDiff
+    - key: knox-waive-guardrail-fn
+      handler: actions/index.knoxWaiveGuardrail
     - key: knox-pp-resolver
       handler: resolvers/projectPageResolver.handler
     - key: knox-ip-resolver
