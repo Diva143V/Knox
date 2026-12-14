@@ -1,11 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import { createKnoxActionHandlers } from '../actions/index';
+import { AuthPolicy, createProjectAccessFromMaps } from '../domain/authPolicy';
 import { ContextEngine } from '../domain/contextEngine';
 import { DecisionEngine } from '../domain/decisionEngine';
 import { GuardrailMatcher } from '../domain/guardrailMatcher';
 import { IngestEngine } from '../domain/ingestEngine';
 import { RosterEngine } from '../domain/rosterEngine';
 import { FakeConfluenceAdapter, FakeJiraAdapter, InMemoryStorageAdapter } from './fakes';
+
+const TEST_CONTEXT = { accountId: 'test-admin' };
+
+function withAuth<T extends Record<string, unknown>>(payload: T) {
+  return { payload, context: TEST_CONTEXT };
+}
 
 function createTestHandlers() {
   const storage = new InMemoryStorageAdapter();
@@ -16,6 +23,10 @@ function createTestHandlers() {
   const roster = new RosterEngine(storage, jira);
   const context = new ContextEngine(storage);
   const ingest = new IngestEngine(storage, decisions);
+  const access = createProjectAccessFromMaps({
+    administer: new Set(['test-admin', 'KNOX::test-admin']),
+  });
+  const auth = new AuthPolicy(storage, access);
 
   const handlers = createKnoxActionHandlers({
     storage,
@@ -25,6 +36,7 @@ function createTestHandlers() {
     confluence,
     context,
     ingest,
+    auth,
   });
 
   return { storage, jira, confluence, decisions, context, ingest, handlers };
@@ -34,8 +46,8 @@ describe('Knox Forge action handlers', () => {
   it('knox-record-decision persists a decision and returns its id in markdown', async () => {
     const { handlers } = createTestHandlers();
 
-    const response = await handlers.knoxRecordDecision({
-      payload: {
+    const response = await handlers.knoxRecordDecision(
+      withAuth({
         projectKey: 'KNOX',
         actor: 'architect',
         kind: 'decide',
@@ -43,8 +55,8 @@ describe('Knox Forge action handlers', () => {
         rationale: 'Runs on Atlassian requirement',
         rejectedAlternatives: 'Raw DynamoDB,S3 blobs',
         files: 'src/adapters/forgeSqlStorage.ts',
-      },
-    });
+      }),
+    );
 
     expect(response.body).toContain('Knox decision recorded');
     expect(response.body).toMatch(/Decision ID:\*\* `[0-9a-f-]{36}`/);
@@ -63,13 +75,13 @@ describe('Knox Forge action handlers', () => {
       rejectedAlternatives: ['Direct SQL in UI'],
     });
 
-    const response = await handlers.knoxCheckGuardrails({
-      payload: {
+    const response = await handlers.knoxCheckGuardrails(
+      withAuth({
         projectKey: 'KNOX',
         files: 'src/adapters/forgeSqlStorage.ts',
         intent: 'bypass adapter',
-      },
-    });
+      }),
+    );
 
     expect(response.body).toContain('Guardrail findings');
     expect(response.body).toContain('blocker');
@@ -88,12 +100,12 @@ describe('Knox Forge action handlers', () => {
       tags: ['roster'],
     });
 
-    const response = await handlers.knoxAsk({
-      payload: {
+    const response = await handlers.knoxAsk(
+      withAuth({
         projectKey: 'KNOX',
         question: 'How should Jira assignment work for adapters?',
-      },
-    });
+      }),
+    );
 
     expect(response.body).toContain('Grounded answer');
     expect(response.body).toContain('roster routing');
@@ -118,13 +130,13 @@ describe('Knox Forge action handlers', () => {
       relationType: 'implements',
     });
 
-    const response = await handlers.knoxTrace({
-      payload: {
+    const response = await handlers.knoxTrace(
+      withAuth({
         projectKey: 'KNOX',
         decisionId: root.id,
         maxDepth: 2,
-      },
-    });
+      }),
+    );
 
     expect(response.body).toContain('Decision lineage');
     expect(response.body).toContain(root.summary);
@@ -135,15 +147,15 @@ describe('Knox Forge action handlers', () => {
   it('knox-add-roster-user registers a roster member with owned paths', async () => {
     const { handlers, storage } = createTestHandlers();
 
-    const response = await handlers.knoxAddRosterUser({
-      payload: {
+    const response = await handlers.knoxAddRosterUser(
+      withAuth({
         projectKey: 'KNOX',
         accountId: 'acc-storage',
         displayName: 'Priya Sharma',
         role: 'guardrail_owner',
         ownedPaths: 'src/adapters/*',
-      },
-    });
+      }),
+    );
 
     expect(response.body).toContain('Roster user added');
     expect(response.body).toContain('acc-storage');
@@ -156,15 +168,15 @@ describe('Knox Forge action handlers', () => {
   it('knox-create-ticket creates Jira issue, links issue key, and records resolves relation for doubts', async () => {
     const { handlers, decisions, jira, storage } = createTestHandlers();
 
-    await handlers.knoxAddRosterUser({
-      payload: {
+    await handlers.knoxAddRosterUser(
+      withAuth({
         projectKey: 'KNOX',
         accountId: 'acc-doubt',
         displayName: 'Alex Rivera',
         role: 'doubt_resolver',
         ownedPaths: 'src/adapters/forgeJiraAdapter.ts',
-      },
-    });
+      }),
+    );
 
     const doubt = await decisions.recordDecision({
       projectKey: 'KNOX',
@@ -196,6 +208,20 @@ describe('Knox Forge action handlers', () => {
     );
   });
 
+  it('knox-import-confluence-adr rejects unrecognized Confluence references', async () => {
+    const { handlers } = createTestHandlers();
+
+    await expect(
+      handlers.knoxImportConfluenceAdr(
+        withAuth({
+          projectKey: 'KNOX',
+          pageId: 'https://example.com/not-confluence',
+          actor: 'importer',
+        }),
+      ),
+    ).rejects.toThrow(/Unrecognized Confluence/i);
+  });
+
   it('knox-import-confluence-adr stores a Confluence page as a Knox decision', async () => {
     const { handlers, confluence } = createTestHandlers();
 
@@ -206,40 +232,62 @@ describe('Knox Forge action handlers', () => {
       bodyText: 'We will persist the decision graph in Forge SQL.',
     });
 
-    const response = await handlers.knoxImportConfluenceAdr({
-      payload: {
+    const response = await handlers.knoxImportConfluenceAdr(
+      withAuth({
         projectKey: 'KNOX',
         pageId: '4242',
         actor: 'importer',
-      },
-    });
+      }),
+    );
 
     expect(response.body).toContain('Confluence ADR imported');
     expect(response.body).toContain('4242');
     expect(response.body).toContain('ADR-7 Use Forge SQL');
   });
 
+  it('knox-import-confluence-adr accepts Confluence page URLs', async () => {
+    const { handlers, confluence } = createTestHandlers();
+
+    confluence.pages.set('7777', {
+      id: '7777',
+      title: 'ADR from URL',
+      spaceId: 'TEAM',
+      bodyText: 'Decision text',
+    });
+
+    const response = await handlers.knoxImportConfluenceAdr(
+      withAuth({
+        projectKey: 'KNOX',
+        pageId: 'https://acme.atlassian.net/wiki/spaces/ENG/pages/7777/ADR-from-URL',
+        actor: 'importer',
+      }),
+    );
+
+    expect(response.body).toContain('7777');
+    expect(response.body).toContain('ADR from URL');
+  });
+
   it('routes Rovo Agent and MCP through the same handler factory', async () => {
     const first = createTestHandlers();
     const second = createTestHandlers();
 
-    const agentResult = await first.handlers.knoxRecordDecision({
-      payload: {
+    const agentResult = await first.handlers.knoxRecordDecision(
+      withAuth({
         projectKey: 'KNOX',
         actor: 'rovo-agent',
         kind: 'note',
         summary: 'Shared handler path',
-      },
-    });
+      }),
+    );
 
-    const mcpResult = await second.handlers.knoxRecordDecision({
-      payload: {
+    const mcpResult = await second.handlers.knoxRecordDecision(
+      withAuth({
         projectKey: 'KNOX',
         actor: 'rovo-mcp',
         kind: 'note',
         summary: 'Shared handler path',
-      },
-    });
+      }),
+    );
 
     expect(agentResult.body).toContain('Shared handler path');
     expect(mcpResult.body).toContain('Shared handler path');
@@ -256,26 +304,26 @@ describe('Knox Forge action handlers', () => {
       files: ['src/adapters/forgeSqlStorage.ts'],
     });
 
-    const first = await handlers.knoxBegin({
-      payload: {
+    const first = await handlers.knoxBegin(
+      withAuth({
         projectKey: 'KNOX',
         actor: 'cursor-agent',
         task: 'storage refactor',
         budget: 800,
-      },
-    });
+      }),
+    );
 
     expect(first.body).toContain('Session started');
     expect(first.body).toMatch(/Session ID:\*\* `[0-9a-f-]{36}`/);
     expect(first.body).toContain('All storage must go through ForgeSqlStorageAdapter');
 
-    const resumed = await handlers.knoxBegin({
-      payload: {
+    const resumed = await handlers.knoxBegin(
+      withAuth({
         projectKey: 'KNOX',
         actor: 'cursor-agent',
         task: 'storage refactor',
-      },
-    });
+      }),
+    );
 
     expect(resumed.body).toContain('Session resumed');
   });
@@ -299,24 +347,24 @@ describe('Knox Forge action handlers', () => {
       files: ['src/adapters/forgeSqlStorage.ts'],
     });
 
-    const fileView = await handlers.knoxContext({
-      payload: {
+    const fileView = await handlers.knoxContext(
+      withAuth({
         projectKey: 'KNOX',
         view: 'file',
         filePath: 'src/adapters/forgeSqlStorage.ts',
         budget: 600,
-      },
-    });
+      }),
+    );
 
     expect(fileView.body).toContain('Knox context (file)');
     expect(fileView.body).toContain('Use InnoDB utf8mb4 for Forge SQL tables');
 
-    const auditView = await handlers.knoxContext({
-      payload: {
+    const auditView = await handlers.knoxContext(
+      withAuth({
         projectKey: 'KNOX',
         view: 'audit',
-      },
-    });
+      }),
+    );
 
     expect(auditView.body).toContain('Knox architectural audit');
     expect(auditView.body).toContain('Current decisions:** 2');
@@ -340,13 +388,13 @@ describe('Knox Forge action handlers', () => {
       sessionId: started.session.id,
     });
 
-    const response = await handlers.knoxHandoff({
-      payload: {
+    const response = await handlers.knoxHandoff(
+      withAuth({
         projectKey: 'KNOX',
         sessionId: started.session.id,
         budget: 600,
-      },
-    });
+      }),
+    );
 
     expect(response.body).toContain('Session handed off');
     expect(response.body).toContain(started.session.id);
@@ -363,29 +411,29 @@ describe('Knox Forge action handlers', () => {
       'Guardrail: Never bypass StoragePort in src/resolvers/projectPageResolver.ts.',
     ].join('\n\n');
 
-    const preview = await handlers.knoxUpdate({
-      payload: {
+    const preview = await handlers.knoxUpdate(
+      withAuth({
         projectKey: 'KNOX',
         raw: rawTranscript,
         toolHint: 'generic',
         actor: 'cursor',
         dryRun: true,
-      },
-    });
+      }),
+    );
 
     expect(preview.body).toContain('Ingest preview');
     expect(preview.body).toContain('Total parsed:** 2');
     expect(await storage.listDecisions({ projectKey: 'KNOX' })).toHaveLength(0);
 
-    const committed = await handlers.knoxUpdate({
-      payload: {
+    const committed = await handlers.knoxUpdate(
+      withAuth({
         projectKey: 'KNOX',
         raw: rawTranscript,
         toolHint: 'generic',
         actor: 'cursor',
         dryRun: false,
-      },
-    });
+      }),
+    );
 
     expect(committed.body).toContain('Ingest committed');
     expect(committed.body).toContain('Stored decisions:** 2');
@@ -411,14 +459,14 @@ describe('Knox Forge action handlers', () => {
       '+const rows = await sql.prepare("SELECT * FROM knox_decisions").execute();',
     ].join('\n');
 
-    const response = await handlers.knoxCheckDiff({
-      payload: {
+    const response = await handlers.knoxCheckDiff(
+      withAuth({
         projectKey: 'KNOX',
         diff,
         commitSha: 'abc1234',
         issueKey: 'KNOX-77',
-      },
-    });
+      }),
+    );
 
     expect(response.body).toContain('Diff guardrail check');
     expect(response.body).toContain('abc1234');
@@ -437,32 +485,31 @@ describe('Knox Forge action handlers', () => {
       files: ['src/adapters/forgeSqlStorage.ts'],
     });
 
-    const waiveResponse = await handlers.knoxWaiveGuardrail({
-      payload: {
+    const waiveResponse = await handlers.knoxWaiveGuardrail(
+      withAuth({
         projectKey: 'KNOX',
         decisionId: guardrail.id,
-        waivedBy: 'priya-owner',
         reason: 'Approved hotfix migration for KNOX-88',
         issueKey: 'KNOX-88',
-      },
-    });
+      }),
+    );
 
     expect(waiveResponse.body).toContain('Guardrail waived');
     expect(waiveResponse.body).toContain(guardrail.id);
-    expect(waiveResponse.body).toContain('priya-owner');
+    expect(waiveResponse.body).toContain('test-admin');
     expect(waiveResponse.body).toContain('KNOX-88');
 
-    const diffCheck = await handlers.knoxCheckDiff({
-      payload: {
+    const diffCheck = await handlers.knoxCheckDiff(
+      withAuth({
         projectKey: 'KNOX',
         diff: 'diff --git a/src/adapters/forgeSqlStorage.ts b/src/adapters/forgeSqlStorage.ts\n+ALTER TABLE',
         issueKey: 'KNOX-88',
-      },
-    });
+      }),
+    );
 
     expect(diffCheck.body).toContain('Status:** passed');
     expect(diffCheck.body).toContain('[warning]');
-    expect(diffCheck.body).toContain('Waived by priya-owner');
+    expect(diffCheck.body).toContain('Waived by test-admin');
   });
 
   it('knox-waive-guardrail rejects whitespace-only accountId when waivedBy is omitted', async () => {
@@ -487,6 +534,6 @@ describe('Knox Forge action handlers', () => {
           accountId: '   ',
         },
       }),
-    ).rejects.toThrow(/waivedBy/i);
+    ).rejects.toThrow(/Authenticated accountId/i);
   });
 });

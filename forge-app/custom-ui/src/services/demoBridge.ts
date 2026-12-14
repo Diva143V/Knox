@@ -1,3 +1,4 @@
+import type { KnoxCapabilities } from '../../../src/domain/authPolicy';
 import type {
   AskResult,
   DecisionFilter,
@@ -93,6 +94,22 @@ export class DemoBridgeAdapter implements KnoxUiPort {
 
   async getProjectKey() {
     return 'DEMO';
+  }
+
+  async getCurrentCapabilities(projectKey: string): Promise<KnoxCapabilities> {
+    return {
+      canRead: true,
+      canMutateDecisions: true,
+      canResolveDoubts: true,
+      canWaiveGuardrails: true,
+      canDeleteDecisions: true,
+      canManageRoster: true,
+      canImportExport: true,
+      canBootstrapRoster: true,
+      role: 'project_admin',
+      accountId: 'demo-user-1',
+      projectKey,
+    };
   }
   async loadProjectGraph() {
     return { decisions: [...this.decisions], relations: [...this.relations], roster: [...this.roster] };

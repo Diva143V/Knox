@@ -9,12 +9,21 @@ import {
 import { ForgeConfluenceAdapter } from '../adapters/forgeConfluenceAdapter';
 import { ForgeJiraAdapter } from '../adapters/forgeJiraAdapter';
 import { ForgeSqlStorageAdapter } from '../adapters/forgeSqlStorage';
+import {
+  AuthPolicy,
+  AuthorizationError,
+  type KnoxCapabilities,
+  type KnoxCapability,
+  validateRosterRole,
+} from '../domain/authPolicy';
+import { parseConfluencePageId } from '../domain/confluenceUrl';
 import { DecisionEngine, type SeedDemoResult } from '../domain/decisionEngine';
 import {
   type FrameworkPackName,
   GuardrailMatcher,
 } from '../domain/guardrailMatcher';
 import { IngestEngine, type IngestToolName } from '../domain/ingestEngine';
+import { createJiraProjectAccess } from '../domain/jiraProjectAccess';
 import { RosterEngine } from '../domain/rosterEngine';
 import { createAndLinkTicket } from '../domain/ticketLink';
 import { exportProjectBundle, importProjectBundle } from '../domain/transfer';
@@ -25,7 +34,6 @@ import type {
   JiraUserSummary,
   KnoxDecision,
   RosterMember,
-  RosterRole,
   StoragePort,
   TraceResult,
 } from '../domain/types';
@@ -36,72 +44,133 @@ export interface ProjectPageDeps {
   confluence: ConfluencePort;
   decisions: DecisionEngine;
   roster: RosterEngine;
+  auth: AuthPolicy;
   guardrails?: GuardrailMatcher;
   ingest?: IngestEngine;
 }
 
 type ResolverPayload = Record<string, unknown>;
+export type HandlerContext = { accountId?: string };
 
 export function createProjectPageHandlers(deps: ProjectPageDeps) {
   const guardrails = deps.guardrails ?? new GuardrailMatcher(deps.storage);
   const ingest = deps.ingest ?? new IngestEngine(deps.storage, deps.decisions);
+  const { auth } = deps;
+
+  function requireMutatingAccountId(ctx?: HandlerContext): string {
+    const accountId = ctx?.accountId?.trim();
+    if (!accountId) {
+      throw new AuthorizationError('Authenticated accountId is required');
+    }
+    return accountId;
+  }
+
+  async function authorizeRead(
+    payload: ResolverPayload,
+    ctx: HandlerContext | undefined,
+  ): Promise<{ accountId: string; projectKey: string }> {
+    const projectKey = requireString(payload.projectKey, 'projectKey');
+    const accountId = auth.requireAccountId(ctx?.accountId);
+    await auth.requireCapability(projectKey, accountId, 'read');
+    return { projectKey, accountId };
+  }
+
+  async function authorize(
+    payload: ResolverPayload,
+    ctx: HandlerContext | undefined,
+    capability: KnoxCapability,
+    mutating: boolean,
+  ): Promise<{ accountId: string; projectKey: string }> {
+    const projectKey = requireString(payload.projectKey, 'projectKey');
+    const accountId = mutating
+      ? requireMutatingAccountId(ctx)
+      : auth.requireAccountId(ctx?.accountId);
+    await auth.requireCapability(projectKey, accountId, capability);
+    return { projectKey, accountId };
+  }
 
   return {
-    listDecisions: async (payload: ResolverPayload): Promise<KnoxDecision[]> => {
-      const projectKey = requireString(payload.projectKey, 'projectKey');
+    listDecisions: async (
+      payload: ResolverPayload,
+      ctx?: HandlerContext,
+    ): Promise<KnoxDecision[]> => {
+      const { projectKey } = await authorizeRead(payload, ctx);
       return deps.decisions.listDecisions({ projectKey });
     },
 
-    traceLineage: async (payload: ResolverPayload): Promise<TraceResult> => {
-      const projectKey = requireString(payload.projectKey, 'projectKey');
+    traceLineage: async (
+      payload: ResolverPayload,
+      ctx?: HandlerContext,
+    ): Promise<TraceResult> => {
+      const { projectKey } = await authorizeRead(payload, ctx);
       const decisionId = requireString(payload.decisionId, 'decisionId');
       return deps.decisions.traceLineage(projectKey, decisionId);
     },
 
-    seedDemoData: async (payload: ResolverPayload): Promise<SeedDemoResult> => {
-      const projectKey = requireString(payload.projectKey, 'projectKey');
+    seedDemoData: async (
+      payload: ResolverPayload,
+      ctx?: HandlerContext,
+    ): Promise<SeedDemoResult> => {
+      const { projectKey } = await authorize(payload, ctx, 'mutateDecisions', true);
       return deps.decisions.seedDemoProject(projectKey);
     },
 
-    importConfluenceAdr: async (payload: ResolverPayload): Promise<KnoxDecision> => {
-      const projectKey = requireString(payload.projectKey, 'projectKey');
-      const pageId = requireString(payload.pageId, 'pageId');
-      const actor = optionalString(payload.actor) ?? 'project-page-user';
+    importConfluenceAdr: async (
+      payload: ResolverPayload,
+      ctx?: HandlerContext,
+    ): Promise<KnoxDecision> => {
+      const { projectKey, accountId } = await authorize(
+        payload,
+        ctx,
+        'mutateDecisions',
+        true,
+      );
+      const pageId = parseConfluencePageId(requireString(payload.pageId, 'pageId'));
       return deps.decisions.importConfluenceAdr(
         projectKey,
         pageId,
-        actor,
+        accountId,
         deps.confluence,
       );
     },
 
-    listRosterMembers: async (payload: ResolverPayload): Promise<RosterMember[]> => {
-      const projectKey = requireString(payload.projectKey, 'projectKey');
+    listRosterMembers: async (
+      payload: ResolverPayload,
+      ctx?: HandlerContext,
+    ): Promise<RosterMember[]> => {
+      const { projectKey } = await authorizeRead(payload, ctx);
       return deps.roster.listMembers(projectKey);
     },
 
     searchAssignableUsers: async (
       payload: ResolverPayload,
+      ctx?: HandlerContext,
     ): Promise<JiraUserSummary[]> => {
-      const projectKey = requireString(payload.projectKey, 'projectKey');
+      const { projectKey } = await authorizeRead(payload, ctx);
       const query = String(payload.query ?? '').trim();
       return deps.jira.searchAssignableUsers(projectKey, query);
     },
 
-    addRosterMember: async (payload: ResolverPayload): Promise<RosterMember> => {
+    addRosterMember: async (
+      payload: ResolverPayload,
+      ctx?: HandlerContext,
+    ): Promise<RosterMember> => {
       const projectKey = requireString(payload.projectKey, 'projectKey');
-      const accountId = String(payload.accountId ?? '').trim();
+      const accountId = requireMutatingAccountId(ctx);
+      await auth.requireAddRosterMember(projectKey, accountId);
+
+      const memberAccountId = String(payload.accountId ?? '').trim();
       const displayName = String(payload.displayName ?? '').trim();
-      const role = String(payload.role ?? '').trim() as RosterRole;
+      const role = validateRosterRole(payload.role);
       const ownedPaths = parseCsvOrJsonArray(payload.ownedPaths);
 
-      if (!accountId || !displayName || !role) {
-        throw new Error('accountId, displayName, and role are required');
+      if (!memberAccountId || !displayName) {
+        throw new Error('accountId and displayName are required');
       }
 
       return deps.roster.addMember({
         projectKey,
-        accountId,
+        accountId: memberAccountId,
         displayName,
         avatarUrl:
           typeof payload.avatarUrl === 'string' ? payload.avatarUrl : null,
@@ -110,8 +179,11 @@ export function createProjectPageHandlers(deps: ProjectPageDeps) {
       });
     },
 
-    removeRosterMember: async (payload: ResolverPayload): Promise<{ ok: true }> => {
-      const projectKey = requireString(payload.projectKey, 'projectKey');
+    removeRosterMember: async (
+      payload: ResolverPayload,
+      ctx?: HandlerContext,
+    ): Promise<{ ok: true }> => {
+      const { projectKey } = await authorize(payload, ctx, 'manageRoster', true);
       const accountId = requireString(payload.accountId, 'accountId');
       await deps.roster.removeMember(projectKey, accountId);
       return { ok: true };
@@ -119,23 +191,30 @@ export function createProjectPageHandlers(deps: ProjectPageDeps) {
 
     suggestAssignee: async (
       payload: ResolverPayload,
+      ctx?: HandlerContext,
     ): Promise<RosterMember | null> => {
-      const projectKey = requireString(payload.projectKey, 'projectKey');
+      const { projectKey } = await authorizeRead(payload, ctx);
       const decisionId = requireString(payload.decisionId, 'decisionId');
       return deps.roster.suggestAssigneeForDecision(projectKey, decisionId);
     },
 
     createTicketFromDecision: async (
       payload: ResolverPayload,
+      ctx?: HandlerContext,
     ): Promise<CreatedJiraIssue> => {
-      const projectKey = requireString(payload.projectKey, 'projectKey');
+      const { projectKey, accountId } = await authorize(
+        payload,
+        ctx,
+        'mutateDecisions',
+        true,
+      );
       const decisionId = requireString(payload.decisionId, 'decisionId');
       const { created } = await createAndLinkTicket(
         { decisions: deps.decisions, roster: deps.roster },
         {
           projectKey,
           decisionId,
-          actor: optionalString(payload.actor) ?? 'forge-ui',
+          actor: accountId,
           issueType: optionalString(payload.issueType),
           assigneeAccountId: optionalString(payload.assigneeAccountId) ?? null,
           summaryOverride: optionalString(payload.summaryOverride),
@@ -146,14 +225,15 @@ export function createProjectPageHandlers(deps: ProjectPageDeps) {
 
     getProjectIssueTypes: async (
       payload: ResolverPayload,
+      ctx?: HandlerContext,
     ): Promise<{ issueTypes: string[] }> => {
-      const projectKey = requireString(payload.projectKey, 'projectKey');
+      const { projectKey } = await authorizeRead(payload, ctx);
       const details = await deps.jira.getProjectDetails(projectKey);
       return { issueTypes: details.issueTypes };
     },
 
-    loadProjectGraph: async (payload: ResolverPayload) => {
-      const projectKey = requireString(payload.projectKey, 'projectKey');
+    loadProjectGraph: async (payload: ResolverPayload, ctx?: HandlerContext) => {
+      const { projectKey } = await authorizeRead(payload, ctx);
       const [decisions, relations, roster] = await Promise.all([
         deps.decisions.listDecisions({ projectKey }),
         deps.storage.listRelations(projectKey),
@@ -162,8 +242,8 @@ export function createProjectPageHandlers(deps: ProjectPageDeps) {
       return { decisions, relations, roster };
     },
 
-    queryActions: async (payload: ResolverPayload) => {
-      const projectKey = requireString(payload.projectKey, 'projectKey');
+    queryActions: async (payload: ResolverPayload, ctx?: HandlerContext) => {
+      const { projectKey } = await authorizeRead(payload, ctx);
       return deps.storage.queryActions({
         projectKey,
         text: optionalString(payload.text),
@@ -184,16 +264,21 @@ export function createProjectPageHandlers(deps: ProjectPageDeps) {
       });
     },
 
-    getStatusReport: async (payload: ResolverPayload) => {
-      const projectKey = requireString(payload.projectKey, 'projectKey');
+    getStatusReport: async (payload: ResolverPayload, ctx?: HandlerContext) => {
+      const { projectKey } = await authorizeRead(payload, ctx);
       return deps.storage.getStatusReport(projectKey);
     },
 
-    recordDecision: async (payload: ResolverPayload) => {
-      const projectKey = requireString(payload.projectKey, 'projectKey');
+    recordDecision: async (payload: ResolverPayload, ctx?: HandlerContext) => {
+      const { projectKey, accountId } = await authorize(
+        payload,
+        ctx,
+        'mutateDecisions',
+        true,
+      );
       return deps.decisions.recordDecision({
         projectKey,
-        actor: optionalString(payload.actor) ?? 'forge-ui',
+        actor: accountId,
         kind: parseDecisionKind(payload.kind ?? 'decide'),
         summary: requireString(payload.summary, 'summary'),
         rationale: optionalString(payload.rationale) ?? null,
@@ -210,8 +295,8 @@ export function createProjectPageHandlers(deps: ProjectPageDeps) {
       });
     },
 
-    updateDecision: async (payload: ResolverPayload) => {
-      const projectKey = requireString(payload.projectKey, 'projectKey');
+    updateDecision: async (payload: ResolverPayload, ctx?: HandlerContext) => {
+      const { projectKey } = await authorize(payload, ctx, 'mutateDecisions', true);
       const id = requireString(payload.id, 'id');
       return deps.decisions.updateDecision({
         projectKey,
@@ -253,49 +338,57 @@ export function createProjectPageHandlers(deps: ProjectPageDeps) {
       });
     },
 
-    resolveDoubt: async (payload: ResolverPayload) => {
-      const projectKey = requireString(payload.projectKey, 'projectKey');
+    resolveDoubt: async (payload: ResolverPayload, ctx?: HandlerContext) => {
+      const { projectKey } = await authorize(payload, ctx, 'resolveDoubts', true);
       const decisionId = requireString(payload.decisionId, 'decisionId');
       const resolutionNote = requireString(payload.resolutionNote, 'resolutionNote');
       return deps.decisions.resolveDoubt(projectKey, decisionId, resolutionNote);
     },
 
-    deleteDecision: async (payload: ResolverPayload) => {
-      const projectKey = requireString(payload.projectKey, 'projectKey');
+    deleteDecision: async (payload: ResolverPayload, ctx?: HandlerContext) => {
+      const { projectKey } = await authorize(payload, ctx, 'deleteDecisions', true);
       const id = requireString(payload.id, 'id');
       await deps.decisions.deleteDecision(projectKey, id);
       return { ok: true as const };
     },
 
-    waiveGuardrail: async (payload: ResolverPayload) => {
-      const projectKey = requireString(payload.projectKey, 'projectKey');
+    waiveGuardrail: async (payload: ResolverPayload, ctx?: HandlerContext) => {
+      const { projectKey, accountId } = await authorize(
+        payload,
+        ctx,
+        'waiveGuardrails',
+        true,
+      );
       const decisionId = requireString(payload.decisionId, 'decisionId');
-      const waivedBy = optionalString(payload.waivedBy) ?? 'forge-ui';
       const waiveReason = requireString(payload.waiveReason, 'waiveReason');
       return guardrails.waiveGuardrail(
         projectKey,
         decisionId,
-        waivedBy,
+        accountId,
         waiveReason,
         optionalString(payload.issueKey) ?? null,
       );
     },
 
-    applyFrameworkPack: async (payload: ResolverPayload) => {
-      const projectKey = requireString(payload.projectKey, 'projectKey');
+    applyFrameworkPack: async (payload: ResolverPayload, ctx?: HandlerContext) => {
+      const { projectKey, accountId } = await authorize(
+        payload,
+        ctx,
+        'mutateDecisions',
+        true,
+      );
       const pack = requireString(payload.pack, 'pack') as FrameworkPackName;
-      const actor = optionalString(payload.actor) ?? 'forge-ui';
-      return guardrails.applyFrameworkPack(projectKey, pack, actor, deps.decisions);
+      return guardrails.applyFrameworkPack(projectKey, pack, accountId, deps.decisions);
     },
 
-    askProjectMemory: async (payload: ResolverPayload) => {
-      const projectKey = requireString(payload.projectKey, 'projectKey');
+    askProjectMemory: async (payload: ResolverPayload, ctx?: HandlerContext) => {
+      const { projectKey } = await authorizeRead(payload, ctx);
       const question = requireString(payload.question, 'question');
       return deps.decisions.askProjectMemory(projectKey, question);
     },
 
-    checkGuardrails: async (payload: ResolverPayload) => {
-      const projectKey = requireString(payload.projectKey, 'projectKey');
+    checkGuardrails: async (payload: ResolverPayload, ctx?: HandlerContext) => {
+      const { projectKey } = await authorizeRead(payload, ctx);
       const files = parseCsvOrJsonArray(payload.files) ?? [];
       return guardrails.checkFiles(
         projectKey,
@@ -305,8 +398,8 @@ export function createProjectPageHandlers(deps: ProjectPageDeps) {
       );
     },
 
-    previewIngest: async (payload: ResolverPayload) => {
-      const projectKey = requireString(payload.projectKey, 'projectKey');
+    previewIngest: async (payload: ResolverPayload, ctx?: HandlerContext) => {
+      const { projectKey } = await authorizeRead(payload, ctx);
       const raw = requireString(payload.raw, 'raw');
       const toolHint = (optionalString(payload.toolHint) ?? 'auto') as IngestToolName;
       return ingest.previewIngest(
@@ -317,27 +410,49 @@ export function createProjectPageHandlers(deps: ProjectPageDeps) {
       );
     },
 
-    commitIngest: async (payload: ResolverPayload) => {
-      const projectKey = requireString(payload.projectKey, 'projectKey');
+    commitIngest: async (payload: ResolverPayload, ctx?: HandlerContext) => {
+      const { projectKey, accountId } = await authorize(
+        payload,
+        ctx,
+        'mutateDecisions',
+        true,
+      );
       const raw = requireString(payload.raw, 'raw');
       const toolHint = (optionalString(payload.toolHint) ?? 'auto') as IngestToolName;
       return ingest.commitIngest(
         projectKey,
         raw,
         toolHint,
-        optionalString(payload.actorOverride),
+        optionalString(payload.actorOverride) ?? accountId,
       );
     },
 
-    exportBundle: async (payload: ResolverPayload) => {
-      const projectKey = requireString(payload.projectKey, 'projectKey');
+    exportBundle: async (payload: ResolverPayload, ctx?: HandlerContext) => {
+      const { projectKey } = await authorize(payload, ctx, 'importExport', true);
       return exportProjectBundle(projectKey, deps.storage);
     },
 
-    importBundle: async (payload: ResolverPayload) => {
-      const projectKey = requireString(payload.projectKey, 'projectKey');
+    importBundle: async (payload: ResolverPayload, ctx?: HandlerContext) => {
+      const { projectKey, accountId } = await authorize(
+        payload,
+        ctx,
+        'importExport',
+        true,
+      );
+      const caps = await auth.resolveCapabilities(projectKey, accountId);
       const bundle = payload.bundle as Record<string, unknown>;
-      return importProjectBundle(projectKey, bundle, deps.storage, deps.decisions);
+      return importProjectBundle(projectKey, bundle, deps.storage, deps.decisions, {
+        importRoster: caps.canManageRoster,
+      });
+    },
+
+    getCurrentCapabilities: async (
+      payload: ResolverPayload,
+      ctx?: HandlerContext,
+    ): Promise<KnoxCapabilities> => {
+      const projectKey = requireString(payload.projectKey, 'projectKey');
+      const accountId = auth.requireAccountId(ctx?.accountId);
+      return auth.resolveCapabilities(projectKey, accountId);
     },
   };
 }
@@ -351,7 +466,11 @@ export function createProjectPageResolver(deps: ProjectPageDeps) {
   for (const [name, fn] of Object.entries(handlers) as Array<
     [keyof ProjectPageHandlers, ProjectPageHandlers[keyof ProjectPageHandlers]]
   >) {
-    resolver.define(name, async (req: { payload: ResolverPayload }) => fn(req.payload));
+    resolver.define(
+      name,
+      async (req: { payload: ResolverPayload; context?: HandlerContext }) =>
+        fn(req.payload, req.context),
+    );
   }
 
   return resolver.getDefinitions();
@@ -361,12 +480,14 @@ function defaultDeps(): ProjectPageDeps {
   const storage = new ForgeSqlStorageAdapter();
   const jira = new ForgeJiraAdapter();
   const confluence = new ForgeConfluenceAdapter();
+  const access = createJiraProjectAccess(jira);
   return {
     storage,
     jira,
     confluence,
     decisions: new DecisionEngine(storage),
     roster: new RosterEngine(storage, jira),
+    auth: new AuthPolicy(storage, access),
   };
 }
 

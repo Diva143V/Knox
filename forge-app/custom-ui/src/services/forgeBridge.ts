@@ -1,4 +1,5 @@
 import { invoke, view } from '@forge/bridge';
+import type { KnoxCapabilities } from '../../../src/domain/authPolicy';
 import type {
   AskResult,
   CreatedJiraIssue,
@@ -30,6 +31,10 @@ export class ForgeBridgeAdapter implements KnoxUiPort {
       platformContext?: { projectKey?: string };
     };
     return ctx.extension?.project?.key ?? ctx.platformContext?.projectKey ?? 'KNOX';
+  }
+
+  getCurrentCapabilities(projectKey: string) {
+    return callResolver<KnoxCapabilities>('getCurrentCapabilities', { projectKey });
   }
 
   loadProjectGraph(projectKey: string) {

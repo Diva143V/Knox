@@ -1,4 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import {
+  AuthPolicy,
+  AuthorizationError,
+  createProjectAccessFromMaps,
+} from '../domain/authPolicy';
 import { DecisionEngine } from '../domain/decisionEngine';
 import { createProjectPageHandlers } from '../resolvers/projectPageResolver';
 import {
@@ -8,19 +13,34 @@ import {
 } from './fakes';
 import { RosterEngine } from '../domain/rosterEngine';
 
+const TEST_CTX = { accountId: 'test-admin' };
+
 function createTestHandlers() {
   const storage = new InMemoryStorageAdapter();
   const jira = new FakeJiraAdapter();
   const confluence = new FakeConfluenceAdapter();
   const decisions = new DecisionEngine(storage);
   const roster = new RosterEngine(storage, jira);
-  return { storage, jira, confluence, decisions, roster, handlers: createProjectPageHandlers({
+  const access = createProjectAccessFromMaps({
+    administer: new Set(['test-admin', 'KNOX::test-admin', 'DEMO::test-admin', 'OTHER::test-admin']),
+  });
+  const auth = new AuthPolicy(storage, access);
+  return {
     storage,
     jira,
     confluence,
     decisions,
     roster,
-  }) };
+    auth,
+    handlers: createProjectPageHandlers({
+      storage,
+      jira,
+      confluence,
+      decisions,
+      roster,
+      auth,
+    }),
+  };
 }
 
 describe('projectPageResolver handlers', () => {
@@ -33,7 +53,7 @@ describe('projectPageResolver handlers', () => {
       summary: 'Use Forge SQL',
     });
 
-    const listed = await handlers.listDecisions({ projectKey: 'DEMO' });
+    const listed = await handlers.listDecisions({ projectKey: 'DEMO' }, TEST_CTX);
     expect(listed).toHaveLength(1);
     expect(listed[0]?.summary).toBe('Use Forge SQL');
   });
@@ -41,14 +61,14 @@ describe('projectPageResolver handlers', () => {
   it('seeds demo data once and reports already seeded on repeat', async () => {
     const { handlers } = createTestHandlers();
 
-    const first = await handlers.seedDemoData({ projectKey: 'KNOX' });
+    const first = await handlers.seedDemoData({ projectKey: 'KNOX' }, TEST_CTX);
     expect(first.alreadySeeded).toBe(false);
     expect(first.seededCount).toBeGreaterThan(0);
 
-    const decisions = await handlers.listDecisions({ projectKey: 'KNOX' });
+    const decisions = await handlers.listDecisions({ projectKey: 'KNOX' }, TEST_CTX);
     expect(decisions.length).toBeGreaterThanOrEqual(6);
 
-    const second = await handlers.seedDemoData({ projectKey: 'KNOX' });
+    const second = await handlers.seedDemoData({ projectKey: 'KNOX' }, TEST_CTX);
     expect(second.alreadySeeded).toBe(true);
     expect(second.seededCount).toBe(0);
   });
@@ -62,18 +82,24 @@ describe('projectPageResolver handlers', () => {
       bodyText: 'We chose Forge SQL for decision graph storage.',
     });
 
-    const imported = await handlers.importConfluenceAdr({
-      projectKey: 'DEMO',
-      pageId: '42',
-      actor: 'architect',
-    });
+    const imported = await handlers.importConfluenceAdr(
+      {
+        projectKey: 'DEMO',
+        pageId: '42',
+        actor: 'architect',
+      },
+      TEST_CTX,
+    );
     expect(imported.confluencePageId).toBe('42');
     expect(imported.summary).toContain('ADR-001 Storage');
 
-    const trace = await handlers.traceLineage({
-      projectKey: 'DEMO',
-      decisionId: imported.id,
-    });
+    const trace = await handlers.traceLineage(
+      {
+        projectKey: 'DEMO',
+        decisionId: imported.id,
+      },
+      TEST_CTX,
+    );
     expect(trace.root.id).toBe(imported.id);
   });
 
@@ -88,42 +114,54 @@ describe('projectPageResolver handlers', () => {
       },
     ];
 
-    const found = await handlers.searchAssignableUsers({
-      projectKey: 'DEMO',
-      query: 'Alice',
-    });
+    const found = await handlers.searchAssignableUsers(
+      {
+        projectKey: 'DEMO',
+        query: 'Alice',
+      },
+      TEST_CTX,
+    );
     expect(found).toHaveLength(1);
 
-    await handlers.addRosterMember({
-      projectKey: 'DEMO',
-      accountId: 'acc-1',
-      displayName: 'Alice Owner',
-      role: 'guardrail_owner',
-      ownedPaths: 'src/storage/*',
-    });
+    await handlers.addRosterMember(
+      {
+        projectKey: 'DEMO',
+        accountId: 'acc-1',
+        displayName: 'Alice Owner',
+        role: 'guardrail_owner',
+        ownedPaths: 'src/storage/*',
+      },
+      TEST_CTX,
+    );
 
-    const roster = await handlers.listRosterMembers({ projectKey: 'DEMO' });
+    const roster = await handlers.listRosterMembers({ projectKey: 'DEMO' }, TEST_CTX);
     expect(roster).toHaveLength(1);
     expect(roster[0]?.role).toBe('guardrail_owner');
     expect(roster[0]?.ownedPaths).toContain('src/storage/*');
 
-    await handlers.removeRosterMember({
-      projectKey: 'DEMO',
-      accountId: 'acc-1',
-    });
-    expect(await handlers.listRosterMembers({ projectKey: 'DEMO' })).toHaveLength(0);
+    await handlers.removeRosterMember(
+      {
+        projectKey: 'DEMO',
+        accountId: 'acc-1',
+      },
+      TEST_CTX,
+    );
+    expect(await handlers.listRosterMembers({ projectKey: 'DEMO' }, TEST_CTX)).toHaveLength(0);
   });
 
   it('suggests roster assignee and creates a Jira ticket from a decision', async () => {
     const { decisions, jira, handlers, storage } = createTestHandlers();
 
-    await handlers.addRosterMember({
-      projectKey: 'DEMO',
-      accountId: 'acc-9',
-      displayName: 'Bob Resolver',
-      role: 'doubt_resolver',
-      ownedPaths: 'forge-app/src/adapters/*',
-    });
+    await handlers.addRosterMember(
+      {
+        projectKey: 'DEMO',
+        accountId: 'acc-9',
+        displayName: 'Bob Resolver',
+        role: 'doubt_resolver',
+        ownedPaths: 'forge-app/src/adapters/*',
+      },
+      TEST_CTX,
+    );
 
     const doubt = await decisions.recordDecision({
       projectKey: 'DEMO',
@@ -134,17 +172,23 @@ describe('projectPageResolver handlers', () => {
       files: ['forge-app/src/adapters/forgeSqlStorage.ts'],
     });
 
-    const suggested = await handlers.suggestAssignee({
-      projectKey: 'DEMO',
-      decisionId: doubt.id,
-    });
+    const suggested = await handlers.suggestAssignee(
+      {
+        projectKey: 'DEMO',
+        decisionId: doubt.id,
+      },
+      TEST_CTX,
+    );
     expect(suggested?.accountId).toBe('acc-9');
 
-    const created = await handlers.createTicketFromDecision({
-      projectKey: 'DEMO',
-      decisionId: doubt.id,
-      issueType: 'Task',
-    });
+    const created = await handlers.createTicketFromDecision(
+      {
+        projectKey: 'DEMO',
+        decisionId: doubt.id,
+        issueType: 'Task',
+      },
+      TEST_CTX,
+    );
 
     expect(created.key).toMatch(/^DEMO-\d+$/);
     expect(jira.createdIssues).toHaveLength(1);
@@ -155,5 +199,53 @@ describe('projectPageResolver handlers', () => {
     expect(
       relations.some((rel) => rel.relationType === 'resolves' && rel.targetId === doubt.id),
     ).toBe(true);
+  });
+
+  it('denies exportBundle for another project when caller is only a contributor on KNOX (IDOR)', async () => {
+    const storage = new InMemoryStorageAdapter();
+    const jira = new FakeJiraAdapter();
+    const decisions = new DecisionEngine(storage);
+    const roster = new RosterEngine(storage, jira);
+    const contributorId = 'contrib-knox';
+
+    const access = createProjectAccessFromMaps({
+      administer: async (projectKey, accountId) =>
+        accountId === 'test-admin',
+      browse: async (_projectKey, _accountId) => true,
+    });
+    const auth = new AuthPolicy(storage, access);
+    const handlers = createProjectPageHandlers({
+      storage,
+      jira,
+      confluence: new FakeConfluenceAdapter(),
+      decisions,
+      roster,
+      auth,
+    });
+
+    await roster.addMember({
+      projectKey: 'KNOX',
+      accountId: contributorId,
+      displayName: 'Contributor',
+      avatarUrl: null,
+      role: 'contributor',
+      ownedPaths: [],
+      addedAt: new Date().toISOString(),
+    });
+
+    await decisions.recordDecision({
+      projectKey: 'OTHER',
+      actor: 'admin',
+      kind: 'decide',
+      summary: 'Secret other-project decision',
+    });
+
+    await expect(
+      handlers.exportBundle({ projectKey: 'OTHER' }, { accountId: contributorId }),
+    ).rejects.toBeInstanceOf(AuthorizationError);
+
+    await expect(
+      handlers.exportBundle({ projectKey: 'OTHER' }, { accountId: contributorId }),
+    ).rejects.toThrow(/importExport/i);
   });
 });

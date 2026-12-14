@@ -93,6 +93,22 @@ export class ForgeSqlStorageAdapter implements StoragePort {
 
   async saveDecision(decision: KnoxDecision): Promise<void> {
     await this.ensureReady();
+    const existingById = await sql
+      .prepare<{ project_key: string }>(
+        'SELECT project_key FROM knox_decisions WHERE id = ? LIMIT 1',
+      )
+      .bindParams(decision.id)
+      .execute();
+    const existingProjectKey = existingById.rows[0]?.project_key;
+    if (
+      existingProjectKey !== undefined &&
+      existingProjectKey !== decision.projectKey
+    ) {
+      throw new Error(
+        `Decision id ${decision.id} already belongs to project ${existingProjectKey}`,
+      );
+    }
+
     const query = `
       INSERT INTO knox_decisions (
         id, project_key, issue_key, actor, kind, summary, rationale,
@@ -103,6 +119,7 @@ export class ForgeSqlStorageAdapter implements StoragePort {
         is_current, is_resolved, resolution_note, confluence_page_id, created_at
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON DUPLICATE KEY UPDATE
+        project_key = VALUES(project_key),
         issue_key = VALUES(issue_key),
         summary = VALUES(summary),
         rationale = VALUES(rationale),

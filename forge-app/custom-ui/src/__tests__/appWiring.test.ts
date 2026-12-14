@@ -8,6 +8,7 @@ vi.mock('@forge/bridge', () => ({
 }));
 
 import { App } from '../App';
+import { CapabilitiesErrorBanner } from '../components/layout/CapabilitiesErrorBanner';
 import { DemoBridgeAdapter } from '../services/demoBridge';
 import type { ViewId } from '../components/layout/shellState';
 
@@ -30,6 +31,18 @@ describe('App wiring (T-B10)', () => {
       );
       expect(html).not.toContain('View Slot');
     }
+  });
+
+  it('surfaces capability load failures with retry instead of failing silently', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(CapabilitiesErrorBanner, {
+        message: 'Resolver unavailable',
+        onRetry: () => undefined,
+      }),
+    );
+    expect(html).toContain('Permissions could not be loaded');
+    expect(html).toContain('Resolver unavailable');
+    expect(html).toContain('Retry');
   });
 
   it('wires IngestView, McpView, and RosterView content when selected', () => {

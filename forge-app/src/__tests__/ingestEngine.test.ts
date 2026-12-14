@@ -110,7 +110,10 @@ describe('IngestEngine & Bundle Transfer (T-A9)', () => {
     const dstDecisions = new DecisionEngine(dstStorage);
     await importProjectBundle('TARGET', bundle, dstStorage, dstDecisions);
 
-    const imported = await dstStorage.getDecision('TARGET', 'waived-1');
+    const importedRows = await dstStorage.listDecisions({ projectKey: 'TARGET' });
+    const imported = importedRows.find((d) => d.summary === 'No console.log');
+    expect(imported).toBeTruthy();
+    expect(imported?.id).not.toBe('waived-1');
     expect(imported?.isCurrent).toBe(false);
     expect(imported?.waivedBy).toBe('bob');
     expect(imported?.waivedIssueKey).toBe('KNOX-9');

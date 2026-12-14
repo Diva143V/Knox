@@ -1,3 +1,4 @@
+import type { KnoxCapabilities } from '../../../src/domain/authPolicy';
 import type {
   AskResult,
   CreatedJiraIssue,
@@ -44,6 +45,7 @@ export interface IngestPreviewPayload {
  */
 export interface KnoxUiPort {
   getProjectKey(): Promise<string>;
+  getCurrentCapabilities(projectKey: string): Promise<KnoxCapabilities>;
   loadProjectGraph(projectKey: string): Promise<ProjectGraphPayload>;
   queryActions(filter: DecisionFilter): Promise<QueryActionsResult>;
   getStatusReport(projectKey: string): Promise<StatusReport>;

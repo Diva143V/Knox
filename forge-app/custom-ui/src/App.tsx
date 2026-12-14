@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useReducer, useState } from 'react';
+import type { KnoxCapabilities } from '../../src/domain/authPolicy';
 import type { KnoxDecision, StatusReport } from '../../src/domain/types';
 import { createKnoxBridge, type KnoxUiPort, type ProjectGraphPayload } from './services/bridge';
 import { AppShell } from './components/layout/AppShell';
+import { CapabilitiesErrorBanner } from './components/layout/CapabilitiesErrorBanner';
 import {
   createInitialShellState,
   shellReducer,
@@ -34,12 +36,34 @@ export function App({ port = defaultBridge, initialView = 'graph' }: AppProps) {
   const [graph, setGraph] = useState<ProjectGraphPayload | null>(null);
   const [status, setStatus] = useState<StatusReport | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [capabilities, setCapabilities] = useState<KnoxCapabilities | null>(null);
+  const [capabilitiesError, setCapabilitiesError] = useState<string | null>(null);
+  const [capabilitiesLoading, setCapabilitiesLoading] = useState<boolean>(true);
   const [editModalDecision, setEditModalDecision] = useState<KnoxDecision | null>(null);
   const [quickThoughtOpen, setQuickThoughtOpen] = useState<boolean>(false);
 
   const showToast = useCallback((message: string, variant?: ToastVariant) => {
     dispatch({ type: 'SHOW_TOAST', message, variant });
   }, []);
+
+  const loadCapabilities = useCallback(
+    async (key: string) => {
+      setCapabilitiesLoading(true);
+      setCapabilitiesError(null);
+      try {
+        const caps = await port.getCurrentCapabilities(key);
+        setCapabilities(caps);
+      } catch (err) {
+        setCapabilities(null);
+        const message =
+          err instanceof Error ? err.message : 'Failed to load your Knox permissions';
+        setCapabilitiesError(message);
+      } finally {
+        setCapabilitiesLoading(false);
+      }
+    },
+    [port],
+  );
 
   const loadGraph = useCallback(async () => {
     setIsLoading(true);
@@ -49,6 +73,7 @@ export function App({ port = defaultBridge, initialView = 'graph' }: AppProps) {
       const [data, report] = await Promise.all([
         port.loadProjectGraph(key),
         port.getStatusReport(key).catch(() => null),
+        loadCapabilities(key),
       ]);
       setGraph(data);
       if (report) {
@@ -60,7 +85,7 @@ export function App({ port = defaultBridge, initialView = 'graph' }: AppProps) {
     } finally {
       setIsLoading(false);
     }
-  }, [port, projectKey]);
+  }, [port, projectKey, loadCapabilities]);
 
   useEffect(() => {
     void loadGraph();
@@ -167,13 +192,29 @@ export function App({ port = defaultBridge, initialView = 'graph' }: AppProps) {
     }
   };
 
+  const retryCapabilities = useCallback(() => {
+    if (!projectKey) return;
+    void loadCapabilities(projectKey);
+  }, [loadCapabilities, projectKey]);
+
   return (
     <>
+      {capabilitiesError ? (
+        <CapabilitiesErrorBanner
+          message={capabilitiesError}
+          onRetry={retryCapabilities}
+          retrying={capabilitiesLoading}
+        />
+      ) : null}
+      {capabilities && !capabilitiesError ? (
+        <span className="sr-only">{`Knox permissions loaded (${capabilities.role})`}</span>
+      ) : null}
+
       <AppShell
         projectKey={projectKey}
         activeView={state.activeView}
         currentOnly={state.currentOnly}
-        isLoading={isLoading}
+        isLoading={isLoading || capabilitiesLoading}
         decisions={decisions}
         selectedDecision={selectedDecision}
         paletteOpen={state.paletteOpen}
@@ -209,6 +250,7 @@ export function App({ port = defaultBridge, initialView = 'graph' }: AppProps) {
                 dispatch({ type: 'SELECT_DECISION', decisionId: null });
                 void loadGraph();
               }}
+              onTicketCreated={() => void loadGraph()}
               onToast={showToast}
             />
           ) : undefined

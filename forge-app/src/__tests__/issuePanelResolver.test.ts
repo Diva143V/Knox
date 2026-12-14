@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
+import { AuthPolicy, createProjectAccessFromMaps } from '../domain/authPolicy';
 import { DecisionEngine } from '../domain/decisionEngine';
 import { GuardrailMatcher } from '../domain/guardrailMatcher';
 import { createIssuePanelHandlers } from '../resolvers/issuePanelResolver';
 import { FakeJiraAdapter, InMemoryStorageAdapter } from './fakes';
 import { RosterEngine } from '../domain/rosterEngine';
+
+const TEST_CTX = { accountId: 'test-admin' };
 
 function createTestHandlers() {
   const storage = new InMemoryStorageAdapter();
@@ -11,12 +14,23 @@ function createTestHandlers() {
   const decisions = new DecisionEngine(storage);
   const guardrails = new GuardrailMatcher(storage);
   const roster = new RosterEngine(storage, jira);
+  const access = createProjectAccessFromMaps({
+    administer: new Set(['test-admin', 'DEMO::test-admin']),
+  });
+  const auth = new AuthPolicy(storage, access);
   return {
     storage,
     jira,
     decisions,
     roster,
-    handlers: createIssuePanelHandlers({ storage, jira, decisions, guardrails, roster }),
+    handlers: createIssuePanelHandlers({
+      storage,
+      jira,
+      decisions,
+      guardrails,
+      roster,
+      auth,
+    }),
   };
 }
 
@@ -52,10 +66,13 @@ describe('issuePanelResolver handlers', () => {
       summary: 'Unrelated issue decision',
     });
 
-    const ctx = await handlers.loadIssueContext({
-      projectKey: 'DEMO',
-      issueKey: 'DEMO-10',
-    });
+    const ctx = await handlers.loadIssueContext(
+      {
+        projectKey: 'DEMO',
+        issueKey: 'DEMO-10',
+      },
+      TEST_CTX,
+    );
 
     expect(ctx.decisions).toHaveLength(2);
     expect(ctx.openDoubts).toHaveLength(1);
@@ -74,19 +91,25 @@ describe('issuePanelResolver handlers', () => {
       summary: 'Need roster fallback assignee?',
     });
 
-    const resolved = await handlers.resolveDoubt({
-      projectKey: 'DEMO',
-      decisionId: doubt.id,
-      resolutionNote: 'Fallback to reviewer role when no path match.',
-    });
+    const resolved = await handlers.resolveDoubt(
+      {
+        projectKey: 'DEMO',
+        decisionId: doubt.id,
+        resolutionNote: 'Fallback to reviewer role when no path match.',
+      },
+      TEST_CTX,
+    );
 
     expect(resolved.isResolved).toBe(true);
     expect(resolved.resolutionNote).toContain('reviewer role');
 
-    const ctx = await handlers.loadIssueContext({
-      projectKey: 'DEMO',
-      issueKey: 'DEMO-7',
-    });
+    const ctx = await handlers.loadIssueContext(
+      {
+        projectKey: 'DEMO',
+        issueKey: 'DEMO-7',
+      },
+      TEST_CTX,
+    );
     expect(ctx.openDoubts).toHaveLength(0);
   });
 
@@ -111,11 +134,14 @@ describe('issuePanelResolver handlers', () => {
       files: ['forge-app/src/resolvers/issuePanelResolver.ts'],
     });
 
-    const created = await handlers.createFollowUpTicket({
-      projectKey: 'DEMO',
-      decisionId: doubt.id,
-      issueType: 'Task',
-    });
+    const created = await handlers.createFollowUpTicket(
+      {
+        projectKey: 'DEMO',
+        decisionId: doubt.id,
+        issueType: 'Task',
+      },
+      TEST_CTX,
+    );
 
     expect(created.key).toMatch(/^DEMO-\d+$/);
     expect(jira.createdIssues).toHaveLength(1);
@@ -141,23 +167,29 @@ describe('issuePanelResolver handlers', () => {
       files: ['src/adapters/forgeJiraAdapter.ts'],
     });
 
-    const waived = await handlers.waiveGuardrail({
-      projectKey: 'DEMO',
-      decisionId: guardrail.id,
-      waiveReason: 'Approved temporary exception for migration script',
-      issueKey: 'DEMO-55',
-    });
+    const waived = await handlers.waiveGuardrail(
+      {
+        projectKey: 'DEMO',
+        decisionId: guardrail.id,
+        waiveReason: 'Approved temporary exception for migration script',
+        issueKey: 'DEMO-55',
+      },
+      TEST_CTX,
+    );
     expect(waived.kind).toBe('guardrail');
-    expect(waived.waivedBy).toBe('forge-issue-panel');
+    expect(waived.waivedBy).toBe('test-admin');
     expect(waived.waiveReason).toContain('temporary exception');
 
-    const superseded = await handlers.supersedeDecision({
-      projectKey: 'DEMO',
-      supersedesId: guardrail.id,
-      issueKey: 'DEMO-55',
-      summary: 'Enforce api.asUser() with retry wrapper',
-      rationale: 'Handles 429 rate limits cleanly.',
-    });
+    const superseded = await handlers.supersedeDecision(
+      {
+        projectKey: 'DEMO',
+        supersedesId: guardrail.id,
+        issueKey: 'DEMO-55',
+        summary: 'Enforce api.asUser() with retry wrapper',
+        rationale: 'Handles 429 rate limits cleanly.',
+      },
+      TEST_CTX,
+    );
     expect(superseded.summary).toBe('Enforce api.asUser() with retry wrapper');
 
     const all = await decisions.listDecisions({ projectKey: 'DEMO' });
@@ -177,17 +209,23 @@ describe('issuePanelResolver handlers', () => {
       files: ['src/adapters/forgeJiraAdapter.ts'],
     });
 
-    await handlers.waiveGuardrail({
-      projectKey: 'DEMO',
-      decisionId: guardrail.id,
-      waiveReason: 'Approved temporary exception for DEMO-60',
-      issueKey: 'DEMO-60',
-    });
+    await handlers.waiveGuardrail(
+      {
+        projectKey: 'DEMO',
+        decisionId: guardrail.id,
+        waiveReason: 'Approved temporary exception for DEMO-60',
+        issueKey: 'DEMO-60',
+      },
+      TEST_CTX,
+    );
 
-    const waivedCtx = await handlers.loadIssueContext({
-      projectKey: 'DEMO',
-      issueKey: 'DEMO-60',
-    });
+    const waivedCtx = await handlers.loadIssueContext(
+      {
+        projectKey: 'DEMO',
+        issueKey: 'DEMO-60',
+      },
+      TEST_CTX,
+    );
     expect(waivedCtx.guardrails.passed).toBe(true);
     expect(waivedCtx.guardrails.findings).toHaveLength(1);
     expect(waivedCtx.guardrails.findings[0]?.waived).toBe(true);
@@ -202,10 +240,13 @@ describe('issuePanelResolver handlers', () => {
       files: ['src/adapters/forgeJiraAdapter.ts'],
     });
 
-    const otherCtx = await handlers.loadIssueContext({
-      projectKey: 'DEMO',
-      issueKey: 'DEMO-61',
-    });
+    const otherCtx = await handlers.loadIssueContext(
+      {
+        projectKey: 'DEMO',
+        issueKey: 'DEMO-61',
+      },
+      TEST_CTX,
+    );
     expect(otherCtx.guardrails.passed).toBe(false);
     expect(
       otherCtx.guardrails.findings.some(

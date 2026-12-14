@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { FakeJiraAdapter, InMemoryStorageAdapter } from './fakes';
 import { DecisionEngine } from '../domain/decisionEngine';
 import { RosterEngine } from '../domain/rosterEngine';
+import { createAndLinkTicket } from '../domain/ticketLink';
 
 describe('RosterEngine & Jira ticket creation', () => {
   it('adds Jira users to the project roster and routes best assignee by file ownership', async () => {
@@ -118,5 +119,33 @@ describe('RosterEngine & Jira ticket creation', () => {
       'guardrail',
     );
     expect(selected?.accountId).toBe('acc-free');
+  });
+
+  it('does not create a second Jira issue when createAndLinkTicket is called again for the same decision', async () => {
+    const storage = new InMemoryStorageAdapter();
+    const jira = new FakeJiraAdapter();
+    const decisions = new DecisionEngine(storage);
+    const roster = new RosterEngine(storage, jira);
+
+    const doubt = await decisions.recordDecision({
+      projectKey: 'KNOX',
+      actor: 'cursor',
+      kind: 'doubt',
+      summary: 'Idempotent ticket link',
+      files: ['src/domain/ticketLink.ts'],
+    });
+
+    const first = await createAndLinkTicket(
+      { decisions, roster },
+      { projectKey: 'KNOX', decisionId: doubt.id, actor: 'cursor' },
+    );
+    const second = await createAndLinkTicket(
+      { decisions, roster },
+      { projectKey: 'KNOX', decisionId: doubt.id, actor: 'cursor' },
+    );
+
+    expect(jira.createdIssues).toHaveLength(1);
+    expect(first.created.key).toBe(second.created.key);
+    expect(second.created.key).toBe('KNOX-101');
   });
 });

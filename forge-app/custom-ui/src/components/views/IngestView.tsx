@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import type { DecisionKind, KnoxDecision } from '../../../../src/domain/types';
 import { KIND_BADGE_STYLES } from '../../lib/kindStyles';
+import { parseConfluencePageId } from '../../../../src/domain/confluenceUrl';
 import type { IngestPreviewPayload, KnoxUiPort } from '../../services/port';
 import type { ToastVariant } from '../layout/shellState';
 
@@ -87,7 +88,7 @@ export async function importConfluenceAdrAction(
   if (!trimmed) {
     throw new Error('Confluence page ID is required.');
   }
-  return port.importConfluenceAdr(projectKey, trimmed);
+  return port.importConfluenceAdr(projectKey, parseConfluencePageId(trimmed));
 }
 
 export async function importBundleAction(

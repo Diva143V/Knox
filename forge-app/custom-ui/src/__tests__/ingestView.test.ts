@@ -82,6 +82,17 @@ describe('IngestView (T-B10)', () => {
     expect(decision.summary).toContain('123456');
   });
 
+  it('parses Confluence URLs before importing an ADR', async () => {
+    const port: KnoxUiPort = new DemoBridgeAdapter();
+    const spy = vi.spyOn(port, 'importConfluenceAdr');
+    await importConfluenceAdrAction(
+      port,
+      'DEMO',
+      'https://acme.atlassian.net/wiki/spaces/TEAM/pages/424242/ADR-Title',
+    );
+    expect(spy).toHaveBeenCalledWith('DEMO', '424242');
+  });
+
   it('validates and imports a JSON bundle', async () => {
     expect(() => parseBundleJson('not-json')).toThrow();
     expect(() => parseBundleJson('[]')).toThrow(/JSON object/i);

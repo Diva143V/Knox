@@ -11,6 +11,7 @@ import {
 } from '@forge/react';
 import React, { useCallback, useEffect, useState } from 'react';
 import type { KnoxDecision, TraceResult } from '../../domain/types';
+import { parseConfluencePageId } from '../../domain/confluenceUrl';
 import { formatInvokeError } from './invokeError';
 import { knoxInvoke } from './knoxInvoke';
 
@@ -95,7 +96,7 @@ export function DecisionsLineageTab({ projectKey }: Props) {
     try {
       const imported = await knoxInvoke<KnoxDecision>('importConfluenceAdr', {
         projectKey,
-        pageId: pageId.trim(),
+        pageId: parseConfluencePageId(pageId),
         actor: 'project-page',
       });
       setPageId('');

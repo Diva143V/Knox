@@ -189,6 +189,9 @@ export interface GuardrailFinding {
 export interface GuardrailCheckResult {
   passed: boolean;
   findings: GuardrailFinding[];
+  unmatchedFiles?: string[];
+  coverage?: 'full' | 'partial' | 'none';
+  truncated?: boolean;
 }
 
 export interface JiraUserSummary {
@@ -300,6 +303,9 @@ export interface JiraPort {
     needle: string,
     options?: { asApp?: boolean },
   ): Promise<boolean>;
+  getProjectPermissions(
+    projectKey: string,
+  ): Promise<{ browse: boolean; administer: boolean }>;
 }
 
 /**

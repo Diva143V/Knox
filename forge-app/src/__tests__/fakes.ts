@@ -255,6 +255,8 @@ export class InMemoryStorageAdapter implements StoragePort {
 export class FakeJiraAdapter implements JiraPort {
   public assignableUsers: JiraUserSummary[] = [];
   public openIssueCounts = new Map<string, number>();
+  public browseByProject = new Map<string, boolean>();
+  public adminByProject = new Map<string, boolean>();
   public createdIssues: Array<{ input: CreateJiraIssueInput; result: CreatedJiraIssue }> = [];
   public comments: Array<{ issueKey: string; bodyText: string; asApp?: boolean }> = [];
   private nextIssueNum = 101;
@@ -275,6 +277,15 @@ export class FakeJiraAdapter implements JiraPort {
       key: projectKey,
       name: `${projectKey} Project`,
       issueTypes: ['Task', 'Bug', 'Story'],
+    };
+  }
+
+  async getProjectPermissions(
+    projectKey: string,
+  ): Promise<{ browse: boolean; administer: boolean }> {
+    return {
+      browse: this.browseByProject.get(projectKey) ?? true,
+      administer: this.adminByProject.get(projectKey) ?? false,
     };
   }
 
