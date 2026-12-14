@@ -701,7 +701,31 @@ export const ActionDetail: React.FC<ActionDetailProps> = ({
             <span className="flex items-center gap-1">
               <GitCommit className="size-3" aria-hidden /> Commit
             </span>
-            <span className="text-[var(--foreground)]">{decision.commitSha.slice(0, 8)}</span>
+            {decision.repositorySlug ? (
+              <a
+                href={`https://github.com/${decision.repositorySlug}/commit/${decision.commitSha}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-[var(--primary)] underline hover:opacity-80"
+              >
+                {decision.commitSha.slice(0, 8)}
+              </a>
+            ) : (
+              <span className="text-[var(--foreground)]">{decision.commitSha.slice(0, 8)}</span>
+            )}
+          </div>
+        )}
+        {decision.repositorySlug && typeof decision.prNumber === 'number' && (
+          <div className="flex items-center justify-between">
+            <span>Pull Request</span>
+            <a
+              href={`https://github.com/${decision.repositorySlug}/pull/${decision.prNumber}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-[var(--primary)] underline hover:opacity-80"
+            >
+              {decision.repositorySlug}#{decision.prNumber}
+            </a>
           </div>
         )}
         {decision.sessionId && (

@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useMemo, useReducer, useState } from 'react';
-import type { KnoxDecision, StatusReport } from '../../src/domain/types';
-import { createKnoxBridge, type KnoxUiPort, type ProjectGraphPayload } from './services/bridge';
+import type { CapabilitySet, KnoxDecision, StatusReport } from '../../src/domain/types';
+import {
+  createKnoxBridge,
+  type KnoxUiPort,
+  type ProjectGraphPayload,
+  type WebhookInfoPayload,
+} from './services/bridge';
 import { AppShell } from './components/layout/AppShell';
 import {
   createInitialShellState,
@@ -9,7 +14,18 @@ import {
   type ViewId,
 } from './components/layout/shellState';
 import { ActionDetail, KnoxGraphCanvas } from './components/graph';
-import { EditNodeModal, QuickThoughtModal } from './components/modals';
+import {
+  EditNodeModal,
+  OnboardingTourModal,
+  QuickThoughtModal,
+  SettingsModal,
+} from './components/modals';
+import {
+  hasCompletedOnboarding,
+  loadPreferences,
+  updatePreferences,
+  type ClientPreferences,
+} from './lib/preferences';
 import { DashboardView } from './components/views/DashboardView';
 import { QueryView } from './components/views/QueryView';
 import { StatsView } from './components/views/StatsView';
@@ -33,9 +49,15 @@ export function App({ port = defaultBridge, initialView = 'graph' }: AppProps) {
   const [projectKey, setProjectKey] = useState<string>('');
   const [graph, setGraph] = useState<ProjectGraphPayload | null>(null);
   const [status, setStatus] = useState<StatusReport | null>(null);
+  const [capabilities, setCapabilities] = useState<CapabilitySet | null>(null);
+  const [webhookInfo, setWebhookInfo] = useState<WebhookInfoPayload | null>(null);
+  const [preferences, setPreferences] = useState<ClientPreferences>(() => loadPreferences());
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [editModalDecision, setEditModalDecision] = useState<KnoxDecision | null>(null);
   const [quickThoughtOpen, setQuickThoughtOpen] = useState<boolean>(false);
+  const [quickThoughtInitialSummary, setQuickThoughtInitialSummary] = useState<string>('');
+  const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
+  const [tourOpen, setTourOpen] = useState<boolean>(() => !hasCompletedOnboarding());
 
   const showToast = useCallback((message: string, variant?: ToastVariant) => {
     dispatch({ type: 'SHOW_TOAST', message, variant });
@@ -46,13 +68,21 @@ export function App({ port = defaultBridge, initialView = 'graph' }: AppProps) {
     try {
       const key = projectKey || (await port.getProjectKey());
       setProjectKey(key);
-      const [data, report] = await Promise.all([
+      const [data, report, caps, webhook] = await Promise.all([
         port.loadProjectGraph(key),
         port.getStatusReport(key).catch(() => null),
+        port.getCurrentCapabilities(key).catch(() => null),
+        port.getWebhookInfo().catch(() => null),
       ]);
       setGraph(data);
       if (report) {
         setStatus(report);
+      }
+      if (caps) {
+        setCapabilities(caps);
+      }
+      if (webhook) {
+        setWebhookInfo(webhook);
       }
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to load project graph';
@@ -89,6 +119,15 @@ export function App({ port = defaultBridge, initialView = 'graph' }: AppProps) {
     dispatch({ type: 'SWITCH_VIEW', view });
   }, []);
 
+  const handlePromoteGap = useCallback((query: string) => {
+    setQuickThoughtInitialSummary(query);
+    setQuickThoughtOpen(true);
+  }, []);
+
+  const handleUpdatePreferences = useCallback((patch: Partial<ClientPreferences>) => {
+    setPreferences(updatePreferences(patch));
+  }, []);
+
   const renderActiveView = () => {
     switch (state.activeView) {
       case 'graph':
@@ -114,6 +153,7 @@ export function App({ port = defaultBridge, initialView = 'graph' }: AppProps) {
             isLoading={isLoading}
             onSelectDecision={(id) => dispatch({ type: 'JUMP_TO_DECISION', decisionId: id })}
             onNavigate={handleNavigate}
+            onPromoteGap={handlePromoteGap}
           />
         );
       case 'query':
@@ -138,6 +178,7 @@ export function App({ port = defaultBridge, initialView = 'graph' }: AppProps) {
             status={status}
             isLoading={isLoading}
             onNavigate={handleNavigate}
+            onPromoteGap={handlePromoteGap}
           />
         );
       case 'ingest':
@@ -151,7 +192,7 @@ export function App({ port = defaultBridge, initialView = 'graph' }: AppProps) {
           />
         );
       case 'mcp':
-        return <McpView projectKey={projectKey} onToast={showToast} />;
+        return <McpView projectKey={projectKey} port={port} onToast={showToast} />;
       case 'roster':
         return (
           <RosterView
@@ -159,6 +200,7 @@ export function App({ port = defaultBridge, initialView = 'graph' }: AppProps) {
             projectKey={projectKey}
             decisions={decisions}
             roster={roster}
+            capabilities={capabilities ?? undefined}
             onRefresh={() => void loadGraph()}
             onSelectDecision={(id) => dispatch({ type: 'JUMP_TO_DECISION', decisionId: id })}
             onToast={showToast}
@@ -174,6 +216,7 @@ export function App({ port = defaultBridge, initialView = 'graph' }: AppProps) {
         activeView={state.activeView}
         currentOnly={state.currentOnly}
         isLoading={isLoading}
+        readOnly={capabilities !== null && !capabilities.canMutateDecisions}
         decisions={decisions}
         selectedDecision={selectedDecision}
         paletteOpen={state.paletteOpen}
@@ -193,6 +236,8 @@ export function App({ port = defaultBridge, initialView = 'graph' }: AppProps) {
           }
         }}
         onSetPaletteOpen={(open) => dispatch({ type: 'SET_PALETTE_OPEN', open })}
+        onOpenSettings={() => setSettingsOpen(true)}
+        onOpenTour={() => setTourOpen(true)}
         onDismissToast={() => dispatch({ type: 'CLEAR_TOAST' })}
         inspectorExtra={
           selectedDecision ? (
@@ -202,6 +247,7 @@ export function App({ port = defaultBridge, initialView = 'graph' }: AppProps) {
               relations={relations}
               projectKey={projectKey}
               bridge={port}
+              capabilities={capabilities ?? undefined}
               onSelectDecision={(id) => dispatch({ type: 'SELECT_DECISION', decisionId: id })}
               onOpenEdit={(d) => setEditModalDecision(d)}
               onUpdated={() => void loadGraph()}
@@ -222,6 +268,7 @@ export function App({ port = defaultBridge, initialView = 'graph' }: AppProps) {
         decision={editModalDecision}
         projectKey={projectKey}
         bridge={port}
+        capabilities={capabilities ?? undefined}
         onClose={() => setEditModalDecision(null)}
         onSaved={(saved) => {
           dispatch({ type: 'SELECT_DECISION', decisionId: saved.id });
@@ -234,11 +281,43 @@ export function App({ port = defaultBridge, initialView = 'graph' }: AppProps) {
         isOpen={quickThoughtOpen}
         projectKey={projectKey}
         bridge={port}
-        onClose={() => setQuickThoughtOpen(false)}
+        initialSummary={quickThoughtInitialSummary}
+        onClose={() => {
+          setQuickThoughtOpen(false);
+          setQuickThoughtInitialSummary('');
+        }}
         onSaved={(saved) => {
           dispatch({ type: 'SELECT_DECISION', decisionId: saved.id });
           void loadGraph();
         }}
+        onToast={showToast}
+      />
+
+      <SettingsModal
+        isOpen={settingsOpen}
+        projectKey={projectKey}
+        bridge={port}
+        preferences={preferences}
+        onUpdatePreferences={handleUpdatePreferences}
+        capabilities={capabilities ?? undefined}
+        webhookInfo={webhookInfo}
+        onClose={() => setSettingsOpen(false)}
+        onReplayTour={() => {
+          setSettingsOpen(false);
+          setTourOpen(true);
+        }}
+        onSeeded={() => void loadGraph()}
+        onToast={showToast}
+      />
+
+      <OnboardingTourModal
+        isOpen={tourOpen}
+        projectKey={projectKey}
+        bridge={port}
+        isEmptyProject={decisions.length === 0}
+        onClose={() => setTourOpen(false)}
+        onSeeded={() => void loadGraph()}
+        onNavigateView={handleNavigate}
         onToast={showToast}
       />
     </>

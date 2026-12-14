@@ -13,6 +13,7 @@ export interface AppShellProps {
   activeView: ViewId;
   currentOnly: boolean;
   isLoading: boolean;
+  readOnly?: boolean;
   decisions: KnoxDecision[];
   selectedDecision: KnoxDecision | null;
   paletteOpen: boolean;
@@ -22,6 +23,8 @@ export interface AppShellProps {
   onRefresh: () => void;
   onSelectDecision: (decisionId: string | null) => void;
   onSetPaletteOpen: (open: boolean) => void;
+  onOpenSettings?: () => void;
+  onOpenTour?: () => void;
   onDismissToast: () => void;
   inspectorExtra?: React.ReactNode;
   children: React.ReactNode;
@@ -32,6 +35,7 @@ export const AppShell: React.FC<AppShellProps> = ({
   activeView,
   currentOnly,
   isLoading,
+  readOnly = false,
   decisions,
   selectedDecision,
   paletteOpen,
@@ -41,6 +45,8 @@ export const AppShell: React.FC<AppShellProps> = ({
   onRefresh,
   onSelectDecision,
   onSetPaletteOpen,
+  onOpenSettings,
+  onOpenTour,
   onDismissToast,
   inspectorExtra,
   children,
@@ -62,6 +68,8 @@ export const AppShell: React.FC<AppShellProps> = ({
           onSelectView={onSelectView}
           onRefresh={onRefresh}
           onOpenPalette={() => onSetPaletteOpen(true)}
+          onOpenSettings={onOpenSettings}
+          onOpenTour={onOpenTour}
           isLoading={isLoading}
         />
 
@@ -74,6 +82,11 @@ export const AppShell: React.FC<AppShellProps> = ({
               {projectKey && (
                 <span className="rounded border border-[var(--border)] bg-[var(--card)] px-2 py-0.5 font-mono text-[11px] text-[var(--primary)]">
                   {projectKey}
+                </span>
+              )}
+              {readOnly && (
+                <span className="rounded-full border border-[#d9a441]/40 bg-[rgba(217,164,65,0.12)] px-2 py-0.5 font-mono text-[10px] text-[#e3b341]">
+                  Read-only
                 </span>
               )}
             </div>
@@ -134,6 +147,8 @@ export const AppShell: React.FC<AppShellProps> = ({
         onSelectView={onSelectView}
         onToggleCurrentOnly={onToggleCurrentOnly}
         onRefresh={onRefresh}
+        onOpenSettings={onOpenSettings}
+        onOpenTour={onOpenTour}
         onSelectDecision={(id) => onSelectDecision(id)}
       />
 

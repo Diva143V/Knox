@@ -27,6 +27,7 @@ export interface QuickThoughtModalProps {
   isOpen: boolean;
   projectKey: string;
   bridge: KnoxUiPort;
+  initialSummary?: string;
   onClose: () => void;
   onSaved: (decision: KnoxDecision) => void;
   onToast?: (message: string, variant?: ToastVariant) => void;
@@ -118,12 +119,13 @@ export const QuickThoughtModal: React.FC<QuickThoughtModalProps> = ({
   isOpen,
   projectKey,
   bridge,
+  initialSummary,
   onClose,
   onSaved,
   onToast,
 }) => {
   const [category, setCategory] = useState<ThoughtCategory>('doubt');
-  const [summary, setSummary] = useState('');
+  const [summary, setSummary] = useState(initialSummary ?? '');
   const [contextSummary, setContextSummary] = useState('');
   const [filesInput, setFilesInput] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -131,6 +133,9 @@ export const QuickThoughtModal: React.FC<QuickThoughtModalProps> = ({
 
   useEffect(() => {
     if (isOpen) {
+      if (initialSummary) {
+        setSummary(initialSummary);
+      }
       const t = setTimeout(() => textareaRef.current?.focus(), 40);
       return () => clearTimeout(t);
     }
@@ -139,7 +144,7 @@ export const QuickThoughtModal: React.FC<QuickThoughtModalProps> = ({
     setContextSummary('');
     setFilesInput('');
     return undefined;
-  }, [isOpen]);
+  }, [isOpen, initialSummary]);
 
   if (!isOpen) return null;
 

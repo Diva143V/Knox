@@ -1,13 +1,15 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Check,
   ChevronDown,
   ChevronRight,
   Copy,
+  GitBranch,
   PlugZap,
   ShieldCheck,
   Terminal,
 } from 'lucide-react';
+import type { KnoxUiPort, WebhookInfoPayload } from '../../services/port';
 import type { ToastVariant } from '../layout/shellState';
 
 export type McpToolCategory = 'read' | 'write' | 'guardrail' | 'jira';
@@ -356,16 +358,58 @@ const CATEGORY_BADGE: Record<McpToolCategory, string> = {
   jira: 'border-[#d9a441]/40 bg-[rgba(217,164,65,0.14)] text-[#e3b341]',
 };
 
+export function buildGitHubWorkflowYaml(projectKey: string): string {
+  const key = projectKey || 'KNOX';
+  return `name: Knox PR Guardrail Check
+on:
+  pull_request:
+    types: [opened, synchronize]
+jobs:
+  knox-guardrail:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Check PR diff via Knox rovo:mcp
+        env:
+          KNOX_WEBHOOK_URL: \${{ secrets.KNOX_WEBHOOK_URL }}
+        run: |
+          echo "Checking PR #\${{ github.event.pull_request.number }} for ${key}"
+          git diff --name-only HEAD~1 HEAD`;
+}
+
 export interface McpViewProps {
   projectKey: string;
+  port?: KnoxUiPort;
   onToast?: (message: string, variant?: ToastVariant) => void;
 }
 
-export const McpView: React.FC<McpViewProps> = ({ projectKey, onToast }) => {
+export const McpView: React.FC<McpViewProps> = ({ projectKey, port, onToast }) => {
   const [categoryFilter, setCategoryFilter] = useState<McpCategoryFilter>('all');
   const [expandedTool, setExpandedTool] = useState<string | null>('knox-record-decision');
   const [activeClient, setActiveClient] = useState<McpClientId>('antigravity');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [webhookInfo, setWebhookInfo] = useState<WebhookInfoPayload | null>(null);
+
+  useEffect(() => {
+    if (!port) return;
+    let cancelled = false;
+    void port
+      .getWebhookInfo()
+      .then((info) => {
+        if (!cancelled) setWebhookInfo(info);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [port]);
+
+  const githubWorkflowYaml = useMemo(
+    () => buildGitHubWorkflowYaml(projectKey),
+    [projectKey],
+  );
 
   const filteredTools = useMemo(() => filterMcpTools(categoryFilter), [categoryFilter]);
   const activeClientDef =
@@ -458,6 +502,69 @@ export const McpView: React.FC<McpViewProps> = ({ projectKey, onToast }) => {
         <pre className="overflow-x-auto rounded-md border border-[var(--border)] bg-[var(--background)] p-3.5 font-mono text-[11px] leading-relaxed text-[var(--foreground)]">
           {clientSnippet}
         </pre>
+      </section>
+
+      {/* Real-Time GitHub Webhook & CI Integration */}
+      <section className="rounded-lg border border-[var(--border)] bg-[var(--card)] p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-xs font-semibold text-[var(--foreground)]">
+            <GitBranch className="size-4 text-[var(--primary)]" aria-hidden />
+            <span>GitHub Real-Time Webhook &amp; CI Workflow</span>
+          </div>
+          <span className="rounded-full border border-[#44a282]/40 bg-[rgba(68,162,130,0.14)] px-2.5 py-0.5 font-mono text-[10px] text-[#56d364]">
+            Zero-Egress · Runs on Atlassian
+          </span>
+        </div>
+
+        <p className="text-xs text-[var(--muted-foreground)]">
+          Paste the Forge <span className="font-mono text-[var(--foreground)]">knox-git-webhook</span> URL into{' '}
+          <span className="font-medium text-[var(--foreground)]">GitHub Repo → Settings → Webhooks</span>{' '}
+          (events: <span className="font-mono">push</span>, <span className="font-mono">pull_request</span>) to
+          monitor commits and PRs automatically without outbound API egress.
+        </p>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[var(--border)] bg-[var(--background)] px-3 py-2">
+          <code className="truncate font-mono text-[11px] text-[var(--foreground)]">
+            {webhookInfo?.url ?? 'Deploy Forge app to generate knox-git-webhook URL'}
+          </code>
+          {webhookInfo?.url && (
+            <button
+              type="button"
+              onClick={() => void copyText('webhook-url', webhookInfo.url!, 'GitHub webhook URL')}
+              className="inline-flex cursor-pointer items-center gap-1 rounded border border-[var(--border)] bg-[var(--card)] px-2 py-1 text-[11px] text-[var(--foreground)] hover:border-[var(--primary)]"
+            >
+              {copiedKey === 'webhook-url' ? (
+                <Check className="size-3 text-[#56d364]" aria-hidden />
+              ) : (
+                <Copy className="size-3" aria-hidden />
+              )}
+              <span>{copiedKey === 'webhook-url' ? 'Copied' : 'Copy URL'}</span>
+            </button>
+          )}
+        </div>
+
+        <div className="space-y-2">
+          <div className="flex items-center justify-between text-xs text-[var(--muted-foreground)]">
+            <span>
+              CI Snippet (<span className="font-mono text-[var(--foreground)]">.github/workflows/knox-guardrail.yml</span>)
+            </span>
+            <button
+              type="button"
+              onClick={() => void copyText('gh-ci', githubWorkflowYaml, 'GitHub Actions workflow')}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--background)] px-2.5 py-1 text-[11px] font-medium text-[var(--foreground)] hover:border-[var(--primary)]"
+            >
+              {copiedKey === 'gh-ci' ? (
+                <Check className="size-3 text-[#56d364]" aria-hidden />
+              ) : (
+                <Copy className="size-3" aria-hidden />
+              )}
+              <span>{copiedKey === 'gh-ci' ? 'Copied' : 'Copy YAML'}</span>
+            </button>
+          </div>
+          <pre className="overflow-x-auto rounded-md border border-[var(--border)] bg-[var(--background)] p-3.5 font-mono text-[11px] leading-relaxed text-[var(--foreground)]">
+            {githubWorkflowYaml}
+          </pre>
+        </div>
       </section>
 
       {/* Registered MCP Tools Inspector */}

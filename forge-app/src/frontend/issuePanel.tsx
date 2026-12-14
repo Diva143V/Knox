@@ -165,6 +165,24 @@ const App = () => {
     }
   };
 
+  const onReassignIssue = async (decisionId: string, accountId: string) => {
+    if (!projectKey || !issueKey || !accountId) return;
+    setBusyId(decisionId);
+    setError(null);
+    try {
+      await knoxInvoke('reassignIssue', {
+        projectKey,
+        issueKey,
+        assigneeAccountId: accountId,
+      });
+      await load();
+    } catch (err) {
+      setError(formatInvokeError(err));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const onSupersedeDecision = async (decisionId: string) => {
     if (!projectKey || !issueKey) return;
     const summary = (supersedeSummaries[decisionId] ?? '').trim();
@@ -356,6 +374,15 @@ const App = () => {
                   >
                     Create &amp; assign follow-up ticket
                   </Button>
+                  {suggested ? (
+                    <Button
+                      appearance="subtle"
+                      onClick={() => void onReassignIssue(doubt.id, suggested.accountId)}
+                      isDisabled={busy}
+                    >
+                      Reassign this issue to {suggested.displayName}
+                    </Button>
+                  ) : null}
                 </Inline>
                 <Text>
                   Suggested assignee:{' '}
