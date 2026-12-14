@@ -92,6 +92,35 @@ export function createIssuePanelHandlers(deps: IssuePanelDeps) {
       );
       return created;
     },
+
+    waiveGuardrail: async (payload: ResolverPayload): Promise<KnoxDecision> => {
+      const projectKey = requireString(payload.projectKey, 'projectKey');
+      const decisionId = requireString(payload.decisionId, 'decisionId');
+      const waiveReason = requireString(payload.waiveReason, 'waiveReason');
+      const waivedBy = optionalString(payload.waivedBy) ?? 'forge-issue-panel';
+      return deps.guardrails.waiveGuardrail(
+        projectKey,
+        decisionId,
+        waivedBy,
+        waiveReason,
+        optionalString(payload.issueKey) ?? null,
+      );
+    },
+
+    supersedeDecision: async (payload: ResolverPayload): Promise<KnoxDecision> => {
+      const projectKey = requireString(payload.projectKey, 'projectKey');
+      const supersedesId = requireString(payload.supersedesId, 'supersedesId');
+      const summary = requireString(payload.summary, 'summary');
+      return deps.decisions.recordDecision({
+        projectKey,
+        actor: optionalString(payload.actor) ?? 'forge-issue-panel',
+        kind: 'decide',
+        summary,
+        rationale: optionalString(payload.rationale) ?? null,
+        issueKey: optionalString(payload.issueKey) ?? null,
+        supersedesId,
+      });
+    },
   };
 }
 

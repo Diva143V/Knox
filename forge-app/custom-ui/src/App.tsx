@@ -1,45 +1,66 @@
 import { useCallback, useEffect, useMemo, useReducer, useState } from 'react';
-import { createKnoxBridge, type ProjectGraphPayload } from './services/bridge';
+import type { KnoxDecision, StatusReport } from '../../src/domain/types';
+import { createKnoxBridge, type KnoxUiPort, type ProjectGraphPayload } from './services/bridge';
 import { AppShell } from './components/layout/AppShell';
 import {
-  VIEW_ITEMS,
   createInitialShellState,
   shellReducer,
+  type ToastVariant,
   type ViewId,
 } from './components/layout/shellState';
+import { ActionDetail, KnoxGraphCanvas } from './components/graph';
+import { EditNodeModal, QuickThoughtModal } from './components/modals';
+import { DashboardView } from './components/views/DashboardView';
+import { QueryView } from './components/views/QueryView';
+import { StatsView } from './components/views/StatsView';
+import { IngestView } from './components/views/IngestView';
+import { McpView } from './components/views/McpView';
+import { RosterView } from './components/views/RosterView';
 
-const bridge = createKnoxBridge();
+const defaultBridge = createKnoxBridge();
 
-const VIEW_PLACEHOLDER_TICKETS: Record<ViewId, string> = {
-  graph: 'T-B8',
-  dashboard: 'T-B9',
-  query: 'T-B9',
-  stats: 'T-B9',
-  ingest: 'T-B10',
-  mcp: 'T-B10',
-  roster: 'T-B10',
-};
+export interface AppProps {
+  port?: KnoxUiPort;
+  initialView?: ViewId;
+}
 
-export function App() {
-  const [state, dispatch] = useReducer(shellReducer, undefined, createInitialShellState);
+export function App({ port = defaultBridge, initialView = 'graph' }: AppProps) {
+  const [state, dispatch] = useReducer(
+    shellReducer,
+    initialView,
+    createInitialShellState,
+  );
   const [projectKey, setProjectKey] = useState<string>('');
   const [graph, setGraph] = useState<ProjectGraphPayload | null>(null);
+  const [status, setStatus] = useState<StatusReport | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [editModalDecision, setEditModalDecision] = useState<KnoxDecision | null>(null);
+  const [quickThoughtOpen, setQuickThoughtOpen] = useState<boolean>(false);
+
+  const showToast = useCallback((message: string, variant?: ToastVariant) => {
+    dispatch({ type: 'SHOW_TOAST', message, variant });
+  }, []);
 
   const loadGraph = useCallback(async () => {
     setIsLoading(true);
     try {
-      const key = projectKey || (await bridge.getProjectKey());
+      const key = projectKey || (await port.getProjectKey());
       setProjectKey(key);
-      const data = await bridge.loadProjectGraph(key);
+      const [data, report] = await Promise.all([
+        port.loadProjectGraph(key),
+        port.getStatusReport(key).catch(() => null),
+      ]);
       setGraph(data);
+      if (report) {
+        setStatus(report);
+      }
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to load project graph';
       dispatch({ type: 'SHOW_TOAST', message, variant: 'error' });
     } finally {
       setIsLoading(false);
     }
-  }, [projectKey]);
+  }, [port, projectKey]);
 
   useEffect(() => {
     void loadGraph();
@@ -52,113 +73,174 @@ export function App() {
   }, [state.toast]);
 
   const decisions = graph?.decisions ?? [];
-  const visibleDecisions = useMemo(
-    () => (state.currentOnly ? decisions.filter((d) => d.isCurrent) : decisions),
-    [decisions, state.currentOnly],
-  );
+  const relations = graph?.relations ?? [];
+  const roster = graph?.roster ?? [];
 
   const selectedDecision = useMemo(
     () => decisions.find((d) => d.id === state.selectedDecisionId) ?? null,
     [decisions, state.selectedDecisionId],
   );
 
-  const activeDef = VIEW_ITEMS.find((v) => v.id === state.activeView) ?? VIEW_ITEMS[0];
+  const handleSelectDecision = useCallback((decisionId: string | null) => {
+    dispatch({ type: 'SELECT_DECISION', decisionId });
+  }, []);
+
+  const handleNavigate = useCallback((view: ViewId) => {
+    dispatch({ type: 'SWITCH_VIEW', view });
+  }, []);
+
+  const renderActiveView = () => {
+    switch (state.activeView) {
+      case 'graph':
+        return (
+          <KnoxGraphCanvas
+            projectKey={projectKey}
+            decisions={decisions}
+            relations={relations}
+            selectedDecisionId={state.selectedDecisionId}
+            currentOnly={state.currentOnly}
+            onSelectDecision={handleSelectDecision}
+            onToggleCurrentOnly={() => dispatch({ type: 'TOGGLE_CURRENT_ONLY' })}
+            onOpenQuickThought={() => setQuickThoughtOpen(true)}
+          />
+        );
+      case 'dashboard':
+        return (
+          <DashboardView
+            port={port}
+            projectKey={projectKey}
+            decisions={decisions}
+            status={status}
+            isLoading={isLoading}
+            onSelectDecision={(id) => dispatch({ type: 'JUMP_TO_DECISION', decisionId: id })}
+            onNavigate={handleNavigate}
+          />
+        );
+      case 'query':
+        return (
+          <QueryView
+            port={port}
+            projectKey={projectKey}
+            decisions={decisions}
+            status={status}
+            selectedDecisionId={state.selectedDecisionId}
+            onSelectDecision={(id) => dispatch({ type: 'SELECT_DECISION', decisionId: id })}
+            onNavigate={handleNavigate}
+            onDecisionRecorded={() => void loadGraph()}
+          />
+        );
+      case 'stats':
+        return (
+          <StatsView
+            port={port}
+            projectKey={projectKey}
+            decisions={decisions}
+            status={status}
+            isLoading={isLoading}
+            onNavigate={handleNavigate}
+          />
+        );
+      case 'ingest':
+        return (
+          <IngestView
+            port={port}
+            projectKey={projectKey}
+            onIngested={() => void loadGraph()}
+            onSelectDecision={(id) => dispatch({ type: 'JUMP_TO_DECISION', decisionId: id })}
+            onToast={showToast}
+          />
+        );
+      case 'mcp':
+        return <McpView projectKey={projectKey} onToast={showToast} />;
+      case 'roster':
+        return (
+          <RosterView
+            port={port}
+            projectKey={projectKey}
+            decisions={decisions}
+            roster={roster}
+            onRefresh={() => void loadGraph()}
+            onSelectDecision={(id) => dispatch({ type: 'JUMP_TO_DECISION', decisionId: id })}
+            onToast={showToast}
+          />
+        );
+    }
+  };
 
   return (
-    <AppShell
-      projectKey={projectKey}
-      activeView={state.activeView}
-      currentOnly={state.currentOnly}
-      isLoading={isLoading}
-      decisions={decisions}
-      selectedDecision={selectedDecision}
-      paletteOpen={state.paletteOpen}
-      toast={state.toast}
-      onSelectView={(view) => dispatch({ type: 'SWITCH_VIEW', view })}
-      onToggleCurrentOnly={() => dispatch({ type: 'TOGGLE_CURRENT_ONLY' })}
-      onRefresh={() => {
-        void loadGraph().then(() => {
-          dispatch({ type: 'SHOW_TOAST', message: 'Knowledge graph refreshed', variant: 'success' });
-        });
-      }}
-      onSelectDecision={(decisionId) => {
-        if (decisionId) {
-          dispatch({ type: 'JUMP_TO_DECISION', decisionId });
-        } else {
-          dispatch({ type: 'SELECT_DECISION', decisionId: null });
+    <>
+      <AppShell
+        projectKey={projectKey}
+        activeView={state.activeView}
+        currentOnly={state.currentOnly}
+        isLoading={isLoading}
+        decisions={decisions}
+        selectedDecision={selectedDecision}
+        paletteOpen={state.paletteOpen}
+        toast={state.toast}
+        onSelectView={handleNavigate}
+        onToggleCurrentOnly={() => dispatch({ type: 'TOGGLE_CURRENT_ONLY' })}
+        onRefresh={() => {
+          void loadGraph().then(() => {
+            showToast('Knowledge graph refreshed', 'success');
+          });
+        }}
+        onSelectDecision={(decisionId) => {
+          if (decisionId) {
+            dispatch({ type: 'JUMP_TO_DECISION', decisionId });
+          } else {
+            dispatch({ type: 'SELECT_DECISION', decisionId: null });
+          }
+        }}
+        onSetPaletteOpen={(open) => dispatch({ type: 'SET_PALETTE_OPEN', open })}
+        onDismissToast={() => dispatch({ type: 'CLEAR_TOAST' })}
+        inspectorExtra={
+          selectedDecision ? (
+            <ActionDetail
+              decision={selectedDecision}
+              allDecisions={decisions}
+              relations={relations}
+              projectKey={projectKey}
+              bridge={port}
+              onSelectDecision={(id) => dispatch({ type: 'SELECT_DECISION', decisionId: id })}
+              onOpenEdit={(d) => setEditModalDecision(d)}
+              onUpdated={() => void loadGraph()}
+              onDeleted={() => {
+                dispatch({ type: 'SELECT_DECISION', decisionId: null });
+                void loadGraph();
+              }}
+              onToast={showToast}
+            />
+          ) : undefined
         }
-      }}
-      onSetPaletteOpen={(open) => dispatch({ type: 'SET_PALETTE_OPEN', open })}
-      onDismissToast={() => dispatch({ type: 'CLEAR_TOAST' })}
-    >
-      <div className="mx-auto flex w-full max-w-5xl flex-col gap-5 p-6">
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--border)] bg-[var(--card)] p-5">
-          <div>
-            <div className="text-overline">{VIEW_PLACEHOLDER_TICKETS[state.activeView]} View Slot</div>
-            <h1 className="mt-1 text-lg font-semibold text-[var(--foreground)]">
-              {activeDef.fullLabel}
-            </h1>
-            <p className="mt-1 text-xs text-[var(--muted-foreground)]">{activeDef.description}</p>
-          </div>
-          <div className="flex items-center gap-3 font-mono text-xs text-[var(--muted-foreground)]">
-            <span>{visibleDecisions.length} decisions</span>
-            <span>·</span>
-            <span>{graph?.relations.length ?? 0} relations</span>
-            <span>·</span>
-            <span>{graph?.roster.length ?? 0} roster</span>
-          </div>
-        </div>
+      >
+        {renderActiveView()}
+      </AppShell>
 
-        <div className="space-y-2">
-          <div className="text-overline">
-            {state.currentOnly ? 'Current Decisions' : 'All Decisions'} ({visibleDecisions.length})
-          </div>
-          {isLoading && !graph ? (
-            <div className="rounded-lg border border-[var(--border)] bg-[var(--card)] p-6 text-xs text-[var(--muted-foreground)]">
-              Loading project graph…
-            </div>
-          ) : visibleDecisions.length === 0 ? (
-            <div className="rounded-lg border border-[var(--border)] bg-[var(--card)] p-6 text-xs text-[var(--muted-foreground)]">
-              No decisions match the current filter. Press <kbd className="font-mono">⌘K</kbd> to toggle Current Only or switch views.
-            </div>
-          ) : (
-            <ul className="space-y-2">
-              {visibleDecisions.map((decision) => (
-                <li key={decision.id}>
-                  <button
-                    type="button"
-                    onClick={() => dispatch({ type: 'SELECT_DECISION', decisionId: decision.id })}
-                    className={`flex w-full cursor-pointer items-center justify-between gap-3 rounded-lg border p-3.5 text-left transition-colors ${
-                      state.selectedDecisionId === decision.id
-                        ? 'border-[var(--primary)] bg-[var(--primary-muted)]'
-                        : 'border-[var(--border)] bg-[var(--card)] hover:border-[var(--muted-foreground)]'
-                    }`}
-                  >
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono text-[11px] uppercase text-[var(--primary)]">
-                          {decision.kind}
-                        </span>
-                        <span className="truncate text-xs font-medium text-[var(--foreground)]">
-                          {decision.summary}
-                        </span>
-                      </div>
-                      {decision.files.length > 0 && (
-                        <div className="mt-1 truncate font-mono text-[11px] text-[var(--muted-foreground)]">
-                          {decision.files.join(', ')}
-                        </div>
-                      )}
-                    </div>
-                    <span className="shrink-0 font-mono text-[11px] text-[var(--muted-foreground)]">
-                      {decision.actor}
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      </div>
-    </AppShell>
+      <EditNodeModal
+        isOpen={editModalDecision !== null}
+        decision={editModalDecision}
+        projectKey={projectKey}
+        bridge={port}
+        onClose={() => setEditModalDecision(null)}
+        onSaved={(saved) => {
+          dispatch({ type: 'SELECT_DECISION', decisionId: saved.id });
+          void loadGraph();
+        }}
+        onToast={showToast}
+      />
+
+      <QuickThoughtModal
+        isOpen={quickThoughtOpen}
+        projectKey={projectKey}
+        bridge={port}
+        onClose={() => setQuickThoughtOpen(false)}
+        onSaved={(saved) => {
+          dispatch({ type: 'SELECT_DECISION', decisionId: saved.id });
+          void loadGraph();
+        }}
+        onToast={showToast}
+      />
+    </>
   );
 }

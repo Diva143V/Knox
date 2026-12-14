@@ -64,10 +64,9 @@ modules:
 
   jira:projectPage:
     - key: knox-project-page
-      resource: knox-project-page-ui
+      resource: knox-custom-ui
       resolver:
-        function: knox-pp-resolver
-      render: native
+        function: project-page-resolver
       title: Knox Decisions & Roster
 
   jira:issuePanel:
@@ -543,14 +542,14 @@ modules:
       handler: actions/index.knoxCheckDiff
     - key: knox-waive-guardrail-fn
       handler: actions/index.knoxWaiveGuardrail
-    - key: knox-pp-resolver
+    - key: project-page-resolver
       handler: resolvers/projectPageResolver.handler
     - key: knox-ip-resolver
       handler: resolvers/issuePanelResolver.handler
 
 resources:
-  - key: knox-project-page-ui
-    path: src/frontend/projectPage.tsx
+  - key: knox-custom-ui
+    path: custom-ui/dist
   - key: knox-issue-panel-ui
     path: src/frontend/issuePanel.tsx
 
