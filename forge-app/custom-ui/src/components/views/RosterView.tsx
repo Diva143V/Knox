@@ -28,14 +28,7 @@ import type {
 import type { CheckDiffResult, KnoxUiPort } from '../../services/port';
 import type { ToastVariant } from '../layout/shellState';
 
-const DEFAULT_PERMISSIVE_CAPABILITIES: CapabilitySet = {
-  role: 'admin',
-  canManageRoster: true,
-  canWaiveGuardrail: true,
-  canDeleteDecision: true,
-  canMutateDecisions: true,
-  canCreateTicket: true,
-};
+import { DEFAULT_PERMISSIVE_CAPABILITIES } from '../../lib/capabilities';
 
 export interface AssigneeOption {
   accountId: string;

@@ -38,6 +38,7 @@ export interface GraphToolbarsProps {
   showMinimap: boolean;
   onToggleMinimap: () => void;
   onOpenQuickThought?: () => void;
+  canMutate?: boolean;
   onResetFilters: () => void;
 }
 
@@ -63,6 +64,7 @@ export const GraphToolbars: React.FC<GraphToolbarsProps> = ({
   showMinimap,
   onToggleMinimap,
   onOpenQuickThought,
+  canMutate = true,
   onResetFilters,
 }) => {
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -335,8 +337,9 @@ export const GraphToolbars: React.FC<GraphToolbarsProps> = ({
         {onOpenQuickThought && (
           <button
             type="button"
+            disabled={!canMutate}
             onClick={onOpenQuickThought}
-            className="ml-0.5 flex cursor-pointer items-center gap-1 rounded bg-[var(--primary)] px-2.5 py-1 text-xs font-medium text-[var(--primary-foreground)] hover:bg-[var(--primary-hover)]"
+            className="ml-0.5 flex cursor-pointer items-center gap-1 rounded bg-[var(--primary)] px-2.5 py-1 text-xs font-medium text-[var(--primary-foreground)] hover:bg-[var(--primary-hover)] disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Plus className="size-3.5" aria-hidden />
             Thought

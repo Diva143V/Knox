@@ -27,14 +27,7 @@ import type {
 import type { KnoxUiPort } from '../../services/port';
 import type { ToastVariant } from '../layout/shellState';
 
-const DEFAULT_PERMISSIVE_CAPABILITIES: CapabilitySet = {
-  role: 'admin',
-  canManageRoster: true,
-  canWaiveGuardrail: true,
-  canDeleteDecision: true,
-  canMutateDecisions: true,
-  canCreateTicket: true,
-};
+import { DEFAULT_PERMISSIVE_CAPABILITIES } from '../../lib/capabilities';
 
 export interface ActionDetailProps {
   decision: KnoxDecision;
