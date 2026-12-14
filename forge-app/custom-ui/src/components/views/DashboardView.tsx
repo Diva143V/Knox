@@ -15,6 +15,7 @@ import {
   Users,
 } from 'lucide-react';
 import type {
+  CapabilitySet,
   GuardrailHealth,
   KnowledgeGap,
   KnoxDecision,
@@ -32,6 +33,7 @@ export interface DashboardViewProps {
   decisions?: KnoxDecision[];
   status?: StatusReport | null;
   isLoading?: boolean;
+  capabilities?: CapabilitySet;
   onSelectDecision: (decisionId: string) => void;
   onNavigate: (view: ViewId) => void;
   onPromoteGap?: (query: string) => void;
@@ -206,10 +208,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   decisions: controlledDecisions,
   status: controlledStatus,
   isLoading: controlledLoading,
+  capabilities,
   onSelectDecision,
   onNavigate,
   onPromoteGap,
 }) => {
+  const canMutate = capabilities?.canMutateDecisions ?? true;
   const [localDecisions, setLocalDecisions] = useState<KnoxDecision[]>([]);
   const [localStatus, setLocalStatus] = useState<StatusReport | null>(null);
   const [localLoading, setLocalLoading] = useState<boolean>(
@@ -775,8 +779,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     {onPromoteGap && (
                       <button
                         type="button"
+                        disabled={!canMutate}
                         onClick={() => onPromoteGap(gap.query)}
-                        className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded border border-[var(--border)] bg-[var(--card)] px-2 py-0.5 text-[10px] font-medium text-[var(--foreground)] hover:border-[var(--primary)] hover:text-[var(--primary)]"
+                        className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded border border-[var(--border)] bg-[var(--card)] px-2 py-0.5 text-[10px] font-medium text-[var(--foreground)] hover:border-[var(--primary)] hover:text-[var(--primary)] disabled:cursor-not-allowed disabled:opacity-50"
                       >
                         <PlusCircle className="size-3" aria-hidden />
                         Promote to Doubt / Decision

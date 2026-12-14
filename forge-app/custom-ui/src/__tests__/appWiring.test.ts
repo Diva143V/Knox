@@ -112,4 +112,17 @@ describe('App wiring (T-B10)', () => {
     expect(invokeMock).toHaveBeenCalledWith('getWebhookInfo', {});
     expect(forgeWebhook.configured).toBe(true);
   });
+
+  it('fails closed to read-only while capabilities are loading (null)', () => {
+    const port = new DemoBridgeAdapter();
+    const graphHtml = renderToStaticMarkup(
+      React.createElement(App, { port, initialView: 'graph' }),
+    );
+    expect(graphHtml).toContain('Read-only');
+
+    const ingestHtml = renderToStaticMarkup(
+      React.createElement(App, { port, initialView: 'ingest' }),
+    );
+    expect(ingestHtml).toContain('Read-only');
+  });
 });

@@ -33,6 +33,8 @@ import { IngestView } from './components/views/IngestView';
 import { McpView } from './components/views/McpView';
 import { RosterView } from './components/views/RosterView';
 
+import { READ_ONLY_CAPABILITIES } from './lib/capabilities';
+
 const defaultBridge = createKnoxBridge();
 
 export interface AppProps {
@@ -71,16 +73,14 @@ export function App({ port = defaultBridge, initialView = 'graph' }: AppProps) {
       const [data, report, caps, webhook] = await Promise.all([
         port.loadProjectGraph(key),
         port.getStatusReport(key).catch(() => null),
-        port.getCurrentCapabilities(key).catch(() => null),
+        port.getCurrentCapabilities(key).catch(() => READ_ONLY_CAPABILITIES),
         port.getWebhookInfo().catch(() => null),
       ]);
       setGraph(data);
       if (report) {
         setStatus(report);
       }
-      if (caps) {
-        setCapabilities(caps);
-      }
+      setCapabilities(caps);
       if (webhook) {
         setWebhookInfo(webhook);
       }
@@ -102,6 +102,8 @@ export function App({ port = defaultBridge, initialView = 'graph' }: AppProps) {
     return () => clearTimeout(timer);
   }, [state.toast]);
 
+  const effectiveCapabilities = capabilities ?? READ_ONLY_CAPABILITIES;
+
   const decisions = graph?.decisions ?? [];
   const relations = graph?.relations ?? [];
   const roster = graph?.roster ?? [];
@@ -119,10 +121,19 @@ export function App({ port = defaultBridge, initialView = 'graph' }: AppProps) {
     dispatch({ type: 'SWITCH_VIEW', view });
   }, []);
 
-  const handlePromoteGap = useCallback((query: string) => {
-    setQuickThoughtInitialSummary(query);
+  const handleOpenQuickThought = useCallback(() => {
+    if (!effectiveCapabilities.canMutateDecisions) return;
     setQuickThoughtOpen(true);
-  }, []);
+  }, [effectiveCapabilities.canMutateDecisions]);
+
+  const handlePromoteGap = useCallback(
+    (query: string) => {
+      if (!effectiveCapabilities.canMutateDecisions) return;
+      setQuickThoughtInitialSummary(query);
+      setQuickThoughtOpen(true);
+    },
+    [effectiveCapabilities.canMutateDecisions],
+  );
 
   const handleUpdatePreferences = useCallback((patch: Partial<ClientPreferences>) => {
     setPreferences(updatePreferences(patch));
@@ -138,9 +149,10 @@ export function App({ port = defaultBridge, initialView = 'graph' }: AppProps) {
             relations={relations}
             selectedDecisionId={state.selectedDecisionId}
             currentOnly={state.currentOnly}
+            capabilities={effectiveCapabilities}
             onSelectDecision={handleSelectDecision}
             onToggleCurrentOnly={() => dispatch({ type: 'TOGGLE_CURRENT_ONLY' })}
-            onOpenQuickThought={() => setQuickThoughtOpen(true)}
+            onOpenQuickThought={handleOpenQuickThought}
           />
         );
       case 'dashboard':
@@ -151,6 +163,7 @@ export function App({ port = defaultBridge, initialView = 'graph' }: AppProps) {
             decisions={decisions}
             status={status}
             isLoading={isLoading}
+            capabilities={effectiveCapabilities}
             onSelectDecision={(id) => dispatch({ type: 'JUMP_TO_DECISION', decisionId: id })}
             onNavigate={handleNavigate}
             onPromoteGap={handlePromoteGap}
@@ -164,6 +177,7 @@ export function App({ port = defaultBridge, initialView = 'graph' }: AppProps) {
             decisions={decisions}
             status={status}
             selectedDecisionId={state.selectedDecisionId}
+            capabilities={effectiveCapabilities}
             onSelectDecision={(id) => dispatch({ type: 'SELECT_DECISION', decisionId: id })}
             onNavigate={handleNavigate}
             onDecisionRecorded={() => void loadGraph()}
@@ -177,6 +191,7 @@ export function App({ port = defaultBridge, initialView = 'graph' }: AppProps) {
             decisions={decisions}
             status={status}
             isLoading={isLoading}
+            capabilities={effectiveCapabilities}
             onNavigate={handleNavigate}
             onPromoteGap={handlePromoteGap}
           />
@@ -186,6 +201,7 @@ export function App({ port = defaultBridge, initialView = 'graph' }: AppProps) {
           <IngestView
             port={port}
             projectKey={projectKey}
+            capabilities={effectiveCapabilities}
             onIngested={() => void loadGraph()}
             onSelectDecision={(id) => dispatch({ type: 'JUMP_TO_DECISION', decisionId: id })}
             onToast={showToast}
@@ -200,7 +216,7 @@ export function App({ port = defaultBridge, initialView = 'graph' }: AppProps) {
             projectKey={projectKey}
             decisions={decisions}
             roster={roster}
-            capabilities={capabilities ?? undefined}
+            capabilities={effectiveCapabilities}
             onRefresh={() => void loadGraph()}
             onSelectDecision={(id) => dispatch({ type: 'JUMP_TO_DECISION', decisionId: id })}
             onToast={showToast}
@@ -216,7 +232,7 @@ export function App({ port = defaultBridge, initialView = 'graph' }: AppProps) {
         activeView={state.activeView}
         currentOnly={state.currentOnly}
         isLoading={isLoading}
-        readOnly={capabilities !== null && !capabilities.canMutateDecisions}
+        readOnly={!effectiveCapabilities.canMutateDecisions}
         decisions={decisions}
         selectedDecision={selectedDecision}
         paletteOpen={state.paletteOpen}
@@ -247,7 +263,7 @@ export function App({ port = defaultBridge, initialView = 'graph' }: AppProps) {
               relations={relations}
               projectKey={projectKey}
               bridge={port}
-              capabilities={capabilities ?? undefined}
+              capabilities={effectiveCapabilities}
               onSelectDecision={(id) => dispatch({ type: 'SELECT_DECISION', decisionId: id })}
               onOpenEdit={(d) => setEditModalDecision(d)}
               onUpdated={() => void loadGraph()}
@@ -268,7 +284,7 @@ export function App({ port = defaultBridge, initialView = 'graph' }: AppProps) {
         decision={editModalDecision}
         projectKey={projectKey}
         bridge={port}
-        capabilities={capabilities ?? undefined}
+        capabilities={effectiveCapabilities}
         onClose={() => setEditModalDecision(null)}
         onSaved={(saved) => {
           dispatch({ type: 'SELECT_DECISION', decisionId: saved.id });
@@ -299,7 +315,7 @@ export function App({ port = defaultBridge, initialView = 'graph' }: AppProps) {
         bridge={port}
         preferences={preferences}
         onUpdatePreferences={handleUpdatePreferences}
-        capabilities={capabilities ?? undefined}
+        capabilities={effectiveCapabilities}
         webhookInfo={webhookInfo}
         onClose={() => setSettingsOpen(false)}
         onReplayTour={() => {

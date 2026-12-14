@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import type {
   AskResult,
+  CapabilitySet,
   DecisionFilter,
   DecisionKind,
   KnoxDecision,
@@ -48,6 +49,8 @@ export interface QueryViewProps {
   status?: StatusReport | null;
   selectedDecisionId?: string | null;
   initialMode?: QueryMode;
+  initialAnswer?: AskResult | null;
+  capabilities?: CapabilitySet;
   onSelectDecision: (decisionId: string) => void;
   onNavigate?: (view: ViewId) => void;
   onDecisionRecorded?: (decision: KnoxDecision) => void;
@@ -120,10 +123,13 @@ export const QueryView: React.FC<QueryViewProps> = ({
   status,
   selectedDecisionId,
   initialMode = 'explorer',
+  initialAnswer = null,
+  capabilities,
   onSelectDecision,
   onNavigate,
   onDecisionRecorded,
 }) => {
+  const canMutate = capabilities?.canMutateDecisions ?? true;
   const [mode, setMode] = useState<QueryMode>(initialMode);
   const [baseDecisions, setBaseDecisions] = useState<KnoxDecision[]>(
     controlledDecisions ?? [],
@@ -149,7 +155,7 @@ export const QueryView: React.FC<QueryViewProps> = ({
   // Ask Knox state
   const [askQuestion, setAskQuestion] = useState('');
   const [isAsking, setIsAsking] = useState(false);
-  const [currentAnswer, setCurrentAnswer] = useState<AskResult | null>(null);
+  const [currentAnswer, setCurrentAnswer] = useState<AskResult | null>(initialAnswer);
   const [askHistory, setAskHistory] = useState<Array<{ question: string; result: AskResult }>>([]);
   const [askError, setAskError] = useState<string | null>(null);
   const [isSavingNote, setIsSavingNote] = useState(false);
@@ -321,7 +327,7 @@ export const QueryView: React.FC<QueryViewProps> = ({
   };
 
   const handleSaveAsNote = async () => {
-    if (!currentAnswer || !projectKey) return;
+    if (!currentAnswer || !projectKey || !canMutate) return;
     setIsSavingNote(true);
     setSavedNotice(null);
     try {
@@ -518,8 +524,8 @@ export const QueryView: React.FC<QueryViewProps> = ({
                   <button
                     type="button"
                     onClick={() => void handleSaveAsNote()}
-                    disabled={isSavingNote}
-                    className="inline-flex cursor-pointer items-center gap-1 rounded border border-[#4a8ad6]/30 px-2.5 py-1 text-[11px] font-medium text-[var(--primary)] hover:bg-[rgba(74,138,214,0.12)] disabled:opacity-50"
+                    disabled={isSavingNote || !canMutate}
+                    className="inline-flex cursor-pointer items-center gap-1 rounded border border-[#4a8ad6]/30 px-2.5 py-1 text-[11px] font-medium text-[var(--primary)] hover:bg-[rgba(74,138,214,0.12)] disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     <CheckCircle2 className="size-3" aria-hidden />
                     {isSavingNote ? 'Saving…' : 'Record as Note'}

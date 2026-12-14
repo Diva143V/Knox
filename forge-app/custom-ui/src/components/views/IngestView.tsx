@@ -10,7 +10,7 @@ import {
   Sparkles,
   UploadCloud,
 } from 'lucide-react';
-import type { DecisionKind, KnoxDecision } from '../../../../src/domain/types';
+import type { CapabilitySet, DecisionKind, KnoxDecision } from '../../../../src/domain/types';
 import { KIND_BADGE_STYLES } from '../../lib/kindStyles';
 import type { IngestPreviewPayload, KnoxUiPort } from '../../services/port';
 import type { ToastVariant } from '../layout/shellState';
@@ -35,6 +35,7 @@ const SAMPLE_TRANSCRIPT = `[antigravity] DECIDE: Use Forge SQL for decision stor
 export interface IngestViewProps {
   port: KnoxUiPort;
   projectKey: string;
+  capabilities?: CapabilitySet;
   onIngested?: () => void;
   onSelectDecision?: (decisionId: string) => void;
   onToast?: (message: string, variant?: ToastVariant) => void;
@@ -102,10 +103,12 @@ export async function importBundleAction(
 export const IngestView: React.FC<IngestViewProps> = ({
   port,
   projectKey,
+  capabilities,
   onIngested,
   onSelectDecision,
   onToast,
 }) => {
+  const canMutate = capabilities?.canMutateDecisions ?? true;
   const [activeTab, setActiveTab] = useState<IngestTab>('transcript');
 
   // Transcript / Git-log state
@@ -405,8 +408,8 @@ export const IngestView: React.FC<IngestViewProps> = ({
             <button
               type="button"
               onClick={() => void handleCommit()}
-              disabled={isCommitting || isPreviewing}
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-[var(--primary)] px-3.5 py-2 text-xs font-medium text-white hover:opacity-90 disabled:opacity-50"
+              disabled={isCommitting || isPreviewing || !canMutate}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-[var(--primary)] px-3.5 py-2 text-xs font-medium text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <CheckCircle2 className="size-3.5" aria-hidden />
               <span>{isCommitting ? 'Committing…' : 'Commit Ingest'}</span>
@@ -513,8 +516,8 @@ export const IngestView: React.FC<IngestViewProps> = ({
             />
             <button
               type="submit"
-              disabled={isImportingAdr}
-              className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md bg-[var(--primary)] px-4 text-xs font-medium text-white hover:opacity-90 disabled:opacity-50"
+              disabled={isImportingAdr || !canMutate}
+              className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md bg-[var(--primary)] px-4 text-xs font-medium text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <BookOpen className="size-3.5" aria-hidden />
               <span>{isImportingAdr ? 'Importing…' : 'Import Confluence ADR'}</span>
@@ -601,8 +604,8 @@ export const IngestView: React.FC<IngestViewProps> = ({
             <button
               type="button"
               onClick={() => void handleImportBundle()}
-              disabled={isImportingBundle}
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-[var(--primary)] px-3.5 py-2 text-xs font-medium text-white hover:opacity-90 disabled:opacity-50"
+              disabled={isImportingBundle || !canMutate}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-[var(--primary)] px-3.5 py-2 text-xs font-medium text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <UploadCloud className="size-3.5" aria-hidden />
               <span>{isImportingBundle ? 'Importing…' : 'Import Bundle'}</span>
