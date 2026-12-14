@@ -16,11 +16,14 @@ import {
 } from 'lucide-react';
 import type { CapabilitySet } from '../../../../src/domain/types';
 import {
+  ACCENT_PRESETS,
   MAX_NODE_SPACING,
   MIN_NODE_SPACING,
   type ClientPreferences,
   type LayoutDirection,
+  type ThemePreference,
 } from '../../lib/preferences';
+import { KnoxLogo } from '../ui/KnoxLogo';
 import type { KnoxUiPort, WebhookInfoPayload } from '../../services/port';
 import type { ToastVariant } from '../layout/shellState';
 
@@ -302,10 +305,89 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </button>
                 </div>
 
-                <div className="rounded-md border border-[var(--border)] bg-[var(--card)] p-3">
-                  <div className="font-medium text-[var(--foreground)]">Theme</div>
-                  <div className="mt-1 text-[11px] text-[var(--muted-foreground)]">
-                    Graphite Vault (CSP-safe system font stack, zero external assets).
+                {/* Color Theme */}
+                <div className="flex flex-col justify-between gap-3 rounded-md border border-[var(--border)] bg-[var(--card)] p-3 sm:flex-row sm:items-center">
+                  <div>
+                    <div className="font-medium text-[var(--foreground)]">Color Theme</div>
+                    <div className="text-[11px] text-[var(--muted-foreground)]">
+                      Switch between Graphite Vault (Dark), Graphite Light, or OS system theme.
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {(['dark', 'light', 'system'] as ThemePreference[]).map((mode) => (
+                      <button
+                        key={mode}
+                        type="button"
+                        onClick={() => onUpdatePreferences({ theme: mode })}
+                        className={`cursor-pointer rounded-md border px-3 py-1.5 text-xs font-medium capitalize transition-colors ${
+                          preferences.theme === mode
+                            ? 'border-[var(--primary)] bg-[var(--primary)] font-semibold text-[var(--primary-foreground)]'
+                            : 'border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)] hover:text-[var(--foreground)]'
+                        }`}
+                      >
+                        {mode}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Accent Color */}
+                <div className="space-y-3 rounded-md border border-[var(--border)] bg-[var(--card)] p-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <div className="font-medium text-[var(--foreground)]">Accent Color</div>
+                      <div className="text-[11px] text-[var(--muted-foreground)]">
+                        Drives selection, focus rings, and active highlights across the workspace.
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onUpdatePreferences({ accentColor: null })}
+                      disabled={!preferences.accentColor}
+                      className="shrink-0 cursor-pointer rounded-md border border-[var(--border)] px-2.5 py-1 text-[11px] text-[var(--muted-foreground)] hover:text-[var(--foreground)] disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      Reset
+                    </button>
+                  </div>
+                  <div role="radiogroup" aria-label="Accent color" className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={!preferences.accentColor}
+                      onClick={() => onUpdatePreferences({ accentColor: null })}
+                      className={`flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] transition-colors ${
+                        !preferences.accentColor
+                          ? 'border-[var(--primary)] bg-[var(--primary-muted)] text-[var(--foreground)]'
+                          : 'border-[var(--border)] text-[var(--muted-foreground)] hover:text-[var(--foreground)]'
+                      }`}
+                    >
+                      <span className="size-3 rounded-full border border-current" aria-hidden />
+                      Theme default
+                    </button>
+                    {ACCENT_PRESETS.map(({ hex, name }) => {
+                      const active = (preferences.accentColor ?? '').toLowerCase() === hex.toLowerCase();
+                      return (
+                        <button
+                          key={hex}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          onClick={() => onUpdatePreferences({ accentColor: hex })}
+                          className={`flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] transition-colors ${
+                            active
+                              ? 'border-[var(--primary)] bg-[var(--primary-muted)] font-medium text-[var(--foreground)]'
+                              : 'border-[var(--border)] text-[var(--muted-foreground)] hover:text-[var(--foreground)]'
+                          }`}
+                        >
+                          <span
+                            className="size-3 rounded-full"
+                            style={{ backgroundColor: hex }}
+                            aria-hidden
+                          />
+                          {name}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               </div>
@@ -526,13 +608,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
             {effectiveTab === 'about' && (
               <div className="space-y-4">
-                <div>
-                  <h3 className="text-sm font-semibold text-[var(--foreground)]">
-                    About Knox Cloud
-                  </h3>
-                  <p className="mt-0.5 text-[var(--muted-foreground)]">
-                    Knox Decision Intelligence · Version 3.2.0 (Runs on Atlassian)
-                  </p>
+                <div className="flex items-center gap-3">
+                  <KnoxLogo size={36} variant="card" />
+                  <div>
+                    <h3 className="text-sm font-semibold text-[var(--foreground)]">
+                      About Knox Cloud
+                    </h3>
+                    <p className="mt-0.5 text-[var(--muted-foreground)]">
+                      Knox Decision Intelligence · Version 3.5.0 (Runs on Atlassian)
+                    </p>
+                  </div>
                 </div>
 
                 <div className="space-y-2.5 rounded-md border border-[var(--border)] bg-[var(--card)] p-3">

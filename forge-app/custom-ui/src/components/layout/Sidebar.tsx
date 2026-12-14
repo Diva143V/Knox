@@ -12,6 +12,7 @@ import {
   Settings,
   Users,
 } from 'lucide-react';
+import { KnoxLogo } from '../ui/KnoxLogo';
 import { VIEW_ITEMS, type ViewId } from './shellState';
 
 const ICONS: Record<ViewId, React.ReactNode> = {
@@ -54,10 +55,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
     >
       <div className="hidden h-11 items-center justify-center border-b border-[var(--border)] md:flex">
         <span
-          className="flex size-7 items-center justify-center rounded-md border border-[var(--border)] bg-[var(--card)] font-mono text-xs font-bold text-[var(--primary)]"
+          className="flex size-8 items-center justify-center rounded-md border border-[var(--border)] bg-[#07070D]"
           title="Knox Decision Intelligence"
         >
-          K
+          <KnoxLogo size={22} variant="mark" />
         </span>
       </div>
 

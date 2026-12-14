@@ -74,6 +74,39 @@
   --shadow-md-token: 0 4px 16px rgba(0, 0, 0, 0.35);
 }
 
+[data-theme="light"] {
+  color-scheme: light;
+
+  --background: #f6f8fa;
+  --sidebar: #f0f3f6;
+  --card: #ffffff;
+  --popover: #ffffff;
+  --border: #d0d7de;
+  --border-subtle: #e5e9ef;
+  --surface: #f0f3f6;
+  --raised: #eaeef2;
+  --rule: #d0d7de;
+
+  --foreground: #1f2328;
+  --muted: #eaeef2;
+  --muted-foreground: #656d76;
+
+  --primary: #2563eb;
+  --primary-foreground: #ffffff;
+  --primary-hover: #1d4ed8;
+  --primary-muted: rgba(37, 99, 235, 0.12);
+  --focus-ring: rgba(37, 99, 235, 0.75);
+
+  --success: #1a7f37;
+  --warning: #9a6700;
+  --danger: #cf222e;
+  --plan: #2563eb;
+
+  --overlay: rgba(31, 35, 40, 0.45);
+  --shadow-sm-token: 0 1px 2px rgba(31, 35, 40, 0.06);
+  --shadow-md-token: 0 8px 24px rgba(31, 35, 40, 0.12);
+}
+
 @layer base {
   html,
   body,

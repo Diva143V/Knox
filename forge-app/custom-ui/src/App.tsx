@@ -16,6 +16,7 @@ import {
 } from './components/layout/shellState';
 import { ActionDetail, KnoxGraphCanvas } from './components/graph';
 import {
+  applyThemePreferences,
   hasCompletedOnboarding,
   loadPreferences,
   updatePreferences,
@@ -142,6 +143,10 @@ export function App({ port = defaultBridge, initialView = 'graph' }: AppProps) {
       setIsLoading(false);
     }
   }, [port, projectKey, loadCapabilities]);
+
+  useEffect(() => {
+    applyThemePreferences(preferences);
+  }, [preferences]);
 
   useEffect(() => {
     void loadGraph();

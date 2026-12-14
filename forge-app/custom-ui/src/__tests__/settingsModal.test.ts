@@ -90,6 +90,23 @@ describe('SettingsModal (T-B11)', () => {
     );
     expect(aboutHtml).toContain('Seed Demo Project');
     expect(aboutHtml).toContain('Replay Onboarding Tour');
-    expect(aboutHtml).toContain('3.2.0');
+    expect(aboutHtml).toContain('3.5.0');
+    expect(aboutHtml).toContain('aria-label="Knox"');
+
+    const appearanceHtml = renderToStaticMarkup(
+      React.createElement(SettingsModal, {
+        isOpen: true,
+        projectKey: 'DEMO',
+        bridge,
+        preferences: DEFAULT_CLIENT_PREFERENCES,
+        initialTab: 'appearance',
+        onUpdatePreferences: vi.fn(),
+        onClose: vi.fn(),
+        onReplayTour: vi.fn(),
+      }),
+    );
+    expect(appearanceHtml).toContain('Color Theme');
+    expect(appearanceHtml).toContain('Accent Color');
+    expect(appearanceHtml).toContain('Knox crimson');
   });
 });
