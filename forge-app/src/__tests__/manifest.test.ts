@@ -6,9 +6,12 @@ import {
   knoxBegin,
   knoxCheckDiff,
   knoxContext,
+  knoxDeleteDecision,
   knoxHandoff,
   knoxRecordDecision,
+  knoxResolveDoubt,
   knoxUpdate,
+  knoxUpdateDecision,
   knoxWaiveGuardrail,
 } from '../actions/index';
 
@@ -29,6 +32,9 @@ const REQUIRED_ACTIONS = [
   'knox-update',
   'knox-check-diff',
   'knox-waive-guardrail',
+  'knox-resolve-doubt',
+  'knox-update-decision',
+  'knox-delete-decision',
 ] as const;
 
 describe('manifest.yml (structural)', () => {
@@ -45,7 +51,7 @@ describe('manifest.yml (structural)', () => {
     expect(manifest).toMatch(/app:\s*\n[\s\S]*rovo:/);
   });
 
-  it('lists all thirteen Knox actions for both Rovo agent and MCP', () => {
+  it('lists all sixteen Knox actions for both Rovo agent and MCP', () => {
     for (const actionKey of REQUIRED_ACTIONS) {
       expect(manifest).toContain(`key: ${actionKey}`);
       expect(manifest).toMatch(
@@ -104,6 +110,9 @@ describe('manifest action handler wiring', () => {
     expect(manifest).toContain('handler: actions/index.knoxUpdate');
     expect(manifest).toContain('handler: actions/index.knoxCheckDiff');
     expect(manifest).toContain('handler: actions/index.knoxWaiveGuardrail');
+    expect(manifest).toContain('handler: actions/index.knoxResolveDoubt');
+    expect(manifest).toContain('handler: actions/index.knoxUpdateDecision');
+    expect(manifest).toContain('handler: actions/index.knoxDeleteDecision');
     expect(typeof knoxRecordDecision).toBe('function');
     expect(typeof knoxBegin).toBe('function');
     expect(typeof knoxContext).toBe('function');
@@ -111,6 +120,9 @@ describe('manifest action handler wiring', () => {
     expect(typeof knoxUpdate).toBe('function');
     expect(typeof knoxCheckDiff).toBe('function');
     expect(typeof knoxWaiveGuardrail).toBe('function');
+    expect(typeof knoxResolveDoubt).toBe('function');
+    expect(typeof knoxUpdateDecision).toBe('function');
+    expect(typeof knoxDeleteDecision).toBe('function');
   });
 
   it('wires knox-project-page to Custom UI knox-custom-ui while keeping issuePanel on UI Kit', () => {

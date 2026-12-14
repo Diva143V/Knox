@@ -112,7 +112,7 @@ export function createIssueUpdatedHandler(deps: LifecycleHandlerDeps) {
       : '';
     const body = [
       `[knox:guardrail-alert:${randomUUID().slice(0, 8)}] Knox detected ${blockers.length} guardrail blocker(s) for ${issueKey}:`,
-      ...blockers.map((b) => `- [${b.kind}] ${b.reason}`),
+      ...blockers.map((b) => `- [${b.severity}] ${b.reason}`),
       vcsLine,
       `Open the Knox panel on ${issueKey} to waive or create a follow-up ticket.`,
     ]
@@ -120,6 +120,14 @@ export function createIssueUpdatedHandler(deps: LifecycleHandlerDeps) {
       .join('\n');
 
     try {
+      const alreadyAlerted = await deps.jira.issueCommentExists(
+        issueKey,
+        '[knox:guardrail-alert',
+        { asApp: true },
+      );
+      if (alreadyAlerted) {
+        return { checkedFiles, passed: false, alerted: false };
+      }
       await deps.jira.addIssueComment(issueKey, body, { asApp: true });
       return { checkedFiles, passed: false, alerted: true };
     } catch (err) {

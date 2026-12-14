@@ -14,6 +14,7 @@ import { RosterEngine } from '../domain/rosterEngine';
 import { createAndLinkTicket } from '../domain/ticketLink';
 import type { ConfluencePort, JiraPort, StoragePort } from '../domain/types';
 import {
+  MAX_RATIONALE_LEN,
   optionalString,
   parseContextView,
   parseCsvOrJsonArray,
@@ -24,6 +25,7 @@ import {
   parseOptionalInteger,
   parseRelationType,
   parseRosterRole,
+  requireBulkString,
   requireString,
 } from './schemas';
 
@@ -444,7 +446,7 @@ export function createKnoxActionHandlers(deps: KnoxActionDeps) {
       'canMutateDecisions',
       'update project memory',
     );
-    const raw = requireString(payload.raw, 'raw');
+    const raw = requireBulkString(payload.raw, 'raw');
     const toolHint = parseIngestToolName(payload.toolHint);
     const actor = resolveActor(payload, actionContext);
     const dryRun = parseOptionalBoolean(payload.dryRun, false);
@@ -480,7 +482,7 @@ export function createKnoxActionHandlers(deps: KnoxActionDeps) {
   async function knoxCheckDiff(event: unknown): Promise<ActionResponse> {
     const payload = unwrapPayload(event);
     const projectKey = requireString(payload.projectKey, 'projectKey');
-    const diff = requireString(payload.diff, 'diff');
+    const diff = requireBulkString(payload.diff, 'diff');
     const commitSha = optionalString(payload.commitSha);
     const issueKey = optionalString(payload.issueKey);
 
@@ -542,6 +544,89 @@ export function createKnoxActionHandlers(deps: KnoxActionDeps) {
     ]);
   }
 
+  async function knoxResolveDoubt(event: unknown): Promise<ActionResponse> {
+    const payload = unwrapPayload(event);
+    const actionContext = unwrapContext(event);
+    const projectKey = requireString(payload.projectKey, 'projectKey');
+    await enforceActionCapability(
+      deps,
+      projectKey,
+      actionContext,
+      'canMutateDecisions',
+      'resolve doubt',
+    );
+    const decisionId = requireString(payload.decisionId, 'decisionId');
+    const resolutionNote = requireString(
+      payload.resolutionNote,
+      'resolutionNote',
+      MAX_RATIONALE_LEN,
+    );
+
+    const resolved = await decisions.resolveDoubt(projectKey, decisionId, resolutionNote);
+
+    return formatMarkdown('Doubt resolved', [
+      `- **Decision ID:** \`${resolved.id}\``,
+      `- **Summary:** ${resolved.summary}`,
+      `- **Resolution note:** ${resolved.resolutionNote ?? resolutionNote}`,
+    ]);
+  }
+
+  async function knoxUpdateDecision(event: unknown): Promise<ActionResponse> {
+    const payload = unwrapPayload(event);
+    const actionContext = unwrapContext(event);
+    const projectKey = requireString(payload.projectKey, 'projectKey');
+    await enforceActionCapability(
+      deps,
+      projectKey,
+      actionContext,
+      'canMutateDecisions',
+      'update decision',
+    );
+    const decisionId = requireString(payload.decisionId, 'decisionId');
+
+    const updated = await decisions.updateDecision({
+      projectKey,
+      id: decisionId,
+      summary: optionalString(payload.summary, 500),
+      rationale: payload.rationale !== undefined ? (optionalString(payload.rationale) ?? null) : undefined,
+      files: payload.files !== undefined ? parseCsvOrJsonArray(payload.files) : undefined,
+      tags: payload.tags !== undefined ? parseCsvOrJsonArray(payload.tags) : undefined,
+      symbols: payload.symbols !== undefined ? parseCsvOrJsonArray(payload.symbols) : undefined,
+      isCurrent:
+        payload.isCurrent !== undefined && payload.isCurrent !== ''
+          ? parseOptionalBoolean(payload.isCurrent)
+          : undefined,
+    });
+
+    return formatMarkdown('Decision updated', [
+      `- **Decision ID:** \`${updated.id}\``,
+      `- **Summary:** ${updated.summary}`,
+      `- **Current:** ${updated.isCurrent ? 'yes' : 'no'}`,
+      updated.rationale ? `- **Rationale:** ${updated.rationale}` : '',
+    ].filter(Boolean));
+  }
+
+  async function knoxDeleteDecision(event: unknown): Promise<ActionResponse> {
+    const payload = unwrapPayload(event);
+    const actionContext = unwrapContext(event);
+    const projectKey = requireString(payload.projectKey, 'projectKey');
+    await enforceActionCapability(
+      deps,
+      projectKey,
+      actionContext,
+      'canDeleteDecision',
+      'delete decision',
+    );
+    const decisionId = requireString(payload.decisionId, 'decisionId');
+
+    await decisions.deleteDecision(projectKey, decisionId);
+
+    return formatMarkdown('Decision deleted', [
+      `- **Project:** ${projectKey}`,
+      `- **Decision ID:** \`${decisionId}\``,
+    ]);
+  }
+
   return {
     knoxRecordDecision,
     knoxCheckGuardrails,
@@ -556,6 +641,9 @@ export function createKnoxActionHandlers(deps: KnoxActionDeps) {
     knoxUpdate,
     knoxCheckDiff,
     knoxWaiveGuardrail,
+    knoxResolveDoubt,
+    knoxUpdateDecision,
+    knoxDeleteDecision,
   };
 }
 
@@ -588,3 +676,6 @@ export const knoxHandoff = handlers.knoxHandoff;
 export const knoxUpdate = handlers.knoxUpdate;
 export const knoxCheckDiff = handlers.knoxCheckDiff;
 export const knoxWaiveGuardrail = handlers.knoxWaiveGuardrail;
+export const knoxResolveDoubt = handlers.knoxResolveDoubt;
+export const knoxUpdateDecision = handlers.knoxUpdateDecision;
+export const knoxDeleteDecision = handlers.knoxDeleteDecision;

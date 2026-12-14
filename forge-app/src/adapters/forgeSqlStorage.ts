@@ -198,6 +198,8 @@ export class ForgeSqlStorageAdapter implements StoragePort {
         input.contextSummary !== undefined ? input.contextSummary : existing.contextSummary,
       significance:
         input.significance !== undefined ? input.significance : existing.significance,
+      isCurrent:
+        input.isCurrent !== undefined ? input.isCurrent : existing.isCurrent,
       isResolved:
         input.isResolved !== undefined ? input.isResolved : existing.isResolved,
       resolutionNote:
