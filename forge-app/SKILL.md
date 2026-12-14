@@ -1,0 +1,91 @@
+---
+name: knox-decision-mcp
+description: Connect Antigravity, Claude, and Cursor to Knox Decision MCP on Atlassian Forge (`rovo:mcp`) for persistent architectural memory, guardrails, diff checks, session handoffs, and Jira/Confluence workflows.
+---
+
+# Knox Decision MCP (`rovo:mcp`)
+
+Knox exposes its full decision-intelligence graph as an Atlassian Forge **`rovo:mcp`** server (`knox-rovo-mcp`) alongside the **`rovo:agent`** (`knox-rovo-agent`). External AI coding clients connect to the Forge-hosted Atlassian Rovo MCP endpoint using Atlassian OAuth 2.1 / `mcp-remote`.
+
+## 1. Available MCP Tools (13 Actions)
+
+### Core Coding Session & Memory Workflow
+| Tool Key | Verb | Purpose |
+| :--- | :--- | :--- |
+| `knox-begin` | `CREATE` | Start or resume an agent session and receive a token-budgeted digest of active guardrails, decisions, and open doubts. |
+| `knox-context` | `GET` | Retrieve token-budgeted context by view mode: `context` (overview), `file`, `symbol`, `query`, or `audit` (full project health & active constraints report). |
+| `knox-check-guardrails` | `GET` | Check planned file paths and intent against active guardrails, rejected alternatives, and unresolved doubts. |
+| `knox-check-diff` | `GET` | Evaluate a unified `git diff` (plus optional `commitSha` and `issueKey`) against guardrails and owner waivers. |
+| `knox-waive-guardrail` | `UPDATE` | Record an audit-trailed owner waiver on a guardrail (optionally scoped to a Jira `issueKey`) without deleting it. |
+| `knox-record-decision` | `CREATE` | Persist a `decide`, `doubt`, `guardrail`, or `note` with rationale, rejected alternatives, touched files, and optional Jira issue link. |
+| `knox-trace` | `GET` | Walk causal ancestors and descendants around a decision ID (`supersedes`, `depends_on`, `implements`, `resolves`, `contradicts`). |
+| `knox-ask` | `GET` | Ask a grounded architectural question answered with ranked decision citations. |
+| `knox-handoff` | `UPDATE` | Close an active session and emit a compact handoff digest with captured decisions and open doubts. |
+| `knox-update` | `CREATE` | Deterministically ingest an AI transcript (Antigravity, Claude, Cursor, ChatGPT), git log, or markdown text (`dryRun: true` for preview). |
+
+### Atlassian Jira & Confluence Integration
+| Tool Key | Verb | Purpose |
+| :--- | :--- | :--- |
+| `knox-add-roster-user` | `CREATE` | Register a Jira user on the project roster (`guardrail_owner`, `doubt_resolver`, `reviewer`, `contributor`) with owned path globs. |
+| `knox-create-ticket` | `CREATE` | Create and assign a Jira issue from a Knox decision or doubt using roster-based routing. |
+| `knox-import-confluence-adr` | `CREATE` | Import a Confluence ADR page as a linked Knox decision node. |
+
+---
+
+## 2. External MCP Client Setup
+
+Once `knox-forge` is deployed to your Atlassian site (`forge deploy && forge install`), obtain your site's Rovo MCP server URL from the Atlassian Developer Console / Rovo MCP settings (typically `https://mcp.atlassian.com/v1/sse` or your Forge `rovo:mcp` endpoint).
+
+### Antigravity (`~/.gemini/antigravity/mcp_config.json`)
+```json
+{
+  "mcpServers": {
+    "knox-forge": {
+      "command": "npx",
+      "args": ["-y", "mcp-remote", "https://mcp.atlassian.com/v1/sse"]
+    }
+  }
+}
+```
+
+### Claude Code & Claude Desktop
+**Claude Code CLI:**
+```bash
+claude mcp add --transport sse knox-forge https://mcp.atlassian.com/v1/sse
+```
+
+**Claude Desktop (`claude_desktop_config.json`):**
+```json
+{
+  "mcpServers": {
+    "knox-forge": {
+      "command": "npx",
+      "args": ["-y", "mcp-remote", "https://mcp.atlassian.com/v1/sse"]
+    }
+  }
+}
+```
+
+### Cursor (`.cursor/mcp.json`)
+```json
+{
+  "mcpServers": {
+    "knox-forge": {
+      "command": "npx",
+      "args": ["-y", "mcp-remote", "https://mcp.atlassian.com/v1/sse"]
+    }
+  }
+}
+```
+
+Complete the Atlassian OAuth prompt on first connection and authorize the Jira/Confluence site where Knox is installed.
+
+---
+
+## 3. Recommended Agent Loop
+
+1. **Start of task:** Call `knox-begin` with `projectKey`, `actor`, and `task` to open/resume a session and load active constraints.
+2. **Scoped lookup:** Call `knox-context` with `view: "file"` (or `symbol`, `query`, `audit`) when inspecting specific modules or auditing project health.
+3. **Before editing / before commit:** Call `knox-check-guardrails` with planned `files` or `knox-check-diff` with `git diff` output. If a guardrail blocks an approved exception, call `knox-waive-guardrail` with an audit reason and `issueKey`.
+4. **Capture decisions:** Call `knox-record-decision` whenever choosing between alternatives, raising an open `doubt`, or establishing a `guardrail`.
+5. **End of session:** Call `knox-handoff` with `sessionId` to close the session and produce a handoff digest for the next developer or agent.

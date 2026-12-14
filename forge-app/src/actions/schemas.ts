@@ -93,4 +93,45 @@ export function parseFileList(value: unknown): string[] {
   return normalizePaths(parsed);
 }
 
+const CONTEXT_VIEWS = ['context', 'file', 'symbol', 'query', 'audit'] as const;
+export type ContextViewMode = (typeof CONTEXT_VIEWS)[number];
+
+export function parseContextView(value: unknown): ContextViewMode {
+  const raw = optionalString(value);
+  if (!raw) return 'context';
+  if (!CONTEXT_VIEWS.includes(raw as ContextViewMode)) {
+    throw new Error(`Invalid context view: ${raw}`);
+  }
+  return raw as ContextViewMode;
+}
+
+const INGEST_TOOLS = [
+  'auto',
+  'antigravity',
+  'claude',
+  'cursor',
+  'chatgpt',
+  'git',
+  'generic',
+] as const;
+export type IngestToolOption = (typeof INGEST_TOOLS)[number];
+
+export function parseIngestToolName(value: unknown): IngestToolOption {
+  const raw = optionalString(value);
+  if (!raw) return 'auto';
+  if (!INGEST_TOOLS.includes(raw as IngestToolOption)) {
+    throw new Error(`Invalid ingest toolHint: ${raw}`);
+  }
+  return raw as IngestToolOption;
+}
+
+export function parseOptionalBoolean(value: unknown, fallback = false): boolean {
+  if (value == null || value === '') return fallback;
+  if (typeof value === 'boolean') return value;
+  const raw = String(value).trim().toLowerCase();
+  if (raw === 'true' || raw === '1' || raw === 'yes') return true;
+  if (raw === 'false' || raw === '0' || raw === 'no') return false;
+  throw new Error(`Invalid boolean value: ${value}`);
+}
+
 export { requireString, optionalString };

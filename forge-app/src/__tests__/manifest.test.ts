@@ -2,7 +2,15 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { knoxRecordDecision } from '../actions/index';
+import {
+  knoxBegin,
+  knoxCheckDiff,
+  knoxContext,
+  knoxHandoff,
+  knoxRecordDecision,
+  knoxUpdate,
+  knoxWaiveGuardrail,
+} from '../actions/index';
 
 const manifestDir = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const manifest = readFileSync(resolve(manifestDir, 'manifest.yml'), 'utf8');
@@ -15,6 +23,12 @@ const REQUIRED_ACTIONS = [
   'knox-add-roster-user',
   'knox-create-ticket',
   'knox-import-confluence-adr',
+  'knox-begin',
+  'knox-context',
+  'knox-handoff',
+  'knox-update',
+  'knox-check-diff',
+  'knox-waive-guardrail',
 ] as const;
 
 describe('manifest.yml (structural)', () => {
@@ -30,7 +44,7 @@ describe('manifest.yml (structural)', () => {
     expect(manifest).toMatch(/app:\s*\n[\s\S]*rovo:/);
   });
 
-  it('lists all seven Knox actions for both Rovo agent and MCP', () => {
+  it('lists all thirteen Knox actions for both Rovo agent and MCP', () => {
     for (const actionKey of REQUIRED_ACTIONS) {
       expect(manifest).toContain(`key: ${actionKey}`);
       expect(manifest).toMatch(
@@ -81,8 +95,20 @@ describe('manifest.yml (structural)', () => {
 });
 
 describe('manifest action handler wiring', () => {
-  it('points Knox record-decision at the actions module export', () => {
+  it('points Knox actions at the actions module exports', () => {
     expect(manifest).toContain('handler: actions/index.knoxRecordDecision');
+    expect(manifest).toContain('handler: actions/index.knoxBegin');
+    expect(manifest).toContain('handler: actions/index.knoxContext');
+    expect(manifest).toContain('handler: actions/index.knoxHandoff');
+    expect(manifest).toContain('handler: actions/index.knoxUpdate');
+    expect(manifest).toContain('handler: actions/index.knoxCheckDiff');
+    expect(manifest).toContain('handler: actions/index.knoxWaiveGuardrail');
     expect(typeof knoxRecordDecision).toBe('function');
+    expect(typeof knoxBegin).toBe('function');
+    expect(typeof knoxContext).toBe('function');
+    expect(typeof knoxHandoff).toBe('function');
+    expect(typeof knoxUpdate).toBe('function');
+    expect(typeof knoxCheckDiff).toBe('function');
+    expect(typeof knoxWaiveGuardrail).toBe('function');
   });
 });
