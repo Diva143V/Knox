@@ -85,4 +85,15 @@ describe('manifest action handler wiring', () => {
     expect(manifest).toContain('handler: actions/index.knoxRecordDecision');
     expect(typeof knoxRecordDecision).toBe('function');
   });
+
+  it('wires knox-project-page to Custom UI knox-custom-ui while keeping issuePanel on UI Kit', () => {
+    expect(manifest).toMatch(
+      /jira:projectPage:\s*\n\s*- key: knox-project-page\s*\n\s*resource: knox-custom-ui\s*\n\s*resolver:\s*\n\s*function: project-page-resolver/,
+    );
+    expect(manifest).toContain('- key: project-page-resolver');
+    expect(manifest).toMatch(/- key: knox-custom-ui\s*\n\s*path: custom-ui\/dist/);
+    expect(manifest).toMatch(
+      /jira:issuePanel:[\s\S]*?resource: knox-issue-panel-ui[\s\S]*?render: native/,
+    );
+  });
 });

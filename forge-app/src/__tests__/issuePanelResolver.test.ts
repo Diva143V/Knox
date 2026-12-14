@@ -128,4 +128,40 @@ describe('issuePanelResolver handlers', () => {
       relations.some((rel) => rel.relationType === 'resolves' && rel.targetId === doubt.id),
     ).toBe(true);
   });
+
+  it('waives a guardrail finding and supersedes an existing linked decision', async () => {
+    const { decisions, handlers } = createTestHandlers();
+
+    const guardrail = await decisions.recordDecision({
+      projectKey: 'DEMO',
+      issueKey: 'DEMO-55',
+      actor: 'security-lead',
+      kind: 'guardrail',
+      summary: 'Require api.asUser() for Jira writes',
+      files: ['src/adapters/forgeJiraAdapter.ts'],
+    });
+
+    const waived = await handlers.waiveGuardrail({
+      projectKey: 'DEMO',
+      decisionId: guardrail.id,
+      waiveReason: 'Approved temporary exception for migration script',
+      issueKey: 'DEMO-55',
+    });
+    expect(waived.kind).toBe('guardrail');
+    expect(waived.waivedBy).toBe('forge-issue-panel');
+    expect(waived.waiveReason).toContain('temporary exception');
+
+    const superseded = await handlers.supersedeDecision({
+      projectKey: 'DEMO',
+      supersedesId: guardrail.id,
+      issueKey: 'DEMO-55',
+      summary: 'Enforce api.asUser() with retry wrapper',
+      rationale: 'Handles 429 rate limits cleanly.',
+    });
+    expect(superseded.summary).toBe('Enforce api.asUser() with retry wrapper');
+
+    const all = await decisions.listDecisions({ projectKey: 'DEMO' });
+    const old = all.find((d) => d.id === guardrail.id);
+    expect(old?.isCurrent).toBe(false);
+  });
 });

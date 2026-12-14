@@ -1,6 +1,6 @@
-// @ts-expect-error -- vitest runs in node environment
+// @ts-ignore -- vitest runs in node environment
 import { readFileSync } from 'node:fs';
-// @ts-expect-error -- vitest runs in node environment
+// @ts-ignore -- vitest runs in node environment
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 

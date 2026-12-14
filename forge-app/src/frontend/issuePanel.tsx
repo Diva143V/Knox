@@ -43,6 +43,8 @@ const App = () => {
   const { issueKey, projectKey } = useIssueKeys();
   const [context, setContext] = useState<IssuePanelContext | null>(null);
   const [resolutionNotes, setResolutionNotes] = useState<Record<string, string>>({});
+  const [waiveReasons, setWaiveReasons] = useState<Record<string, string>>({});
+  const [supersedeSummaries, setSupersedeSummaries] = useState<Record<string, string>>({});
   const [assignees, setAssignees] = useState<Record<string, RosterMember | null>>({});
   const [createdTickets, setCreatedTickets] = useState<Record<string, CreatedJiraIssue>>({});
   const [defaultIssueType, setDefaultIssueType] = useState('Task');
@@ -134,6 +136,64 @@ const App = () => {
     }
   };
 
+  const onWaiveGuardrail = async (decisionId: string) => {
+    if (!projectKey || !issueKey) return;
+    const waiveReason = (waiveReasons[decisionId] ?? '').trim();
+    if (!waiveReason) {
+      setError('Enter a waive reason before waiving the guardrail.');
+      return;
+    }
+    setBusyId(decisionId);
+    setError(null);
+    try {
+      await knoxInvoke('waiveGuardrail', {
+        projectKey,
+        decisionId,
+        waiveReason,
+        issueKey,
+      });
+      setWaiveReasons((prev) => {
+        const next = { ...prev };
+        delete next[decisionId];
+        return next;
+      });
+      await load();
+    } catch (err) {
+      setError(formatInvokeError(err));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const onSupersedeDecision = async (decisionId: string) => {
+    if (!projectKey || !issueKey) return;
+    const summary = (supersedeSummaries[decisionId] ?? '').trim();
+    if (!summary) {
+      setError('Enter a new summary before superseding this decision.');
+      return;
+    }
+    setBusyId(decisionId);
+    setError(null);
+    try {
+      await knoxInvoke('supersedeDecision', {
+        projectKey,
+        supersedesId: decisionId,
+        summary,
+        issueKey,
+      });
+      setSupersedeSummaries((prev) => {
+        const next = { ...prev };
+        delete next[decisionId];
+        return next;
+      });
+      await load();
+    } catch (err) {
+      setError(formatInvokeError(err));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   if (!projectKey || !issueKey) {
     return <Spinner label="Loading Jira issue context…" />;
   }
@@ -172,6 +232,29 @@ const App = () => {
                   {`[${finding.severity}] ${finding.decision.summary}`}
                 </Text>
                 <Text>{finding.reason}</Text>
+                {finding.decision.kind === 'guardrail' ? (
+                  <Stack space="space.050">
+                    <Label labelFor={`waive-${finding.decision.id}`}>Waive reason</Label>
+                    <Textfield
+                      id={`waive-${finding.decision.id}`}
+                      name={`waive-${finding.decision.id}`}
+                      value={waiveReasons[finding.decision.id] ?? ''}
+                      onChange={(e) =>
+                        setWaiveReasons((prev) => ({
+                          ...prev,
+                          [finding.decision.id]: e.target.value,
+                        }))
+                      }
+                    />
+                    <Button
+                      appearance="warning"
+                      onClick={() => void onWaiveGuardrail(finding.decision.id)}
+                      isDisabled={busyId === finding.decision.id}
+                    >
+                      Waive guardrail
+                    </Button>
+                  </Stack>
+                ) : null}
               </Stack>
             </SectionMessage>
           ))}
@@ -203,6 +286,29 @@ const App = () => {
               ) : null}
               {decision.files.length > 0 ? (
                 <Text>{`Files: ${decision.files.join(', ')}`}</Text>
+              ) : null}
+              {decision.isCurrent ? (
+                <Stack space="space.050">
+                  <Label labelFor={`supersede-${decision.id}`}>Supersede with new decision summary</Label>
+                  <Textfield
+                    id={`supersede-${decision.id}`}
+                    name={`supersede-${decision.id}`}
+                    value={supersedeSummaries[decision.id] ?? ''}
+                    onChange={(e) =>
+                      setSupersedeSummaries((prev) => ({
+                        ...prev,
+                        [decision.id]: e.target.value,
+                      }))
+                    }
+                  />
+                  <Button
+                    appearance="default"
+                    onClick={() => void onSupersedeDecision(decision.id)}
+                    isDisabled={busyId === decision.id}
+                  >
+                    Supersede
+                  </Button>
+                </Stack>
               ) : null}
             </Stack>
           ))
