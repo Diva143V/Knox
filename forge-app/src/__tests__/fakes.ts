@@ -6,6 +6,7 @@ import type {
   CreateJiraIssueInput,
   DecisionFilter,
   DecisionRelation,
+  JiraPermissions,
   JiraPort,
   JiraProjectSummary,
   JiraUserSummary,
@@ -80,6 +81,9 @@ export class InMemoryStorageAdapter implements StoragePort {
         input.waiveReason !== undefined ? input.waiveReason : existing.waiveReason,
       waivedIssueKey:
         input.waivedIssueKey !== undefined ? input.waivedIssueKey : existing.waivedIssueKey,
+      repositorySlug:
+        input.repositorySlug !== undefined ? input.repositorySlug : existing.repositorySlug,
+      prNumber: input.prNumber !== undefined ? input.prNumber : existing.prNumber,
     };
     this.decisions.set(this.key(input.projectKey, input.id), updated);
     return { ...updated };
@@ -100,8 +104,11 @@ export class InMemoryStorageAdapter implements StoragePort {
     const projectSessions = Array.from(this.sessions.values()).filter(
       (s) => s.projectKey === projectKey,
     );
-    const rosterCount = (await this.listRosterMembers(projectKey)).length;
-    return buildStatusReport(projectKey, projectDecisions, projectSessions, rosterCount);
+    const [roster, queryLogs] = await Promise.all([
+      this.listRosterMembers(projectKey),
+      this.listQueryLogs(projectKey, 200),
+    ]);
+    return buildStatusReport(projectKey, projectDecisions, projectSessions, roster, queryLogs);
   }
 
   async findDedupeCandidate(
@@ -256,7 +263,13 @@ export class FakeJiraAdapter implements JiraPort {
   public assignableUsers: JiraUserSummary[] = [];
   public openIssueCounts = new Map<string, number>();
   public createdIssues: Array<{ input: CreateJiraIssueInput; result: CreatedJiraIssue }> = [];
+  public reassignedIssues: Array<{ issueKey: string; assigneeAccountId: string }> = [];
   public comments: Array<{ issueKey: string; bodyText: string; asApp?: boolean }> = [];
+  public permissions: JiraPermissions = {
+    administerProjects: true,
+    createIssues: true,
+    assignIssues: true,
+  };
   private nextIssueNum = 101;
 
   async searchAssignableUsers(
@@ -278,6 +291,10 @@ export class FakeJiraAdapter implements JiraPort {
     };
   }
 
+  async getMyPermissions(_projectKey: string): Promise<JiraPermissions> {
+    return { ...this.permissions };
+  }
+
   async countUserOpenIssues(_projectKey: string, accountId: string): Promise<number> {
     return this.openIssueCounts.get(accountId) ?? 0;
   }
@@ -295,6 +312,10 @@ export class FakeJiraAdapter implements JiraPort {
     };
     this.createdIssues.push({ input, result });
     return result;
+  }
+
+  async reassignIssue(issueKey: string, assigneeAccountId: string): Promise<void> {
+    this.reassignedIssues.push({ issueKey, assigneeAccountId });
   }
 
   async addIssueComment(

@@ -24,6 +24,28 @@ export type RosterRole =
   | 'reviewer'
   | 'contributor';
 
+export type CapabilityRole =
+  | 'admin'
+  | 'guardrail_owner'
+  | 'doubt_resolver'
+  | 'code_reviewer'
+  | 'viewer';
+
+export interface CapabilitySet {
+  role: CapabilityRole;
+  canManageRoster: boolean;
+  canWaiveGuardrail: boolean;
+  canDeleteDecision: boolean;
+  canMutateDecisions: boolean;
+  canCreateTicket: boolean;
+}
+
+export interface JiraPermissions {
+  administerProjects: boolean;
+  createIssues: boolean;
+  assignIssues: boolean;
+}
+
 export interface KnoxDecision {
   id: string;
   projectKey: string;
@@ -40,6 +62,8 @@ export interface KnoxDecision {
   significance?: DecisionSignificance;
   confidence?: number | null;
   commitSha?: string | null;
+  repositorySlug?: string | null;
+  prNumber?: number | null;
   sessionId?: string | null;
   seenCount?: number;
   dedupeKey?: string | null;
@@ -96,6 +120,8 @@ export interface RecordDecisionInput {
   significance?: DecisionSignificance;
   confidence?: number | null;
   commitSha?: string | null;
+  repositorySlug?: string | null;
+  prNumber?: number | null;
   sessionId?: string | null;
   dedupeKey?: string | null;
   supersedesId?: string | null;
@@ -121,6 +147,8 @@ export interface UpdateDecisionInput {
   waivedBy?: string | null;
   waiveReason?: string | null;
   waivedIssueKey?: string | null;
+  repositorySlug?: string | null;
+  prNumber?: number | null;
 }
 
 export interface DecisionFilter {
@@ -148,6 +176,24 @@ export interface QueryActionsResult {
   nextCursor: string | null;
 }
 
+export interface KnowledgeGap {
+  query: string;
+  count: number;
+  lastAskedAt: string;
+  emptyReason: string | null;
+}
+
+export interface GuardrailHealth {
+  active: number;
+  waived: number;
+  total: number;
+}
+
+export interface OwnershipCoverage {
+  unownedFiles: string[];
+  ownerCount: number;
+}
+
 export interface StatusReport {
   projectKey: string;
   totalDecisions: number;
@@ -163,6 +209,9 @@ export interface StatusReport {
   byKind: Record<string, number>;
   recentActivityByDay: Array<{ date: string; count: number }>;
   topFiles: Array<{ file: string; count: number }>;
+  knowledgeGaps: KnowledgeGap[];
+  guardrailHealth: GuardrailHealth;
+  ownershipCoverage: OwnershipCoverage;
 }
 
 export interface TraceResult {
@@ -288,8 +337,10 @@ export interface StoragePort {
 export interface JiraPort {
   searchAssignableUsers(projectKey: string, query: string): Promise<JiraUserSummary[]>;
   getProjectDetails(projectKey: string): Promise<JiraProjectSummary>;
+  getMyPermissions(projectKey: string): Promise<JiraPermissions>;
   countUserOpenIssues(projectKey: string, accountId: string): Promise<number>;
   createAndAssignIssue(input: CreateJiraIssueInput): Promise<CreatedJiraIssue>;
+  reassignIssue(issueKey: string, assigneeAccountId: string): Promise<void>;
   addIssueComment(
     issueKey: string,
     bodyText: string,

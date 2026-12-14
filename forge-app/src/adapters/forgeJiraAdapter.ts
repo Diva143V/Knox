@@ -2,6 +2,7 @@ import api, { route, type Route } from '@forge/api';
 import type {
   CreatedJiraIssue,
   CreateJiraIssueInput,
+  JiraPermissions,
   JiraPort,
   JiraProjectSummary,
   JiraUserSummary,
@@ -91,6 +92,21 @@ export class ForgeJiraAdapter implements JiraPort {
     };
   }
 
+  async getMyPermissions(projectKey: string): Promise<JiraPermissions> {
+    const data = await this.requestJiraJson<{
+      permissions?: Record<string, { havePermission?: boolean }>;
+    }>(
+      'Jira permission lookup failed',
+      route`/rest/api/3/mypermissions?projectKey=${projectKey}&permissions=ADMINISTER_PROJECTS,CREATE_ISSUES,ASSIGN_ISSUES`,
+    );
+
+    return {
+      administerProjects: Boolean(data.permissions?.ADMINISTER_PROJECTS?.havePermission),
+      createIssues: Boolean(data.permissions?.CREATE_ISSUES?.havePermission),
+      assignIssues: Boolean(data.permissions?.ASSIGN_ISSUES?.havePermission),
+    };
+  }
+
   async countUserOpenIssues(projectKey: string, accountId: string): Promise<number> {
     try {
       const safeProject = projectKey.replace(/"/g, '');
@@ -133,6 +149,14 @@ export class ForgeJiraAdapter implements JiraPort {
       url: `/browse/${created.key}`,
       assigneeAccountId: input.assigneeAccountId ?? null,
     };
+  }
+
+  async reassignIssue(issueKey: string, assigneeAccountId: string): Promise<void> {
+    await this.requestJiraJson<unknown>(
+      'Jira issue reassignment failed',
+      route`/rest/api/3/issue/${issueKey}/assignee`,
+      { method: 'PUT', body: { accountId: assigneeAccountId } },
+    );
   }
 
   async addIssueComment(
