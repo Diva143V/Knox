@@ -413,19 +413,19 @@ export const MCP_CLIENT_SNIPPETS: readonly McpClientSnippetDef[] = [
     id: 'antigravity',
     label: 'Antigravity',
     configPath: '~/.gemini/antigravity/mcp_config.json',
-    notes: 'Connects Antigravity to your Atlassian Rovo MCP server via mcp-remote OAuth.',
+    notes: 'Connects Antigravity directly via native Streamable HTTP serverUrl (do not use mcp-remote).',
   },
   {
     id: 'claude',
     label: 'Claude',
     configPath: '~/.claude.json / claude_desktop_config.json',
-    notes: 'Works in Claude Code and Claude Desktop with Atlassian Rovo MCP OAuth.',
+    notes: 'Works in Claude Code and Claude Desktop with native Streamable HTTP OAuth.',
   },
   {
     id: 'cursor',
     label: 'Cursor',
     configPath: '.cursor/mcp.json',
-    notes: 'Enables Knox guardrails and decision memory directly inside Cursor Agent.',
+    notes: 'Connects Cursor Agent directly via Streamable HTTP url (do not use mcp-remote).',
   },
 ];
 
@@ -434,13 +434,17 @@ export function filterMcpTools(category: McpCategoryFilter): McpToolDef[] {
   return KNOX_MCP_TOOL_DEFS.filter((t) => t.category === category);
 }
 
-export function buildMcpClientSnippet(_client: McpClientId): string {
+export function buildMcpClientSnippet(client: McpClientId): string {
+  const serverConfig =
+    client === 'antigravity'
+      ? { disabled: false, serverUrl: FORGE_MCP_URL }
+      : client === 'claude'
+        ? { type: 'http', url: FORGE_MCP_URL }
+        : { url: FORGE_MCP_URL };
+
   const entry = {
     mcpServers: {
-      'knox-forge': {
-        command: 'npx',
-        args: ['-y', 'mcp-remote', FORGE_MCP_URL],
-      },
+      'knox-forge': serverConfig,
     },
   };
   return JSON.stringify(entry, null, 2);
