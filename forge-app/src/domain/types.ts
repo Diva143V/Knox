@@ -7,6 +7,8 @@
 
 export type DecisionKind = 'decide' | 'doubt' | 'guardrail' | 'note';
 
+export type DecisionSignificance = 'major' | 'minor';
+
 export type RelationType =
   | 'depends_on'
   | 'implements'
@@ -33,6 +35,17 @@ export interface KnoxDecision {
   rejectedAlternatives: string[];
   files: string[];
   tags: string[];
+  symbols?: string[];
+  contextSummary?: string | null;
+  significance?: DecisionSignificance;
+  confidence?: number | null;
+  commitSha?: string | null;
+  sessionId?: string | null;
+  seenCount?: number;
+  dedupeKey?: string | null;
+  waivedBy?: string | null;
+  waiveReason?: string | null;
+  waivedIssueKey?: string | null;
   isCurrent: boolean;
   isResolved: boolean;
   resolutionNote: string | null;
@@ -46,6 +59,16 @@ export interface DecisionRelation {
   sourceId: string;
   targetId: string;
   relationType: RelationType;
+}
+
+export interface KnoxSession {
+  id: string;
+  projectKey: string;
+  actor: string;
+  task: string | null;
+  startedAt: string;
+  endedAt: string | null;
+  isOpen: boolean;
 }
 
 export interface RosterMember {
@@ -68,10 +91,36 @@ export interface RecordDecisionInput {
   rejectedAlternatives?: string[];
   files?: string[];
   tags?: string[];
+  symbols?: string[];
+  contextSummary?: string | null;
+  significance?: DecisionSignificance;
+  confidence?: number | null;
+  commitSha?: string | null;
+  sessionId?: string | null;
+  dedupeKey?: string | null;
   supersedesId?: string | null;
   relatedToId?: string | null;
   relationType?: RelationType;
   confluencePageId?: string | null;
+}
+
+export interface UpdateDecisionInput {
+  projectKey: string;
+  id: string;
+  summary?: string;
+  kind?: DecisionKind;
+  rationale?: string | null;
+  rejectedAlternatives?: string[];
+  files?: string[];
+  tags?: string[];
+  symbols?: string[];
+  contextSummary?: string | null;
+  significance?: DecisionSignificance;
+  isResolved?: boolean;
+  resolutionNote?: string | null;
+  waivedBy?: string | null;
+  waiveReason?: string | null;
+  waivedIssueKey?: string | null;
 }
 
 export interface DecisionFilter {
@@ -81,7 +130,39 @@ export interface DecisionFilter {
   currentOnly?: boolean;
   unresolvedOnly?: boolean;
   isResolved?: boolean;
+  text?: string;
+  file?: string;
+  actor?: string;
+  since?: string;
+  symbols?: string[];
+  tags?: string[];
+  significance?: DecisionSignificance;
+  cursor?: string;
   limit?: number;
+}
+
+export interface QueryActionsResult {
+  items: KnoxDecision[];
+  totalCount: number;
+  hasMore: boolean;
+  nextCursor: string | null;
+}
+
+export interface StatusReport {
+  projectKey: string;
+  totalDecisions: number;
+  currentDecisions: number;
+  openDoubts: number;
+  resolvedDoubts: number;
+  activeGuardrails: number;
+  supersededCount: number;
+  openSessions: number;
+  totalSessions: number;
+  rosterCount: number;
+  byActor: Record<string, number>;
+  byKind: Record<string, number>;
+  recentActivityByDay: Array<{ date: string; count: number }>;
+  topFiles: Array<{ file: string; count: number }>;
 }
 
 export interface TraceResult {
@@ -102,6 +183,7 @@ export interface GuardrailFinding {
   matchedFiles: string[];
   matchedRejectedAlternatives: string[];
   severity: 'blocker' | 'warning';
+  waived?: boolean;
 }
 
 export interface GuardrailCheckResult {
@@ -155,7 +237,12 @@ export interface StoragePort {
   ensureReady(): Promise<void>;
   saveDecision(decision: KnoxDecision): Promise<void>;
   getDecision(projectKey: string, id: string): Promise<KnoxDecision | null>;
+  updateDecision(input: UpdateDecisionInput): Promise<KnoxDecision | null>;
   listDecisions(filter: DecisionFilter): Promise<KnoxDecision[]>;
+  queryActions(filter: DecisionFilter): Promise<QueryActionsResult>;
+  getStatusReport(projectKey: string): Promise<StatusReport>;
+  findDedupeCandidate(projectKey: string, dedupeKey: string): Promise<KnoxDecision | null>;
+  bumpSeenCount(projectKey: string, id: string): Promise<void>;
   /** Current Knox decisions that carry a Jira issue key (cross-project). */
   listIssueLinkedDecisions(): Promise<KnoxDecision[]>;
   markSuperseded(projectKey: string, id: string): Promise<void>;
@@ -170,6 +257,11 @@ export interface StoragePort {
   saveRelation(relation: DecisionRelation): Promise<void>;
   listRelations(projectKey: string): Promise<DecisionRelation[]>;
 
+  startSession(session: KnoxSession): Promise<void>;
+  findOpenSession(projectKey: string, actor: string): Promise<KnoxSession | null>;
+  endSession(projectKey: string, sessionId: string, endedAt: string): Promise<KnoxSession | null>;
+  listRecentSessions(projectKey: string, limit?: number): Promise<KnoxSession[]>;
+
   upsertRosterMember(member: RosterMember): Promise<void>;
   removeRosterMember(projectKey: string, accountId: string): Promise<void>;
   listRosterMembers(projectKey: string): Promise<RosterMember[]>;
@@ -181,6 +273,7 @@ export interface StoragePort {
 export interface JiraPort {
   searchAssignableUsers(projectKey: string, query: string): Promise<JiraUserSummary[]>;
   getProjectDetails(projectKey: string): Promise<JiraProjectSummary>;
+  countUserOpenIssues(projectKey: string, accountId: string): Promise<number>;
   createAndAssignIssue(input: CreateJiraIssueInput): Promise<CreatedJiraIssue>;
   addIssueComment(
     issueKey: string,
@@ -200,4 +293,3 @@ export interface JiraPort {
 export interface ConfluencePort {
   getPage(pageId: string): Promise<ConfluencePageSummary>;
 }
-

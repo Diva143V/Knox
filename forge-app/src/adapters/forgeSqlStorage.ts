@@ -1,13 +1,19 @@
 import { migrationRunner, sql } from '@forge/sql';
+import { buildStatusReport, filterAndPaginateDecisions } from '../domain/queryFilter';
 import type {
   DecisionFilter,
   DecisionKind,
   DecisionRelation,
+  DecisionSignificance,
   KnoxDecision,
+  KnoxSession,
+  QueryActionsResult,
   RelationType,
   RosterMember,
   RosterRole,
+  StatusReport,
   StoragePort,
+  UpdateDecisionInput,
 } from '../domain/types';
 
 interface DecisionRow {
@@ -21,6 +27,17 @@ interface DecisionRow {
   rejected_alternatives_json: string;
   files_json: string;
   tags_json: string;
+  symbols_json?: string | null;
+  context_summary?: string | null;
+  significance?: string | null;
+  confidence?: number | null;
+  commit_sha?: string | null;
+  session_id?: string | null;
+  seen_count?: number | null;
+  dedupe_key?: string | null;
+  waived_by?: string | null;
+  waive_reason?: string | null;
+  waived_issue_key?: string | null;
   is_current: number;
   is_resolved: number;
   resolution_note: string | null;
@@ -34,6 +51,16 @@ interface RelationRow {
   source_id: string;
   target_id: string;
   relation_type: string;
+}
+
+interface SessionRow {
+  id: string;
+  project_key: string;
+  actor: string;
+  task: string | null;
+  started_at: string;
+  ended_at: string | null;
+  is_open: number;
 }
 
 interface RosterRow {
@@ -64,12 +91,16 @@ export class ForgeSqlStorageAdapter implements StoragePort {
   }
 
   async saveDecision(decision: KnoxDecision): Promise<void> {
+    await this.ensureReady();
     const query = `
       INSERT INTO knox_decisions (
         id, project_key, issue_key, actor, kind, summary, rationale,
         rejected_alternatives_json, files_json, tags_json,
+        symbols_json, context_summary, significance, confidence,
+        commit_sha, session_id, seen_count, dedupe_key,
+        waived_by, waive_reason, waived_issue_key,
         is_current, is_resolved, resolution_note, confluence_page_id, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON DUPLICATE KEY UPDATE
         issue_key = VALUES(issue_key),
         summary = VALUES(summary),
@@ -77,6 +108,17 @@ export class ForgeSqlStorageAdapter implements StoragePort {
         rejected_alternatives_json = VALUES(rejected_alternatives_json),
         files_json = VALUES(files_json),
         tags_json = VALUES(tags_json),
+        symbols_json = VALUES(symbols_json),
+        context_summary = VALUES(context_summary),
+        significance = VALUES(significance),
+        confidence = VALUES(confidence),
+        commit_sha = VALUES(commit_sha),
+        session_id = VALUES(session_id),
+        seen_count = VALUES(seen_count),
+        dedupe_key = VALUES(dedupe_key),
+        waived_by = VALUES(waived_by),
+        waive_reason = VALUES(waive_reason),
+        waived_issue_key = VALUES(waived_issue_key),
         is_current = VALUES(is_current),
         is_resolved = VALUES(is_resolved),
         resolution_note = VALUES(resolution_note),
@@ -96,6 +138,17 @@ export class ForgeSqlStorageAdapter implements StoragePort {
         JSON.stringify(decision.rejectedAlternatives),
         JSON.stringify(decision.files),
         JSON.stringify(decision.tags),
+        JSON.stringify(decision.symbols ?? []),
+        decision.contextSummary ?? null,
+        decision.significance ?? 'major',
+        decision.confidence ?? null,
+        decision.commitSha ?? null,
+        decision.sessionId ?? null,
+        decision.seenCount ?? 1,
+        decision.dedupeKey ?? null,
+        decision.waivedBy ?? null,
+        decision.waiveReason ?? null,
+        decision.waivedIssueKey ?? null,
         decision.isCurrent ? 1 : 0,
         decision.isResolved ? 1 : 0,
         decision.resolutionNote,
@@ -106,6 +159,7 @@ export class ForgeSqlStorageAdapter implements StoragePort {
   }
 
   async getDecision(projectKey: string, id: string): Promise<KnoxDecision | null> {
+    await this.ensureReady();
     const result = await sql
       .prepare<DecisionRow>(
         'SELECT * FROM knox_decisions WHERE project_key = ? AND id = ? LIMIT 1',
@@ -117,20 +171,47 @@ export class ForgeSqlStorageAdapter implements StoragePort {
     return row ? mapDecisionRow(row) : null;
   }
 
-  async listIssueLinkedDecisions(): Promise<KnoxDecision[]> {
-    await this.ensureReady();
-    const result = await sql
-      .prepare<DecisionRow>(
-        `SELECT * FROM knox_decisions
-         WHERE issue_key IS NOT NULL AND issue_key != '' AND is_current = 1
-         ORDER BY created_at DESC`,
-      )
-      .execute();
+  async updateDecision(input: UpdateDecisionInput): Promise<KnoxDecision | null> {
+    const existing = await this.getDecision(input.projectKey, input.id);
+    if (!existing) return null;
 
-    return result.rows.map(mapDecisionRow);
+    const updated: KnoxDecision = {
+      ...existing,
+      summary: input.summary !== undefined ? input.summary : existing.summary,
+      kind: input.kind !== undefined ? input.kind : existing.kind,
+      rationale: input.rationale !== undefined ? input.rationale : existing.rationale,
+      rejectedAlternatives:
+        input.rejectedAlternatives !== undefined
+          ? input.rejectedAlternatives
+          : existing.rejectedAlternatives,
+      files: input.files !== undefined ? input.files : existing.files,
+      tags: input.tags !== undefined ? input.tags : existing.tags,
+      symbols: input.symbols !== undefined ? input.symbols : existing.symbols,
+      contextSummary:
+        input.contextSummary !== undefined ? input.contextSummary : existing.contextSummary,
+      significance:
+        input.significance !== undefined ? input.significance : existing.significance,
+      isResolved:
+        input.isResolved !== undefined ? input.isResolved : existing.isResolved,
+      resolutionNote:
+        input.resolutionNote !== undefined ? input.resolutionNote : existing.resolutionNote,
+      waivedBy: input.waivedBy !== undefined ? input.waivedBy : existing.waivedBy,
+      waiveReason:
+        input.waiveReason !== undefined ? input.waiveReason : existing.waiveReason,
+      waivedIssueKey:
+        input.waivedIssueKey !== undefined ? input.waivedIssueKey : existing.waivedIssueKey,
+    };
+
+    await this.saveDecision(updated);
+    return updated;
   }
 
   async listDecisions(filter: DecisionFilter): Promise<KnoxDecision[]> {
+    const result = await this.queryActions(filter);
+    return result.items;
+  }
+
+  async queryActions(filter: DecisionFilter): Promise<QueryActionsResult> {
     await this.ensureReady();
     const clauses: string[] = ['project_key = ?'];
     const params: Array<string | number> = [filter.projectKey];
@@ -152,24 +233,86 @@ export class ForgeSqlStorageAdapter implements StoragePort {
       clauses.push('is_resolved = ?');
       params.push(filter.isResolved ? 1 : 0);
     }
+    if (filter.since) {
+      clauses.push('created_at >= ?');
+      params.push(filter.since);
+    }
+
+    const needsInMemoryFilter = Boolean(
+      filter.text ||
+        filter.file ||
+        filter.actor ||
+        filter.significance ||
+        (filter.symbols && filter.symbols.length > 0) ||
+        (filter.tags && filter.tags.length > 0) ||
+        filter.cursor,
+    );
 
     // Forge SQL rejects bound LIMIT placeholders (ER_WRONG_ARGUMENTS).
     let limitClause = '';
-    if (filter.limit !== undefined && Number.isFinite(filter.limit)) {
+    if (!needsInMemoryFilter && filter.limit !== undefined && Number.isFinite(filter.limit)) {
       const safeLimit = Math.floor(Math.max(1, Math.min(200, filter.limit)));
       limitClause = ` LIMIT ${safeLimit}`;
     }
-    const query = `SELECT * FROM knox_decisions WHERE ${clauses.join(' AND ')} ORDER BY created_at DESC${limitClause}`;
 
+    const query = `SELECT * FROM knox_decisions WHERE ${clauses.join(' AND ')} ORDER BY created_at DESC${limitClause}`;
     const result = await sql
       .prepare<DecisionRow>(query)
       .bindParams(...params)
+      .execute();
+
+    const mapped = result.rows.map(mapDecisionRow);
+    return filterAndPaginateDecisions(mapped, filter);
+  }
+
+  async getStatusReport(projectKey: string): Promise<StatusReport> {
+    const [decisions, sessions, roster] = await Promise.all([
+      this.listDecisions({ projectKey }),
+      this.listRecentSessions(projectKey, 100),
+      this.listRosterMembers(projectKey),
+    ]);
+    return buildStatusReport(projectKey, decisions, sessions, roster.length);
+  }
+
+  async findDedupeCandidate(
+    projectKey: string,
+    dedupeKey: string,
+  ): Promise<KnoxDecision | null> {
+    await this.ensureReady();
+    const result = await sql
+      .prepare<DecisionRow>(
+        'SELECT * FROM knox_decisions WHERE project_key = ? AND is_current = 1 AND dedupe_key = ? LIMIT 1',
+      )
+      .bindParams(projectKey, dedupeKey)
+      .execute();
+
+    const row = result.rows[0];
+    return row ? mapDecisionRow(row) : null;
+  }
+
+  async bumpSeenCount(projectKey: string, id: string): Promise<void> {
+    await this.ensureReady();
+    await sql
+      .prepare(
+        'UPDATE knox_decisions SET seen_count = COALESCE(seen_count, 1) + 1 WHERE project_key = ? AND id = ?',
+      )
+      .bindParams(projectKey, id)
+      .execute();
+  }
+
+  async listIssueLinkedDecisions(): Promise<KnoxDecision[]> {
+    await this.ensureReady();
+    const result = await sql
+      .prepare<DecisionRow>(
+        "SELECT * FROM knox_decisions WHERE issue_key IS NOT NULL AND issue_key != '' AND is_current = 1 ORDER BY created_at DESC",
+      )
       .execute();
 
     return result.rows.map(mapDecisionRow);
   }
 
   async markSuperseded(projectKey: string, id: string): Promise<void> {
+    await this.ensureReady();
     await sql
       .prepare('UPDATE knox_decisions SET is_current = 0 WHERE project_key = ? AND id = ?')
       .bindParams(projectKey, id)
@@ -177,6 +320,7 @@ export class ForgeSqlStorageAdapter implements StoragePort {
   }
 
   async deleteDecision(projectKey: string, id: string): Promise<void> {
+    await this.ensureReady();
     await sql
       .prepare(
         'DELETE FROM knox_relations WHERE project_key = ? AND (source_id = ? OR target_id = ?)',
@@ -194,6 +338,7 @@ export class ForgeSqlStorageAdapter implements StoragePort {
     id: string,
     resolutionNote: string,
   ): Promise<KnoxDecision | null> {
+    await this.ensureReady();
     await sql
       .prepare(
         "UPDATE knox_decisions SET is_resolved = 1, resolution_note = ? WHERE project_key = ? AND id = ? AND kind = 'doubt'",
@@ -210,6 +355,7 @@ export class ForgeSqlStorageAdapter implements StoragePort {
     id: string,
     issueKey: string,
   ): Promise<void> {
+    await this.ensureReady();
     await sql
       .prepare('UPDATE knox_decisions SET issue_key = ? WHERE project_key = ? AND id = ?')
       .bindParams(issueKey, projectKey, id)
@@ -217,6 +363,7 @@ export class ForgeSqlStorageAdapter implements StoragePort {
   }
 
   async saveRelation(relation: DecisionRelation): Promise<void> {
+    await this.ensureReady();
     const [source, target] = await Promise.all([
       this.getDecision(relation.projectKey, relation.sourceId),
       this.getDecision(relation.projectKey, relation.targetId),
@@ -242,6 +389,7 @@ export class ForgeSqlStorageAdapter implements StoragePort {
   }
 
   async listRelations(projectKey: string): Promise<DecisionRelation[]> {
+    await this.ensureReady();
     const result = await sql
       .prepare<RelationRow>(
         'SELECT id, project_key, source_id, target_id, relation_type FROM knox_relations WHERE project_key = ?',
@@ -258,7 +406,76 @@ export class ForgeSqlStorageAdapter implements StoragePort {
     }));
   }
 
+  async startSession(session: KnoxSession): Promise<void> {
+    await this.ensureReady();
+    await sql
+      .prepare(
+        'INSERT INTO knox_sessions (id, project_key, actor, task, started_at, ended_at, is_open) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      )
+      .bindParams(
+        session.id,
+        session.projectKey,
+        session.actor,
+        session.task,
+        session.startedAt,
+        session.endedAt,
+        session.isOpen ? 1 : 0,
+      )
+      .execute();
+  }
+
+  async findOpenSession(projectKey: string, actor: string): Promise<KnoxSession | null> {
+    await this.ensureReady();
+    const result = await sql
+      .prepare<SessionRow>(
+        'SELECT id, project_key, actor, task, started_at, ended_at, is_open FROM knox_sessions WHERE project_key = ? AND actor = ? AND is_open = 1 ORDER BY started_at DESC LIMIT 1',
+      )
+      .bindParams(projectKey, actor)
+      .execute();
+
+    const row = result.rows[0];
+    return row ? mapSessionRow(row) : null;
+  }
+
+  async endSession(
+    projectKey: string,
+    sessionId: string,
+    endedAt: string,
+  ): Promise<KnoxSession | null> {
+    await this.ensureReady();
+    await sql
+      .prepare(
+        'UPDATE knox_sessions SET is_open = 0, ended_at = ? WHERE project_key = ? AND id = ?',
+      )
+      .bindParams(endedAt, projectKey, sessionId)
+      .execute();
+
+    const result = await sql
+      .prepare<SessionRow>(
+        'SELECT id, project_key, actor, task, started_at, ended_at, is_open FROM knox_sessions WHERE project_key = ? AND id = ? LIMIT 1',
+      )
+      .bindParams(projectKey, sessionId)
+      .execute();
+
+    const row = result.rows[0];
+    return row ? mapSessionRow(row) : null;
+  }
+
+  async listRecentSessions(projectKey: string, limit = 20): Promise<KnoxSession[]> {
+    await this.ensureReady();
+    const safeLimit = Math.floor(Math.max(1, Math.min(200, limit)));
+    const result = await sql
+      .prepare<SessionRow>(
+        `SELECT id, project_key, actor, task, started_at, ended_at, is_open FROM knox_sessions WHERE project_key = ? ORDER BY started_at DESC LIMIT ${safeLimit}`,
+      )
+      .bindParams(projectKey)
+      .execute();
+
+    return result.rows.map(mapSessionRow);
+  }
+
   async upsertRosterMember(member: RosterMember): Promise<void> {
+    await this.ensureReady();
     const query = `
       INSERT INTO knox_roster (
         project_key, account_id, display_name, avatar_url, role, owned_paths_json, added_at
@@ -285,6 +502,7 @@ export class ForgeSqlStorageAdapter implements StoragePort {
   }
 
   async removeRosterMember(projectKey: string, accountId: string): Promise<void> {
+    await this.ensureReady();
     await sql
       .prepare('DELETE FROM knox_roster WHERE project_key = ? AND account_id = ?')
       .bindParams(projectKey, accountId)
@@ -292,6 +510,7 @@ export class ForgeSqlStorageAdapter implements StoragePort {
   }
 
   async listRosterMembers(projectKey: string): Promise<RosterMember[]> {
+    await this.ensureReady();
     const result = await sql
       .prepare<RosterRow>(
         'SELECT project_key, account_id, display_name, avatar_url, role, owned_paths_json, added_at FROM knox_roster WHERE project_key = ? ORDER BY display_name ASC',
@@ -356,6 +575,62 @@ async function runMigrations(): Promise<void> {
         PRIMARY KEY (project_key, account_id)
       )`,
     )
+    .enqueue(
+      'v004_v2_symbols',
+      `ALTER TABLE knox_decisions ADD COLUMN IF NOT EXISTS symbols_json TEXT NULL`,
+    )
+    .enqueue(
+      'v004_v2_context_summary',
+      `ALTER TABLE knox_decisions ADD COLUMN IF NOT EXISTS context_summary TEXT NULL`,
+    )
+    .enqueue(
+      'v004_v2_significance',
+      `ALTER TABLE knox_decisions ADD COLUMN IF NOT EXISTS significance VARCHAR(16) NULL`,
+    )
+    .enqueue(
+      'v004_v2_confidence',
+      `ALTER TABLE knox_decisions ADD COLUMN IF NOT EXISTS confidence DOUBLE NULL`,
+    )
+    .enqueue(
+      'v004_v2_commit_sha',
+      `ALTER TABLE knox_decisions ADD COLUMN IF NOT EXISTS commit_sha VARCHAR(64) NULL`,
+    )
+    .enqueue(
+      'v004_v2_session_id',
+      `ALTER TABLE knox_decisions ADD COLUMN IF NOT EXISTS session_id VARCHAR(64) NULL`,
+    )
+    .enqueue(
+      'v004_v2_seen_count',
+      `ALTER TABLE knox_decisions ADD COLUMN IF NOT EXISTS seen_count INT NULL`,
+    )
+    .enqueue(
+      'v004_v2_dedupe_key',
+      `ALTER TABLE knox_decisions ADD COLUMN IF NOT EXISTS dedupe_key VARCHAR(128) NULL`,
+    )
+    .enqueue(
+      'v004_v2_waived_by',
+      `ALTER TABLE knox_decisions ADD COLUMN IF NOT EXISTS waived_by VARCHAR(128) NULL`,
+    )
+    .enqueue(
+      'v004_v2_waive_reason',
+      `ALTER TABLE knox_decisions ADD COLUMN IF NOT EXISTS waive_reason TEXT NULL`,
+    )
+    .enqueue(
+      'v004_v2_waived_issue_key',
+      `ALTER TABLE knox_decisions ADD COLUMN IF NOT EXISTS waived_issue_key VARCHAR(32) NULL`,
+    )
+    .enqueue(
+      'v005_sessions',
+      `CREATE TABLE IF NOT EXISTS knox_sessions (
+        id VARCHAR(64) PRIMARY KEY,
+        project_key VARCHAR(32) NOT NULL,
+        actor VARCHAR(128) NOT NULL,
+        task VARCHAR(500) NULL,
+        started_at VARCHAR(40) NOT NULL,
+        ended_at VARCHAR(40) NULL,
+        is_open TINYINT(1) NOT NULL DEFAULT 1
+      )`,
+    )
     .run();
 }
 
@@ -371,11 +646,34 @@ function mapDecisionRow(row: DecisionRow): KnoxDecision {
     rejectedAlternatives: parseJsonArray(row.rejected_alternatives_json),
     files: parseJsonArray(row.files_json),
     tags: parseJsonArray(row.tags_json),
+    symbols: row.symbols_json ? parseJsonArray(row.symbols_json) : [],
+    contextSummary: row.context_summary ?? null,
+    significance: (row.significance as DecisionSignificance | null) ?? 'major',
+    confidence: row.confidence ?? null,
+    commitSha: row.commit_sha ?? null,
+    sessionId: row.session_id ?? null,
+    seenCount: row.seen_count ?? 1,
+    dedupeKey: row.dedupe_key ?? null,
+    waivedBy: row.waived_by ?? null,
+    waiveReason: row.waive_reason ?? null,
+    waivedIssueKey: row.waived_issue_key ?? null,
     isCurrent: Boolean(row.is_current),
     isResolved: Boolean(row.is_resolved),
     resolutionNote: row.resolution_note,
     confluencePageId: row.confluence_page_id,
     createdAt: row.created_at,
+  };
+}
+
+function mapSessionRow(row: SessionRow): KnoxSession {
+  return {
+    id: row.id,
+    projectKey: row.project_key,
+    actor: row.actor,
+    task: row.task,
+    startedAt: row.started_at,
+    endedAt: row.ended_at,
+    isOpen: Boolean(row.is_open),
   };
 }
 

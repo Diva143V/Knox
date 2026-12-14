@@ -62,7 +62,8 @@ export class RosterEngine {
 
   /**
    * Selects the best Roster assignee for a set of files and decision kind,
-   * weighting owned path matches first and role affinity second.
+   * weighting owned path matches first, role affinity second, and skipping
+   * overloaded primary owners (>= 5 open Jira issues) when a backup exists.
    */
   async resolveBestAssignee(
     projectKey: string,
@@ -80,20 +81,37 @@ export class RosterEngine {
           ? 'guardrail_owner'
           : 'reviewer';
 
-    let best: { member: RosterMember; score: number } | null = null;
-    for (const member of members) {
-      let score = member.role === preferredRole ? 5 : 1;
-      for (const file of files) {
-        if (member.ownedPaths.some((pattern) => matchesPathPrefix(file, pattern))) {
-          score += 10;
+    const ranked = members
+      .map((member) => {
+        let score = member.role === preferredRole ? 5 : 1;
+        for (const file of files) {
+          if (member.ownedPaths.some((pattern) => matchesPathPrefix(file, pattern))) {
+            score += 10;
+          }
         }
-      }
-      if (!best || score > best.score) {
-        best = { member, score };
-      }
+        return { member, score };
+      })
+      .sort((a, b) => b.score - a.score);
+
+    const topCandidates = ranked.slice(0, 3);
+    const loads = await Promise.all(
+      topCandidates.map(async ({ member, score }) => ({
+        member,
+        score,
+        openIssues: await this.jira.countUserOpenIssues(projectKey, member.accountId),
+      })),
+    );
+
+    const primary = loads[0];
+    if (!primary) return null;
+    if (primary.openIssues >= 5) {
+      const backup = loads
+        .slice(1)
+        .find((candidate) => candidate.openIssues < primary.openIssues);
+      if (backup) return backup.member;
     }
 
-    return best?.member ?? null;
+    return primary.member;
   }
 
   async suggestAssigneeForDecision(

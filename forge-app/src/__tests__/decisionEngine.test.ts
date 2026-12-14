@@ -220,4 +220,30 @@ describe('DecisionEngine & GuardrailMatcher', () => {
     await storage.deleteDecision('KNOX', child.id);
     expect(await storage.listRelations('KNOX')).toHaveLength(0);
   });
+
+  it('supports guardrail waivers, framework packs, and git diff checks', async () => {
+    const storage = new InMemoryStorageAdapter();
+    const engine = new DecisionEngine(storage);
+    const matcher = new GuardrailMatcher(storage);
+
+    const pack = await matcher.applyFrameworkPack('KNOX', 'atlassian-forge', 'architect', engine);
+    expect(pack.length).toBe(2);
+
+    const diff = [
+      'diff --git a/src/adapters/forgeJiraAdapter.ts b/src/adapters/forgeJiraAdapter.ts',
+      '+++ b/src/adapters/forgeJiraAdapter.ts',
+      '+  await api.asApp().requestJira(...);',
+    ].join('\n');
+
+    const blocked = await matcher.checkDiff('KNOX', diff, 'abc1234', 'KNOX-9');
+    expect(blocked.passed).toBe(false);
+    expect(blocked.parsedFiles).toContain('src/adapters/forgeJiraAdapter.ts');
+
+    const guardrailId = blocked.findings[0].decision.id;
+    await matcher.waiveGuardrail('KNOX', guardrailId, 'sec-lead', 'Approved migration', 'KNOX-9');
+
+    const waived = await matcher.checkDiff('KNOX', diff, 'abc1234', 'KNOX-9');
+    expect(waived.passed).toBe(true);
+    expect(waived.findings[0].waived).toBe(true);
+  });
 });

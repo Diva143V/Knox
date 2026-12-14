@@ -91,6 +91,22 @@ export class ForgeJiraAdapter implements JiraPort {
     };
   }
 
+  async countUserOpenIssues(projectKey: string, accountId: string): Promise<number> {
+    try {
+      const safeProject = projectKey.replace(/"/g, '');
+      const safeAccount = accountId.replace(/"/g, '');
+      const jql = `project = "${safeProject}" AND assignee = "${safeAccount}" AND resolution = Unresolved`;
+      const result = await this.requestJiraJson<{ count?: number }>(
+        'Jira workload count failed',
+        route`/rest/api/3/search/approximate-count`,
+        { method: 'POST', body: { jql } },
+      );
+      return typeof result.count === 'number' ? result.count : 0;
+    } catch {
+      return 0;
+    }
+  }
+
   async createAndAssignIssue(
     input: CreateJiraIssueInput,
   ): Promise<CreatedJiraIssue> {

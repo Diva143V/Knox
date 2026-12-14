@@ -1,3 +1,4 @@
+import { buildStatusReport, filterAndPaginateDecisions } from '../domain/queryFilter';
 import type {
   ConfluencePageSummary,
   ConfluencePort,
@@ -9,8 +10,12 @@ import type {
   JiraProjectSummary,
   JiraUserSummary,
   KnoxDecision,
+  KnoxSession,
+  QueryActionsResult,
   RosterMember,
+  StatusReport,
   StoragePort,
+  UpdateDecisionInput,
 } from '../domain/types';
 
 /**
@@ -19,6 +24,7 @@ import type {
 export class InMemoryStorageAdapter implements StoragePort {
   private decisions = new Map<string, KnoxDecision>();
   private relations: DecisionRelation[] = [];
+  private sessions = new Map<string, KnoxSession>();
   private roster = new Map<string, RosterMember>();
 
   private key(projectKey: string, id: string): string {
@@ -33,6 +39,9 @@ export class InMemoryStorageAdapter implements StoragePort {
       rejectedAlternatives: [...decision.rejectedAlternatives],
       files: [...decision.files],
       tags: [...decision.tags],
+      symbols: [...(decision.symbols ?? [])],
+      significance: decision.significance ?? 'major',
+      seenCount: decision.seenCount ?? 1,
     });
   }
 
@@ -41,31 +50,83 @@ export class InMemoryStorageAdapter implements StoragePort {
     return found ? { ...found } : null;
   }
 
-  async listIssueLinkedDecisions(): Promise<KnoxDecision[]> {
-    return Array.from(this.decisions.values())
-      .filter((d) => d.isCurrent && d.issueKey)
-      .map((d) => ({
-        ...d,
-        rejectedAlternatives: [...d.rejectedAlternatives],
-        files: [...d.files],
-        tags: [...d.tags],
-      }));
+  async updateDecision(input: UpdateDecisionInput): Promise<KnoxDecision | null> {
+    const existing = this.decisions.get(this.key(input.projectKey, input.id));
+    if (!existing) return null;
+    const updated: KnoxDecision = {
+      ...existing,
+      summary: input.summary !== undefined ? input.summary : existing.summary,
+      kind: input.kind !== undefined ? input.kind : existing.kind,
+      rationale: input.rationale !== undefined ? input.rationale : existing.rationale,
+      rejectedAlternatives:
+        input.rejectedAlternatives !== undefined
+          ? [...input.rejectedAlternatives]
+          : existing.rejectedAlternatives,
+      files: input.files !== undefined ? [...input.files] : existing.files,
+      tags: input.tags !== undefined ? [...input.tags] : existing.tags,
+      symbols: input.symbols !== undefined ? [...input.symbols] : existing.symbols,
+      contextSummary:
+        input.contextSummary !== undefined ? input.contextSummary : existing.contextSummary,
+      significance:
+        input.significance !== undefined ? input.significance : existing.significance,
+      isResolved:
+        input.isResolved !== undefined ? input.isResolved : existing.isResolved,
+      resolutionNote:
+        input.resolutionNote !== undefined ? input.resolutionNote : existing.resolutionNote,
+      waivedBy: input.waivedBy !== undefined ? input.waivedBy : existing.waivedBy,
+      waiveReason:
+        input.waiveReason !== undefined ? input.waiveReason : existing.waiveReason,
+      waivedIssueKey:
+        input.waivedIssueKey !== undefined ? input.waivedIssueKey : existing.waivedIssueKey,
+    };
+    this.decisions.set(this.key(input.projectKey, input.id), updated);
+    return { ...updated };
   }
 
   async listDecisions(filter: DecisionFilter): Promise<KnoxDecision[]> {
-    const matches = Array.from(this.decisions.values()).filter((d) => {
-      if (d.projectKey !== filter.projectKey) return false;
-      if (filter.issueKey && d.issueKey !== filter.issueKey) return false;
-      if (filter.kind && d.kind !== filter.kind) return false;
-      if (filter.currentOnly && !d.isCurrent) return false;
-      if (filter.unresolvedOnly && d.isResolved) return false;
-      if (filter.isResolved !== undefined && d.isResolved !== filter.isResolved) {
-        return false;
-      }
-      return true;
-    });
-    matches.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-    return filter.limit ? matches.slice(0, filter.limit) : matches;
+    return filterAndPaginateDecisions(Array.from(this.decisions.values()), filter).items;
+  }
+
+  async queryActions(filter: DecisionFilter): Promise<QueryActionsResult> {
+    return filterAndPaginateDecisions(Array.from(this.decisions.values()), filter);
+  }
+
+  async getStatusReport(projectKey: string): Promise<StatusReport> {
+    const projectDecisions = Array.from(this.decisions.values()).filter(
+      (d) => d.projectKey === projectKey,
+    );
+    const projectSessions = Array.from(this.sessions.values()).filter(
+      (s) => s.projectKey === projectKey,
+    );
+    const rosterCount = (await this.listRosterMembers(projectKey)).length;
+    return buildStatusReport(projectKey, projectDecisions, projectSessions, rosterCount);
+  }
+
+  async findDedupeCandidate(
+    projectKey: string,
+    dedupeKey: string,
+  ): Promise<KnoxDecision | null> {
+    const found = Array.from(this.decisions.values()).find(
+      (d) => d.projectKey === projectKey && d.isCurrent && d.dedupeKey === dedupeKey,
+    );
+    return found ? { ...found } : null;
+  }
+
+  async bumpSeenCount(projectKey: string, id: string): Promise<void> {
+    const existing = this.decisions.get(this.key(projectKey, id));
+    if (existing) {
+      this.decisions.set(this.key(projectKey, id), {
+        ...existing,
+        seenCount: (existing.seenCount ?? 1) + 1,
+      });
+    }
+  }
+
+  async listIssueLinkedDecisions(): Promise<KnoxDecision[]> {
+    return Array.from(this.decisions.values())
+      .filter((d) => Boolean(d.issueKey && d.issueKey.trim()) && d.isCurrent)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .map((d) => ({ ...d }));
   }
 
   async markSuperseded(projectKey: string, id: string): Promise<void> {
@@ -119,6 +180,37 @@ export class InMemoryStorageAdapter implements StoragePort {
       .map((r) => ({ ...r }));
   }
 
+  async startSession(session: KnoxSession): Promise<void> {
+    this.sessions.set(this.key(session.projectKey, session.id), { ...session });
+  }
+
+  async findOpenSession(projectKey: string, actor: string): Promise<KnoxSession | null> {
+    const found = Array.from(this.sessions.values()).find(
+      (s) => s.projectKey === projectKey && s.actor === actor && s.isOpen,
+    );
+    return found ? { ...found } : null;
+  }
+
+  async endSession(
+    projectKey: string,
+    sessionId: string,
+    endedAt: string,
+  ): Promise<KnoxSession | null> {
+    const existing = this.sessions.get(this.key(projectKey, sessionId));
+    if (!existing) return null;
+    const closed: KnoxSession = { ...existing, endedAt, isOpen: false };
+    this.sessions.set(this.key(projectKey, sessionId), closed);
+    return { ...closed };
+  }
+
+  async listRecentSessions(projectKey: string, limit = 20): Promise<KnoxSession[]> {
+    return Array.from(this.sessions.values())
+      .filter((s) => s.projectKey === projectKey)
+      .sort((a, b) => b.startedAt.localeCompare(a.startedAt))
+      .slice(0, limit)
+      .map((s) => ({ ...s }));
+  }
+
   async upsertRosterMember(member: RosterMember): Promise<void> {
     this.roster.set(this.key(member.projectKey, member.accountId), {
       ...member,
@@ -142,8 +234,9 @@ export class InMemoryStorageAdapter implements StoragePort {
  */
 export class FakeJiraAdapter implements JiraPort {
   public assignableUsers: JiraUserSummary[] = [];
+  public openIssueCounts = new Map<string, number>();
   public createdIssues: Array<{ input: CreateJiraIssueInput; result: CreatedJiraIssue }> = [];
-  public comments: Array<{ issueKey: string; bodyText: string }> = [];
+  public comments: Array<{ issueKey: string; bodyText: string; asApp?: boolean }> = [];
   private nextIssueNum = 101;
 
   async searchAssignableUsers(
@@ -165,6 +258,10 @@ export class FakeJiraAdapter implements JiraPort {
     };
   }
 
+  async countUserOpenIssues(_projectKey: string, accountId: string): Promise<number> {
+    return this.openIssueCounts.get(accountId) ?? 0;
+  }
+
   async createAndAssignIssue(
     input: CreateJiraIssueInput,
   ): Promise<CreatedJiraIssue> {
@@ -180,11 +277,19 @@ export class FakeJiraAdapter implements JiraPort {
     return result;
   }
 
-  async addIssueComment(issueKey: string, bodyText: string): Promise<void> {
-    this.comments.push({ issueKey, bodyText });
+  async addIssueComment(
+    issueKey: string,
+    bodyText: string,
+    options?: { asApp?: boolean },
+  ): Promise<void> {
+    this.comments.push({ issueKey, bodyText, asApp: options?.asApp });
   }
 
-  async issueCommentExists(issueKey: string, needle: string): Promise<boolean> {
+  async issueCommentExists(
+    issueKey: string,
+    needle: string,
+    _options?: { asApp?: boolean },
+  ): Promise<boolean> {
     return this.comments.some(
       (c) => c.issueKey === issueKey && c.bodyText.includes(needle),
     );

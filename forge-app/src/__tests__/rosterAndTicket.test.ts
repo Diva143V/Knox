@@ -89,4 +89,34 @@ describe('RosterEngine & Jira ticket creation', () => {
     const updated = await storage.getDecision('KNOX', doubt.id);
     expect(updated?.issueKey).toBe('KNOX-101');
   });
+
+  it('skips overloaded primary owner in favor of backup Roster owner', async () => {
+    const storage = new InMemoryStorageAdapter();
+    const jira = new FakeJiraAdapter();
+    jira.openIssueCounts.set('acc-busy', 7);
+    jira.openIssueCounts.set('acc-free', 1);
+
+    const roster = new RosterEngine(storage, jira);
+    await roster.addMember({
+      projectKey: 'KNOX',
+      accountId: 'acc-busy',
+      displayName: 'Busy Owner',
+      role: 'guardrail_owner',
+      ownedPaths: ['src/adapters/'],
+    });
+    await roster.addMember({
+      projectKey: 'KNOX',
+      accountId: 'acc-free',
+      displayName: 'Backup Owner',
+      role: 'reviewer',
+      ownedPaths: ['src/adapters/'],
+    });
+
+    const selected = await roster.resolveBestAssignee(
+      'KNOX',
+      ['src/adapters/forgeSqlStorage.ts'],
+      'guardrail',
+    );
+    expect(selected?.accountId).toBe('acc-free');
+  });
 });

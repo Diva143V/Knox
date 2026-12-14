@@ -1,0 +1,29 @@
+import { describe, expect, it } from 'vitest';
+import { buildDecisionGraphLayout } from '../lib/graphLayout';
+import { DemoBridgeAdapter } from '../services/demoBridge';
+
+describe('Custom UI graphLayout & DemoBridgeAdapter (T-A10)', () => {
+  it('lays out decisions into topological layers in cards and cosmos modes', async () => {
+    const bridge = new DemoBridgeAdapter();
+    const { decisions, relations } = await bridge.loadProjectGraph();
+
+    const cards = buildDecisionGraphLayout(decisions, relations, {}, 'cards');
+    expect(cards.nodes).toHaveLength(3);
+    expect(cards.edges).toHaveLength(2);
+
+    const byId = new Map(cards.nodes.map((n) => [n.id, n]));
+    expect(byId.get('demo-2')!.position.y).toBeGreaterThan(
+      byId.get('demo-1')!.position.y,
+    );
+
+    const cosmos = buildDecisionGraphLayout(
+      decisions,
+      relations,
+      { search: 'asUser' },
+      'cosmos',
+    );
+    const cosmosById = new Map(cosmos.nodes.map((n) => [n.id, n]));
+    expect(cosmosById.get('demo-2')!.data.dimmed).toBe(false);
+    expect(cosmosById.get('demo-1')!.data.dimmed).toBe(true);
+  });
+});

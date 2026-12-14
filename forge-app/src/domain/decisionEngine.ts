@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { normalizeList, normalizePaths, tokenize } from './text';
 import type {
   AskResult,
@@ -9,6 +9,7 @@ import type {
   RecordDecisionInput,
   StoragePort,
   TraceResult,
+  UpdateDecisionInput,
 } from './types';
 
 export interface SeedDemoResult {
@@ -16,16 +17,95 @@ export interface SeedDemoResult {
   alreadySeeded: boolean;
 }
 
+/** Multi-factor relevance scoring shared by ContextEngine and DecisionEngine. */
+export function scoreDecisionRelevance(
+  decision: KnoxDecision,
+  options: {
+    files?: string[];
+    symbols?: string[];
+    query?: string;
+    anchorIds?: Set<string>;
+    nowMs?: number;
+  },
+): number {
+  let score = 0;
+  const targetFiles = normalizePaths(options.files);
+  for (const tf of targetFiles) {
+    if (decision.files.includes(tf)) score += 1.0;
+    else if (decision.files.some((df) => tf.startsWith(df) || df.startsWith(tf))) {
+      score += 0.4;
+    }
+  }
+
+  const decSymbols = new Set((decision.symbols ?? []).map((s) => s.toLowerCase()));
+  for (const sym of options.symbols ?? []) {
+    if (decSymbols.has(sym.toLowerCase())) score += 0.8;
+  }
+
+  const terms = tokenize(options.query ?? '');
+  if (terms.length > 0) {
+    const haystack = [
+      decision.summary,
+      decision.rationale ?? '',
+      decision.contextSummary ?? '',
+      decision.rejectedAlternatives.join(' '),
+      decision.files.join(' '),
+      decision.tags.join(' '),
+      (decision.symbols ?? []).join(' '),
+    ]
+      .join(' ')
+      .toLowerCase();
+
+    for (const term of terms) {
+      if (haystack.includes(term)) {
+        score += decision.summary.toLowerCase().includes(term) ? 0.45 : 0.15;
+      }
+    }
+  }
+
+  if (decision.kind === 'decide' || decision.kind === 'guardrail') score += 0.2;
+  if (decision.kind === 'doubt' && !decision.isResolved) score += 0.3;
+  if (decision.confidence !== null && decision.confidence !== undefined) {
+    score += Math.max(0, Math.min(1, decision.confidence)) * 0.1;
+  }
+  if (options.anchorIds?.has(decision.id)) score += 0.25;
+
+  const createdMs = Date.parse(decision.createdAt);
+  if (Number.isFinite(createdMs)) {
+    const ageDays = Math.max(0, ((options.nowMs ?? Date.now()) - createdMs) / 86_400_000);
+    score += Math.exp(-ageDays / 180) * 0.1;
+  }
+
+  return score;
+}
+
 /**
- * Deep module managing Knox decisions, doubts, supersession, causal lineage,
- * and grounded architectural Q&A behind a small StoragePort seam.
+ * Deep module managing Knox decisions, doubts, dedupe, supersession,
+ * contradiction detection, causal lineage, and grounded architectural Q&A.
  */
 export class DecisionEngine {
   constructor(private readonly storage: StoragePort) {}
 
-  /** Records a new decision or doubt, handling supersession and causal edge creation. */
+  /** Records a new decision or doubt, applying write-time dedupe, supersession, and causal edges. */
   async recordDecision(input: RecordDecisionInput): Promise<KnoxDecision> {
     await this.storage.ensureReady();
+
+    const normalizedFiles = normalizePaths(input.files);
+    const normalizedSummary = input.summary.trim();
+    const dedupeKey =
+      input.dedupeKey?.trim() ||
+      computeDedupeKey(input.projectKey, input.kind, normalizedSummary, normalizedFiles);
+
+    if (!input.supersedesId && !input.relatedToId) {
+      const duplicate = await this.storage.findDedupeCandidate(input.projectKey, dedupeKey);
+      if (duplicate) {
+        await this.storage.bumpSeenCount(input.projectKey, duplicate.id);
+        return {
+          ...duplicate,
+          seenCount: (duplicate.seenCount ?? 1) + 1,
+        };
+      }
+    }
 
     const now = new Date().toISOString();
     const decision: KnoxDecision = {
@@ -34,11 +114,22 @@ export class DecisionEngine {
       issueKey: input.issueKey ?? null,
       actor: input.actor.trim() || 'unknown',
       kind: input.kind,
-      summary: input.summary.trim(),
+      summary: normalizedSummary,
       rationale: input.rationale?.trim() || null,
       rejectedAlternatives: normalizeList(input.rejectedAlternatives),
-      files: normalizePaths(input.files),
+      files: normalizedFiles,
       tags: normalizeList(input.tags),
+      symbols: normalizeList(input.symbols),
+      contextSummary: input.contextSummary?.trim() || null,
+      significance: input.significance ?? 'major',
+      confidence: input.confidence ?? null,
+      commitSha: input.commitSha?.trim() || null,
+      sessionId: input.sessionId?.trim() || null,
+      seenCount: 1,
+      dedupeKey,
+      waivedBy: null,
+      waiveReason: null,
+      waivedIssueKey: null,
       isCurrent: true,
       isResolved: input.kind !== 'doubt',
       resolutionNote: null,
@@ -72,7 +163,35 @@ export class DecisionEngine {
       });
     }
 
+    if (decision.kind === 'decide' && decision.files.length > 0) {
+      await this.detectAndPersistContradictions(decision);
+    }
+
     return decision;
+  }
+
+  /** Updates mutable fields on an existing decision. */
+  async updateDecision(input: UpdateDecisionInput): Promise<KnoxDecision> {
+    await this.storage.ensureReady();
+    const updated = await this.storage.updateDecision({
+      ...input,
+      files: input.files ? normalizePaths(input.files) : undefined,
+      tags: input.tags ? normalizeList(input.tags) : undefined,
+      symbols: input.symbols ? normalizeList(input.symbols) : undefined,
+      rejectedAlternatives: input.rejectedAlternatives
+        ? normalizeList(input.rejectedAlternatives)
+        : undefined,
+    });
+    if (!updated) {
+      throw new Error(`Decision ${input.id} not found in project ${input.projectKey}`);
+    }
+    return updated;
+  }
+
+  /** Deletes a decision and its incident relations. */
+  async deleteDecision(projectKey: string, id: string): Promise<void> {
+    await this.storage.ensureReady();
+    await this.storage.deleteDecision(projectKey, id);
   }
 
   /** Marks an open doubt as resolved with an explanation note. */
@@ -136,7 +255,7 @@ export class DecisionEngine {
     return { root, ancestors, descendants, relations: relevantRelations };
   }
 
-  /** Answers a question grounded strictly in stored project decisions and rationale. */
+  /** Answers a question grounded in multi-factor ranked project decisions. */
   async askProjectMemory(projectKey: string, question: string): Promise<AskResult> {
     await this.storage.ensureReady();
     const decisions = await this.storage.listDecisions({
@@ -146,10 +265,14 @@ export class DecisionEngine {
 
     const terms = tokenize(question);
     const ranked = decisions
-      .map((decision) => ({
-        decision,
-        score: scoreRelevance(decision, terms),
-      }))
+      .map((decision) => {
+        const haystack = `${decision.summary} ${decision.rationale ?? ''} ${decision.rejectedAlternatives.join(' ')} ${decision.files.join(' ')} ${decision.tags.join(' ')}`.toLowerCase();
+        const hasTermMatch = terms.some((t) => haystack.includes(t));
+        return {
+          decision,
+          score: hasTermMatch ? scoreDecisionRelevance(decision, { query: question }) : 0,
+        };
+      })
       .filter((entry) => entry.score > 0)
       .sort((a, b) => b.score - a.score)
       .slice(0, 5)
@@ -217,6 +340,7 @@ export class DecisionEngine {
       rejectedAlternatives: ['Forge Remote external server', 'Store entire graph in single 240 KiB KVS blob'],
       files: ['forge-app/src/adapters/forgeSqlStorage.ts', 'forge-app/manifest.yml'],
       tags: ['architecture', 'forge-sql'],
+      symbols: ['ForgeSqlStorageAdapter'],
     });
 
     const d2 = await this.recordDecision({
@@ -228,6 +352,7 @@ export class DecisionEngine {
       rejectedAlternatives: ['Raw SQL outside storage', 'Inline sql.prepare calls in UI resolvers'],
       files: ['forge-app/src/adapters/forgeSqlStorage.ts', 'forge-app/src/domain/types.ts'],
       tags: ['guardrail', 'seams'],
+      symbols: ['StoragePort'],
       relatedToId: d1.id,
       relationType: 'implements',
     });
@@ -241,6 +366,7 @@ export class DecisionEngine {
       rejectedAlternatives: ['Use api.asApp() for user-triggered ticket creation'],
       files: ['forge-app/src/adapters/forgeJiraAdapter.ts'],
       tags: ['jira', 'security'],
+      symbols: ['ForgeJiraAdapter'],
       relatedToId: d1.id,
       relationType: 'depends_on',
     });
@@ -285,6 +411,46 @@ export class DecisionEngine {
 
     return { seededCount: 6, alreadySeeded: false };
   }
+
+  private async detectAndPersistContradictions(created: KnoxDecision): Promise<void> {
+    const existing = await this.storage.listDecisions({
+      projectKey: created.projectKey,
+      kind: 'decide',
+      currentOnly: true,
+    });
+    const newSummaryLower = created.summary.toLowerCase();
+
+    for (const prior of existing) {
+      if (prior.id === created.id) continue;
+      const sharesFile = prior.files.some((f) => created.files.includes(f));
+      if (!sharesFile) continue;
+
+      const hitsRejected = prior.rejectedAlternatives.some((alt) => {
+        const words = tokenize(alt, 3);
+        return words.length > 0 && words.filter((w) => newSummaryLower.includes(w)).length >= Math.min(2, words.length);
+      });
+
+      if (hitsRejected) {
+        await this.storage.saveRelation({
+          id: randomUUID(),
+          projectKey: created.projectKey,
+          sourceId: created.id,
+          targetId: prior.id,
+          relationType: 'contradicts',
+        });
+      }
+    }
+  }
+}
+
+function computeDedupeKey(
+  projectKey: string,
+  kind: string,
+  summary: string,
+  files: string[],
+): string {
+  const payload = `${projectKey}|${kind}|${summary.toLowerCase()}|${files.slice().sort().join(',')}`;
+  return createHash('sha256').update(payload).digest('hex').slice(0, 24);
 }
 
 function parseAdrSections(bodyText: string): {
@@ -305,26 +471,6 @@ function parseAdrSections(bodyText: string): {
     .filter(Boolean);
 
   return { rationale, rejectedAlternatives };
-}
-
-function scoreRelevance(decision: KnoxDecision, terms: string[]): number {
-  const haystack = [
-    decision.summary,
-    decision.rationale ?? '',
-    decision.rejectedAlternatives.join(' '),
-    decision.files.join(' '),
-    decision.tags.join(' '),
-  ]
-    .join(' ')
-    .toLowerCase();
-
-  let score = 0;
-  for (const term of terms) {
-    if (haystack.includes(term)) {
-      score += decision.summary.toLowerCase().includes(term) ? 3 : 1;
-    }
-  }
-  return score;
 }
 
 function walkGraph(
