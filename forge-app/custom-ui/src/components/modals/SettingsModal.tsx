@@ -542,9 +542,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </div>
                     <button
                       type="button"
-                      disabled={seeding}
+                      disabled={seeding || !(capabilities?.canMutateDecisions ?? true)}
                       onClick={handleSeedDemo}
-                      className="flex cursor-pointer items-center gap-1.5 rounded-md bg-[var(--primary)] px-3 py-1.5 font-semibold text-[var(--primary-foreground)] transition-colors hover:bg-[var(--primary-hover)] disabled:opacity-50"
+                      className="flex cursor-pointer items-center gap-1.5 rounded-md bg-[var(--primary)] px-3 py-1.5 font-semibold text-[var(--primary-foreground)] transition-colors hover:bg-[var(--primary-hover)] disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       <Database className="size-3.5" aria-hidden />
                       {seeding ? 'Seeding…' : 'Seed Demo Project'}

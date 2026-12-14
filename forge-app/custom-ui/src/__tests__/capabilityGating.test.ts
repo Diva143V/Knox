@@ -15,7 +15,7 @@ import {
   QuickThoughtModal,
   SettingsModal,
 } from '../components/modals';
-import { DEFAULT_PREFERENCES } from '../lib/preferences';
+import { DEFAULT_CLIENT_PREFERENCES } from '../lib/preferences';
 
 const sampleDecision: KnoxDecision = {
   id: 'dec-1',
@@ -30,6 +30,8 @@ const sampleDecision: KnoxDecision = {
   tags: ['storage'],
   isCurrent: true,
   isResolved: true,
+  resolutionNote: null,
+  confluencePageId: null,
   createdAt: '2026-01-01T00:00:00.000Z',
 };
 
@@ -73,10 +75,8 @@ describe('CapabilitySet UI gating (T-P4)', () => {
         decisions: [sampleDecision],
         initialMode: 'ask',
         initialAnswer: {
-          question: 'Why Forge SQL?',
           answer: 'Because [dec-1] says so.',
           citations: [],
-          usedRovo: false,
         },
         capabilities: READ_ONLY_CAPABILITIES,
         onSelectDecision: vi.fn(),
@@ -192,7 +192,7 @@ describe('CapabilitySet UI gating (T-P4)', () => {
         isOpen: true,
         projectKey: 'KNOX',
         bridge: port,
-        preferences: DEFAULT_PREFERENCES,
+        preferences: DEFAULT_CLIENT_PREFERENCES,
         onUpdatePreferences: vi.fn(),
         capabilities: READ_ONLY_CAPABILITIES,
         initialTab: 'about',

@@ -298,6 +298,7 @@ export function App({ port = defaultBridge, initialView = 'graph' }: AppProps) {
         projectKey={projectKey}
         bridge={port}
         initialSummary={quickThoughtInitialSummary}
+        capabilities={effectiveCapabilities}
         onClose={() => {
           setQuickThoughtOpen(false);
           setQuickThoughtInitialSummary('');
@@ -331,6 +332,7 @@ export function App({ port = defaultBridge, initialView = 'graph' }: AppProps) {
         projectKey={projectKey}
         bridge={port}
         isEmptyProject={decisions.length === 0}
+        capabilities={effectiveCapabilities}
         onClose={() => setTourOpen(false)}
         onSeeded={() => void loadGraph()}
         onNavigateView={handleNavigate}

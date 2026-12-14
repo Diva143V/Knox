@@ -11,6 +11,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import type { CapabilitySet } from '../../../../src/domain/types';
 import { setOnboardingCompleted } from '../../lib/preferences';
 import type { KnoxUiPort } from '../../services/port';
 import type { ToastVariant, ViewId } from '../layout/shellState';
@@ -81,6 +82,7 @@ export interface OnboardingTourModalProps {
   bridge: KnoxUiPort;
   isEmptyProject?: boolean;
   initialStep?: number;
+  capabilities?: CapabilitySet;
   onClose: () => void;
   onSeeded?: (result: { seededCount: number; alreadySeeded: boolean }) => void;
   onNavigateView?: (view: ViewId) => void;
@@ -107,6 +109,7 @@ export const OnboardingTourModal: React.FC<OnboardingTourModalProps> = ({
   bridge,
   isEmptyProject = false,
   initialStep = 0,
+  capabilities,
   onClose,
   onSeeded,
   onNavigateView,
@@ -218,9 +221,9 @@ export const OnboardingTourModal: React.FC<OnboardingTourModalProps> = ({
               </div>
               <button
                 type="button"
-                disabled={seeding}
+                disabled={seeding || !(capabilities?.canMutateDecisions ?? true)}
                 onClick={handleSeedDemo}
-                className="flex cursor-pointer items-center gap-1.5 rounded-md bg-[var(--primary)] px-3 py-1.5 font-semibold text-[var(--primary-foreground)] transition-colors hover:bg-[var(--primary-hover)] disabled:opacity-50"
+                className="flex cursor-pointer items-center gap-1.5 rounded-md bg-[var(--primary)] px-3 py-1.5 font-semibold text-[var(--primary-foreground)] transition-colors hover:bg-[var(--primary-hover)] disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Database className="size-3.5" aria-hidden />
                 {seeding ? 'Seeding…' : 'Seed Demo Project'}

@@ -592,8 +592,8 @@ export const RosterView: React.FC<RosterViewProps> = ({
                   <button
                     type="button"
                     onClick={() => void handleAddMember()}
-                    disabled={rosterBusy}
-                    className="sm:col-span-2 inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-md bg-[var(--primary)] px-3 text-xs font-medium text-white hover:opacity-90 disabled:opacity-50"
+                    disabled={rosterBusy || !caps.canManageRoster}
+                    className="sm:col-span-2 inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-md bg-[var(--primary)] px-3 text-xs font-medium text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     <UserPlus className="size-3.5" aria-hidden />
                     <span>Add {selectedUser.displayName} to Roster</span>
@@ -912,8 +912,8 @@ export const RosterView: React.FC<RosterViewProps> = ({
               <button
                 type="button"
                 onClick={() => void handleApplyPack()}
-                disabled={guardrailBusy}
-                className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--background)] px-3.5 text-xs font-medium text-[var(--foreground)] hover:border-[var(--primary)] disabled:opacity-50"
+                disabled={guardrailBusy || !caps.canMutateDecisions}
+                className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--background)] px-3.5 text-xs font-medium text-[var(--foreground)] hover:border-[var(--primary)] disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Layers className="size-3.5" aria-hidden />
                 <span>Apply Pack</span>
