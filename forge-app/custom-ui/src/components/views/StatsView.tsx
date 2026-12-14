@@ -13,6 +13,7 @@ import type { KnoxDecision, StatusReport } from '../../../../src/domain/types';
 import type { KnoxUiPort } from '../../services/port';
 import type { ViewId } from '../layout/shellState';
 import { RecentTrendChart } from './RecentTrendChart';
+import { getKindBadgeStyle } from '../../lib/kindStyles';
 
 export interface StatsViewProps {
   port: KnoxUiPort;
@@ -42,13 +43,6 @@ const KIND_BAR_COLORS: Record<string, string> = {
   guardrail: 'bg-[var(--danger)]',
   doubt: 'bg-[var(--warning)]',
   note: 'bg-[var(--success)]',
-};
-
-const KIND_BADGE_STYLES: Record<string, string> = {
-  decide: 'border-[#4a8ad6]/40 bg-[rgba(74,138,214,0.14)] text-[#79b8ff]',
-  doubt: 'border-[#d9a441]/40 bg-[rgba(217,164,65,0.14)] text-[#e3b341]',
-  guardrail: 'border-[#e5566f]/40 bg-[rgba(229,86,111,0.14)] text-[#f47067]',
-  note: 'border-[#44a282]/40 bg-[rgba(68,162,130,0.14)] text-[#56d364]',
 };
 
 export function computeStatsSummary(
@@ -356,10 +350,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
                   <div key={kind} className="space-y-1.5 text-xs">
                     <div className="flex items-center justify-between gap-2">
                       <span
-                        className={`rounded border px-2 py-0.5 font-mono text-[11px] uppercase ${
-                          KIND_BADGE_STYLES[kind] ??
-                          'border-[var(--border)] bg-[var(--background)] text-[var(--foreground)]'
-                        }`}
+                        className={`rounded border px-2 py-0.5 font-mono text-[11px] uppercase ${getKindBadgeStyle(kind)}`}
                       >
                         {kind}
                       </span>

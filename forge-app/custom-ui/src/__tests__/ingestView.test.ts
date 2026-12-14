@@ -27,6 +27,15 @@ describe('IngestView (T-B10)', () => {
     expect(html).toContain('Commit Ingest');
     expect(html).toContain('Confluence ADR');
     expect(html).toContain('JSON Bundle');
+    expect(INGEST_TOOL_HINTS).toEqual([
+      'auto',
+      'antigravity',
+      'claude',
+      'cursor',
+      'chatgpt',
+      'git',
+      'generic',
+    ]);
     for (const hint of INGEST_TOOL_HINTS) {
       expect(html).toContain(hint);
     }

@@ -47,7 +47,7 @@ export function createIssuePanelHandlers(deps: IssuePanelDeps) {
 
       const guardrails =
         files.length > 0
-          ? await deps.guardrails.checkFiles(projectKey, files)
+          ? await deps.guardrails.checkFiles(projectKey, files, undefined, issueKey)
           : { passed: true, findings: [] };
 
       return { decisions, openDoubts, guardrails };

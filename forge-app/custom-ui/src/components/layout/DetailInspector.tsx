@@ -1,6 +1,7 @@
 import React from 'react';
 import { FileCode2, PanelRightClose, Tag, User, X } from 'lucide-react';
 import type { KnoxDecision } from '../../../../src/domain/types';
+import { KIND_BADGE_STYLES } from '../../lib/kindStyles';
 
 export interface DetailInspectorProps {
   decision: KnoxDecision | null;
@@ -8,13 +9,6 @@ export interface DetailInspectorProps {
   /** Optional slot for T-B8 rich ActionDetail actions */
   children?: React.ReactNode;
 }
-
-const KIND_STYLES: Record<KnoxDecision['kind'], string> = {
-  decide: 'border-[#4a8ad6]/40 bg-[rgba(74,138,214,0.14)] text-[#79b8ff]',
-  doubt: 'border-[#d9a441]/40 bg-[rgba(217,164,65,0.14)] text-[#e3b341]',
-  guardrail: 'border-[#e5566f]/40 bg-[rgba(229,86,111,0.14)] text-[#f47067]',
-  note: 'border-[#44a282]/40 bg-[rgba(68,162,130,0.14)] text-[#56d364]',
-};
 
 export const DetailInspector: React.FC<DetailInspectorProps> = ({
   decision,
@@ -55,7 +49,7 @@ export const DetailInspector: React.FC<DetailInspectorProps> = ({
         <div className="flex-1 space-y-4 overflow-y-auto p-4 text-xs">
           <div className="flex flex-wrap items-center gap-2">
             <span
-              className={`rounded border px-2 py-0.5 font-mono text-[11px] uppercase ${KIND_STYLES[decision.kind]}`}
+              className={`rounded border px-2 py-0.5 font-mono text-[11px] uppercase ${KIND_BADGE_STYLES[decision.kind]}`}
             >
               {decision.kind}
             </span>

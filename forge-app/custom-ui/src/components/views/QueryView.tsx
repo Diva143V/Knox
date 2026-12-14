@@ -19,6 +19,7 @@ import type {
   StatusReport,
 } from '../../../../src/domain/types';
 import type { KnoxUiPort } from '../../services/port';
+import { KIND_BADGE_STYLES } from '../../lib/kindStyles';
 import type { ViewId } from '../layout/shellState';
 
 export type QueryMode = 'explorer' | 'ask';
@@ -51,13 +52,6 @@ export interface QueryViewProps {
   onNavigate?: (view: ViewId) => void;
   onDecisionRecorded?: (decision: KnoxDecision) => void;
 }
-
-const KIND_BADGE_STYLES: Record<DecisionKind, string> = {
-  decide: 'border-[#4a8ad6]/40 bg-[rgba(74,138,214,0.14)] text-[#79b8ff]',
-  doubt: 'border-[#d9a441]/40 bg-[rgba(217,164,65,0.14)] text-[#e3b341]',
-  guardrail: 'border-[#e5566f]/40 bg-[rgba(229,86,111,0.14)] text-[#f47067]',
-  note: 'border-[#44a282]/40 bg-[rgba(68,162,130,0.14)] text-[#56d364]',
-};
 
 const SUGGESTION_CHIPS = [
   'Why did we choose Forge SQL for storage?',

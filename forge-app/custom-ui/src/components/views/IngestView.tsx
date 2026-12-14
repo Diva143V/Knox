@@ -11,6 +11,7 @@ import {
   UploadCloud,
 } from 'lucide-react';
 import type { DecisionKind, KnoxDecision } from '../../../../src/domain/types';
+import { KIND_BADGE_STYLES } from '../../lib/kindStyles';
 import type { IngestPreviewPayload, KnoxUiPort } from '../../services/port';
 import type { ToastVariant } from '../layout/shellState';
 
@@ -19,8 +20,9 @@ export const INGEST_TOOL_HINTS = [
   'antigravity',
   'claude',
   'cursor',
-  'codex',
+  'chatgpt',
   'git',
+  'generic',
 ] as const;
 
 export type IngestToolHint = (typeof INGEST_TOOL_HINTS)[number];
@@ -29,13 +31,6 @@ export type IngestTab = 'transcript' | 'confluence' | 'bundle';
 const SAMPLE_TRANSCRIPT = `[antigravity] DECIDE: Use Forge SQL for decision storage (src/adapters/forgeSqlStorage.ts)
 [antigravity] DOUBT: Should bulk ingest batch Forge SQL statements? (src/domain/ingestEngine.ts)
 [security-lead] GUARDRAIL: Never use api.asApp() for user-initiated Jira ticket creation (src/adapters/forgeJiraAdapter.ts)`;
-
-const KIND_BADGE: Record<DecisionKind, string> = {
-  decide: 'border-[#4a8ad6]/40 bg-[rgba(74,138,214,0.14)] text-[#79b8ff]',
-  doubt: 'border-[#d9a441]/40 bg-[rgba(217,164,65,0.14)] text-[#e3b341]',
-  guardrail: 'border-[#e5566f]/40 bg-[rgba(229,86,111,0.14)] text-[#f47067]',
-  note: 'border-[#44a282]/40 bg-[rgba(68,162,130,0.14)] text-[#56d364]',
-};
 
 export interface IngestViewProps {
   port: KnoxUiPort;
@@ -441,7 +436,7 @@ export const IngestView: React.FC<IngestViewProps> = ({
                 {(['decide', 'doubt', 'guardrail', 'note'] as const).map((kind) => (
                   <span
                     key={kind}
-                    className={`rounded-full border px-2 py-0.5 font-mono text-[10px] uppercase ${KIND_BADGE[kind]}`}
+                    className={`rounded-full border px-2 py-0.5 font-mono text-[10px] uppercase ${KIND_BADGE_STYLES[kind]}`}
                   >
                     {kind}: {preview.countsByKind[kind] ?? 0}
                   </span>
@@ -467,7 +462,7 @@ export const IngestView: React.FC<IngestViewProps> = ({
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 min-w-0">
                       <span
-                        className={`rounded border px-1.5 py-0.5 font-mono text-[10px] uppercase ${KIND_BADGE[entry.kind]}`}
+                        className={`rounded border px-1.5 py-0.5 font-mono text-[10px] uppercase ${KIND_BADGE_STYLES[entry.kind]}`}
                       >
                         {entry.kind}
                       </span>

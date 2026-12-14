@@ -86,6 +86,89 @@ export async function submitEditNode(
 
 const KIND_OPTIONS: DecisionKind[] = ['decide', 'doubt', 'guardrail', 'note'];
 
+interface ChipListFieldProps {
+  label: string;
+  values: string[];
+  onChange: (next: string[]) => void;
+  placeholder: string;
+  icon?: React.ReactNode;
+  mono?: boolean;
+  pill?: boolean;
+  resetKey?: string;
+}
+
+const ChipListField: React.FC<ChipListFieldProps> = ({
+  label,
+  values,
+  onChange,
+  placeholder,
+  icon,
+  mono = true,
+  pill = false,
+  resetKey,
+}) => {
+  const [draft, setDraft] = useState('');
+
+  useEffect(() => {
+    setDraft('');
+  }, [resetKey]);
+
+  const addDraft = () => {
+    const trimmed = draft.trim();
+    if (!trimmed) return;
+    if (!values.includes(trimmed)) onChange([...values, trimmed]);
+    setDraft('');
+  };
+
+  return (
+    <div className="space-y-1.5">
+      <span className="text-overline">{label}</span>
+      <div className="flex gap-1.5">
+        <input
+          type="text"
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              addDraft();
+            }
+          }}
+          placeholder={placeholder}
+          className={`h-7 flex-1 rounded border border-[var(--border)] bg-[var(--background)] px-2 text-xs text-[var(--foreground)] ${mono ? 'font-mono' : ''}`}
+        />
+        <button
+          type="button"
+          onClick={addDraft}
+          aria-label={`Add ${label}`}
+          className="cursor-pointer rounded border border-[var(--border)] bg-[var(--raised)] px-2.5 text-[var(--foreground)] hover:bg-[var(--muted)]"
+        >
+          <Plus className="size-3.5" />
+        </button>
+      </div>
+      <div className="flex flex-wrap gap-1">
+        {values.map((item) => (
+          <span
+            key={item}
+            className={`inline-flex items-center gap-1 border border-[var(--border)] bg-[var(--background)] px-2 py-0.5 text-[11px] ${pill ? 'rounded-full' : 'rounded'} ${mono ? 'font-mono' : ''}`}
+          >
+            {icon}
+            {item}
+            <button
+              type="button"
+              onClick={() => onChange(values.filter((x) => x !== item))}
+              aria-label={`Remove ${item}`}
+              className="cursor-pointer text-[var(--muted-foreground)] hover:text-[var(--danger)]"
+            >
+              <X className="size-3" />
+            </button>
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+};
+
 export const EditNodeModal: React.FC<EditNodeModalProps> = ({
   isOpen,
   decision,
@@ -106,13 +189,9 @@ export const EditNodeModal: React.FC<EditNodeModalProps> = ({
   const [rejectedAlternatives, setRejectedAlternatives] = useState<string[]>(
     () => [...(decision?.rejectedAlternatives ?? [])],
   );
-  const [newAlt, setNewAlt] = useState('');
   const [files, setFiles] = useState<string[]>(() => [...(decision?.files ?? [])]);
-  const [newFile, setNewFile] = useState('');
   const [tags, setTags] = useState<string[]>(() => [...(decision?.tags ?? [])]);
-  const [newTag, setNewTag] = useState('');
   const [symbols, setSymbols] = useState<string[]>(() => [...(decision?.symbols ?? [])]);
-  const [newSymbol, setNewSymbol] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
@@ -127,25 +206,9 @@ export const EditNodeModal: React.FC<EditNodeModalProps> = ({
     setFiles([...decision.files]);
     setTags([...decision.tags]);
     setSymbols([...(decision.symbols ?? [])]);
-    setNewAlt('');
-    setNewFile('');
-    setNewTag('');
-    setNewSymbol('');
   }, [decision, isOpen]);
 
   if (!isOpen || !decision) return null;
-
-  const appendUnique = (
-    value: string,
-    list: string[],
-    setList: React.Dispatch<React.SetStateAction<string[]>>,
-    clear: () => void,
-  ) => {
-    const trimmed = value.trim();
-    if (!trimmed) return;
-    if (!list.includes(trimmed)) setList([...list, trimmed]);
-    clear();
-  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -308,202 +371,43 @@ export const EditNodeModal: React.FC<EditNodeModalProps> = ({
             />
           </label>
 
-          {/* Files */}
-          <div className="space-y-1.5">
-            <span className="text-overline">Files</span>
-            <div className="flex gap-1.5">
-              <input
-                type="text"
-                value={newFile}
-                onChange={(e) => setNewFile(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    appendUnique(newFile, files, setFiles, () => setNewFile(''));
-                  }
-                }}
-                placeholder="src/adapters/forgeSqlStorage.ts"
-                className="h-7 flex-1 rounded border border-[var(--border)] bg-[var(--background)] px-2 font-mono text-xs text-[var(--foreground)]"
-              />
-              <button
-                type="button"
-                onClick={() => appendUnique(newFile, files, setFiles, () => setNewFile(''))}
-                className="cursor-pointer rounded border border-[var(--border)] bg-[var(--raised)] px-2.5 text-[var(--foreground)] hover:bg-[var(--muted)]"
-              >
-                <Plus className="size-3.5" />
-              </button>
-            </div>
-            <div className="flex flex-wrap gap-1">
-              {files.map((f) => (
-                <span
-                  key={f}
-                  className="inline-flex items-center gap-1 rounded border border-[var(--border)] bg-[var(--background)] px-2 py-0.5 font-mono text-[11px]"
-                >
-                  <FileCode2 className="size-3 text-[var(--primary)]" />
-                  {f}
-                  <button
-                    type="button"
-                    onClick={() => setFiles(files.filter((x) => x !== f))}
-                    aria-label={`Remove ${f}`}
-                    className="cursor-pointer text-[var(--muted-foreground)] hover:text-[var(--danger)]"
-                  >
-                    <X className="size-3" />
-                  </button>
-                </span>
-              ))}
-            </div>
-          </div>
+          <ChipListField
+            label="Files"
+            values={files}
+            onChange={setFiles}
+            placeholder="src/adapters/forgeSqlStorage.ts"
+            icon={<FileCode2 className="size-3 text-[var(--primary)]" />}
+            resetKey={decision.id}
+          />
 
-          {/* Symbols */}
-          <div className="space-y-1.5">
-            <span className="text-overline">Symbols</span>
-            <div className="flex gap-1.5">
-              <input
-                type="text"
-                value={newSymbol}
-                onChange={(e) => setNewSymbol(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    appendUnique(newSymbol, symbols, setSymbols, () => setNewSymbol(''));
-                  }
-                }}
-                placeholder="ForgeSqlStorageAdapter"
-                className="h-7 flex-1 rounded border border-[var(--border)] bg-[var(--background)] px-2 font-mono text-xs text-[var(--foreground)]"
-              />
-              <button
-                type="button"
-                onClick={() =>
-                  appendUnique(newSymbol, symbols, setSymbols, () => setNewSymbol(''))
-                }
-                className="cursor-pointer rounded border border-[var(--border)] bg-[var(--raised)] px-2.5 text-[var(--foreground)] hover:bg-[var(--muted)]"
-              >
-                <Plus className="size-3.5" />
-              </button>
-            </div>
-            <div className="flex flex-wrap gap-1">
-              {symbols.map((s) => (
-                <span
-                  key={s}
-                  className="inline-flex items-center gap-1 rounded border border-[var(--border)] bg-[var(--background)] px-2 py-0.5 font-mono text-[11px]"
-                >
-                  <Code2 className="size-3 text-[var(--primary)]" />
-                  {s}
-                  <button
-                    type="button"
-                    onClick={() => setSymbols(symbols.filter((x) => x !== s))}
-                    aria-label={`Remove ${s}`}
-                    className="cursor-pointer text-[var(--muted-foreground)] hover:text-[var(--danger)]"
-                  >
-                    <X className="size-3" />
-                  </button>
-                </span>
-              ))}
-            </div>
-          </div>
+          <ChipListField
+            label="Symbols"
+            values={symbols}
+            onChange={setSymbols}
+            placeholder="ForgeSqlStorageAdapter"
+            icon={<Code2 className="size-3 text-[var(--primary)]" />}
+            resetKey={decision.id}
+          />
 
-          {/* Tags & Rejected Alternatives */}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div className="space-y-1.5">
-              <span className="text-overline">Tags</span>
-              <div className="flex gap-1">
-                <input
-                  type="text"
-                  value={newTag}
-                  onChange={(e) => setNewTag(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      appendUnique(newTag, tags, setTags, () => setNewTag(''));
-                    }
-                  }}
-                  placeholder="architecture"
-                  className="h-7 flex-1 rounded border border-[var(--border)] bg-[var(--background)] px-2 font-mono text-xs text-[var(--foreground)]"
-                />
-                <button
-                  type="button"
-                  onClick={() => appendUnique(newTag, tags, setTags, () => setNewTag(''))}
-                  className="cursor-pointer rounded border border-[var(--border)] bg-[var(--raised)] px-2"
-                >
-                  <Plus className="size-3.5" />
-                </button>
-              </div>
-              <div className="flex flex-wrap gap-1">
-                {tags.map((t) => (
-                  <span
-                    key={t}
-                    className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--background)] px-2 py-0.5 font-mono text-[11px]"
-                  >
-                    <Tag className="size-3" />
-                    {t}
-                    <button
-                      type="button"
-                      onClick={() => setTags(tags.filter((x) => x !== t))}
-                      className="cursor-pointer text-[var(--muted-foreground)] hover:text-[var(--danger)]"
-                    >
-                      <X className="size-3" />
-                    </button>
-                  </span>
-                ))}
-              </div>
-            </div>
+            <ChipListField
+              label="Tags"
+              values={tags}
+              onChange={setTags}
+              placeholder="architecture"
+              icon={<Tag className="size-3" />}
+              pill
+              resetKey={decision.id}
+            />
 
-            <div className="space-y-1.5">
-              <span className="text-overline">Rejected Alternatives</span>
-              <div className="flex gap-1">
-                <input
-                  type="text"
-                  value={newAlt}
-                  onChange={(e) => setNewAlt(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      appendUnique(
-                        newAlt,
-                        rejectedAlternatives,
-                        setRejectedAlternatives,
-                        () => setNewAlt(''),
-                      );
-                    }
-                  }}
-                  placeholder="Alternative option"
-                  className="h-7 flex-1 rounded border border-[var(--border)] bg-[var(--background)] px-2 text-xs text-[var(--foreground)]"
-                />
-                <button
-                  type="button"
-                  onClick={() =>
-                    appendUnique(
-                      newAlt,
-                      rejectedAlternatives,
-                      setRejectedAlternatives,
-                      () => setNewAlt(''),
-                    )
-                  }
-                  className="cursor-pointer rounded border border-[var(--border)] bg-[var(--raised)] px-2"
-                >
-                  <Plus className="size-3.5" />
-                </button>
-              </div>
-              <div className="flex flex-wrap gap-1">
-                {rejectedAlternatives.map((alt) => (
-                  <span
-                    key={alt}
-                    className="inline-flex items-center gap-1 rounded border border-[var(--border)] bg-[var(--background)] px-2 py-0.5 text-[11px]"
-                  >
-                    {alt}
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setRejectedAlternatives(rejectedAlternatives.filter((x) => x !== alt))
-                      }
-                      className="cursor-pointer text-[var(--muted-foreground)] hover:text-[var(--danger)]"
-                    >
-                      <X className="size-3" />
-                    </button>
-                  </span>
-                ))}
-              </div>
-            </div>
+            <ChipListField
+              label="Rejected Alternatives"
+              values={rejectedAlternatives}
+              onChange={setRejectedAlternatives}
+              placeholder="Alternative option"
+              mono={false}
+              resetKey={decision.id}
+            />
           </div>
         </div>
 

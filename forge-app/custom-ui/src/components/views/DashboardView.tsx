@@ -16,6 +16,7 @@ import type { KnoxDecision, StatusReport } from '../../../../src/domain/types';
 import type { KnoxUiPort } from '../../services/port';
 import type { ViewId } from '../layout/shellState';
 import { buildTrendDays } from './RecentTrendChart';
+import { KIND_BADGE_STYLES } from '../../lib/kindStyles';
 
 export interface DashboardViewProps {
   port: KnoxUiPort;
@@ -52,13 +53,6 @@ export interface DashboardMetrics {
 
 const numberFormat = new Intl.NumberFormat();
 const relativeFormat = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
-
-const KIND_BADGE_STYLES: Record<KnoxDecision['kind'], string> = {
-  decide: 'border-[#4a8ad6]/40 bg-[rgba(74,138,214,0.14)] text-[#79b8ff]',
-  doubt: 'border-[#d9a441]/40 bg-[rgba(217,164,65,0.14)] text-[#e3b341]',
-  guardrail: 'border-[#e5566f]/40 bg-[rgba(229,86,111,0.14)] text-[#f47067]',
-  note: 'border-[#44a282]/40 bg-[rgba(68,162,130,0.14)] text-[#56d364]',
-};
 
 export function formatAge(iso?: string | null, nowMs: number = Date.now()): string {
   if (!iso) return 'no activity yet';

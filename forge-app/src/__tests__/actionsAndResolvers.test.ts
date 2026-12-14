@@ -464,4 +464,29 @@ describe('Knox Forge action handlers', () => {
     expect(diffCheck.body).toContain('[warning]');
     expect(diffCheck.body).toContain('Waived by priya-owner');
   });
+
+  it('knox-waive-guardrail rejects whitespace-only accountId when waivedBy is omitted', async () => {
+    const { handlers, decisions } = createTestHandlers();
+
+    const guardrail = await decisions.recordDecision({
+      projectKey: 'KNOX',
+      actor: 'architect',
+      kind: 'guardrail',
+      summary: 'Require waivedBy',
+      files: ['src/adapters/forgeSqlStorage.ts'],
+    });
+
+    await expect(
+      handlers.knoxWaiveGuardrail({
+        payload: {
+          projectKey: 'KNOX',
+          decisionId: guardrail.id,
+          reason: 'Testing blank accountId',
+        },
+        context: {
+          accountId: '   ',
+        },
+      }),
+    ).rejects.toThrow(/waivedBy/i);
+  });
 });

@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import type { KnoxDecision } from '../../../src/domain/types';
+import { KIND_BADGE_STYLES } from '../lib/kindStyles';
 import { VIEW_ITEMS, type ViewId, type ViewItemDef } from './layout/shellState';
 
 export interface PaletteCommandDef {
@@ -87,13 +88,6 @@ const VIEW_ICONS: Record<ViewId, React.ReactNode> = {
   ingest: <FileInput className="size-4 text-[var(--primary)]" />,
   mcp: <PlugZap className="size-4 text-[var(--primary)]" />,
   roster: <Users className="size-4 text-[var(--primary)]" />,
-};
-
-const KIND_BADGE_CLASS: Record<KnoxDecision['kind'], string> = {
-  decide: 'bg-[rgba(74,138,214,0.16)] text-[#79b8ff] border-[#4a8ad6]/30',
-  doubt: 'bg-[rgba(217,164,65,0.16)] text-[#e3b341] border-[#d9a441]/30',
-  guardrail: 'bg-[rgba(229,86,111,0.16)] text-[#f47067] border-[#e5566f]/30',
-  note: 'bg-[rgba(68,162,130,0.16)] text-[#56d364] border-[#44a282]/30',
 };
 
 export interface CommandPaletteProps {
@@ -343,7 +337,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                   >
                     <div className="flex min-w-0 items-center gap-2 truncate">
                       <span
-                        className={`shrink-0 rounded border px-1.5 py-0.5 font-mono text-[10px] uppercase ${KIND_BADGE_CLASS[decision.kind]}`}
+                        className={`shrink-0 rounded border px-1.5 py-0.5 font-mono text-[10px] uppercase ${KIND_BADGE_STYLES[decision.kind]}`}
                       >
                         {decision.kind}
                       </span>

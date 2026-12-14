@@ -164,4 +164,53 @@ describe('issuePanelResolver handlers', () => {
     const old = all.find((d) => d.id === guardrail.id);
     expect(old?.isCurrent).toBe(false);
   });
+
+  it('respects issue-scoped guardrail waivers when loadIssueContext refreshes', async () => {
+    const { decisions, handlers } = createTestHandlers();
+
+    const guardrail = await decisions.recordDecision({
+      projectKey: 'DEMO',
+      issueKey: 'DEMO-60',
+      actor: 'security-lead',
+      kind: 'guardrail',
+      summary: 'Require api.asUser() for Jira writes',
+      files: ['src/adapters/forgeJiraAdapter.ts'],
+    });
+
+    await handlers.waiveGuardrail({
+      projectKey: 'DEMO',
+      decisionId: guardrail.id,
+      waiveReason: 'Approved temporary exception for DEMO-60',
+      issueKey: 'DEMO-60',
+    });
+
+    const waivedCtx = await handlers.loadIssueContext({
+      projectKey: 'DEMO',
+      issueKey: 'DEMO-60',
+    });
+    expect(waivedCtx.guardrails.passed).toBe(true);
+    expect(waivedCtx.guardrails.findings).toHaveLength(1);
+    expect(waivedCtx.guardrails.findings[0]?.waived).toBe(true);
+    expect(waivedCtx.guardrails.findings[0]?.severity).toBe('warning');
+
+    await decisions.recordDecision({
+      projectKey: 'DEMO',
+      issueKey: 'DEMO-61',
+      actor: 'dev',
+      kind: 'decide',
+      summary: 'Touch Jira adapter in DEMO-61',
+      files: ['src/adapters/forgeJiraAdapter.ts'],
+    });
+
+    const otherCtx = await handlers.loadIssueContext({
+      projectKey: 'DEMO',
+      issueKey: 'DEMO-61',
+    });
+    expect(otherCtx.guardrails.passed).toBe(false);
+    expect(
+      otherCtx.guardrails.findings.some(
+        (f) => f.decision.id === guardrail.id && !f.waived && f.severity === 'blocker',
+      ),
+    ).toBe(true);
+  });
 });

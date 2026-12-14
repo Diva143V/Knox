@@ -16,7 +16,7 @@ export type McpClientId = 'antigravity' | 'claude' | 'cursor';
 
 export interface McpToolParam {
   name: string;
-  type: 'string' | 'integer';
+  type: 'string' | 'integer' | 'boolean';
   required: boolean;
   description: string;
 }
@@ -25,7 +25,7 @@ export interface McpToolDef {
   name: string;
   title: string;
   category: McpToolCategory;
-  actionVerb: 'GET' | 'CREATE';
+  actionVerb: 'GET' | 'CREATE' | 'UPDATE';
   description: string;
   params: McpToolParam[];
   examplePayload: Record<string, unknown>;
@@ -174,6 +174,128 @@ export const KNOX_MCP_TOOLS: readonly McpToolDef[] = [
       actor: 'architect',
     },
   },
+  {
+    name: 'knox-begin',
+    title: 'Begin Knox session',
+    category: 'write',
+    actionVerb: 'CREATE',
+    description:
+      'Start or resume an AI coding session for a project and return a token-budgeted digest of active guardrails, decisions, and open doubts.',
+    params: [
+      { name: 'projectKey', type: 'string', required: true, description: 'Jira project key for the Knox session.' },
+      { name: 'actor', type: 'string', required: false, description: 'Optional agent or user identifier.' },
+      { name: 'task', type: 'string', required: false, description: 'Optional task description used to rank relevant context.' },
+      { name: 'budget', type: 'integer', required: false, description: 'Max approximate token budget (default 1200).' },
+    ],
+    examplePayload: {
+      projectKey: 'DEMO',
+      actor: 'antigravity',
+      task: 'Implement Forge SQL migration',
+      budget: 1200,
+    },
+  },
+  {
+    name: 'knox-context',
+    title: 'Get Knox budgeted context',
+    category: 'read',
+    actionVerb: 'GET',
+    description:
+      'Retrieve token-budgeted Knox context scoped to project overview, file, symbol, search query, or full architectural audit summary.',
+    params: [
+      { name: 'projectKey', type: 'string', required: true, description: 'Jira project key whose decision graph should be queried.' },
+      { name: 'view', type: 'string', required: false, description: 'Context view mode — context, file, symbol, query, or audit.' },
+      { name: 'filePath', type: 'string', required: false, description: 'Primary file path for file-scoped context ranking.' },
+      { name: 'files', type: 'string', required: false, description: 'Comma-separated file paths for multi-file context ranking.' },
+      { name: 'symbols', type: 'string', required: false, description: 'Comma-separated symbol names for symbol-scoped context ranking.' },
+      { name: 'query', type: 'string', required: false, description: 'Natural-language query for relevance ranking.' },
+      { name: 'budget', type: 'integer', required: false, description: 'Max approximate token budget (default 1200).' },
+    ],
+    examplePayload: {
+      projectKey: 'DEMO',
+      view: 'file',
+      filePath: 'src/adapters/forgeSqlStorage.ts',
+      budget: 1200,
+    },
+  },
+  {
+    name: 'knox-handoff',
+    title: 'Handoff Knox session',
+    category: 'write',
+    actionVerb: 'UPDATE',
+    description:
+      'Close an active Knox coding session and generate a compact handoff digest summarizing captured decisions and remaining open doubts.',
+    params: [
+      { name: 'projectKey', type: 'string', required: true, description: 'Jira project key owning the session.' },
+      { name: 'sessionId', type: 'string', required: true, description: 'Knox session UUID returned by knox-begin.' },
+      { name: 'budget', type: 'integer', required: false, description: 'Max approximate token budget for the handoff digest (default 800).' },
+    ],
+    examplePayload: {
+      projectKey: 'DEMO',
+      sessionId: 'session-uuid-1234',
+      budget: 800,
+    },
+  },
+  {
+    name: 'knox-update',
+    title: 'Ingest transcript or log into Knox',
+    category: 'write',
+    actionVerb: 'CREATE',
+    description:
+      'Deterministically extract decisions, doubts, and guardrails from an AI transcript, JSON export, git log, or markdown text, with optional dry-run preview.',
+    params: [
+      { name: 'projectKey', type: 'string', required: true, description: 'Jira project key where extracted decisions will be stored.' },
+      { name: 'raw', type: 'string', required: true, description: 'Raw transcript, JSONL, git log, or markdown/text to parse.' },
+      { name: 'toolHint', type: 'string', required: false, description: 'Source format — auto, antigravity, claude, cursor, chatgpt, git, or generic.' },
+      { name: 'actor', type: 'string', required: false, description: 'Optional actor name to attribute extracted entries to.' },
+      { name: 'dryRun', type: 'boolean', required: false, description: 'When true, preview extracted entries without writing to Knox storage.' },
+    ],
+    examplePayload: {
+      projectKey: 'DEMO',
+      raw: '[antigravity] DECIDE: Use Forge SQL for decision storage',
+      toolHint: 'antigravity',
+      dryRun: true,
+    },
+  },
+  {
+    name: 'knox-check-diff',
+    title: 'Check git diff against Knox guardrails',
+    category: 'guardrail',
+    actionVerb: 'GET',
+    description:
+      'Evaluate a unified git diff (and optional commit SHA or Jira issue key) against active Knox guardrails, rejected alternatives, and waivers.',
+    params: [
+      { name: 'projectKey', type: 'string', required: true, description: 'Jira project key whose guardrails should be evaluated.' },
+      { name: 'diff', type: 'string', required: true, description: 'Unified git diff text whose changed files and added lines will be checked.' },
+      { name: 'commitSha', type: 'string', required: false, description: 'Optional git commit SHA associated with this diff.' },
+      { name: 'issueKey', type: 'string', required: false, description: 'Optional Jira issue key used to match issue-scoped guardrail waivers.' },
+    ],
+    examplePayload: {
+      projectKey: 'DEMO',
+      diff: 'diff --git a/src/adapters/forgeSqlStorage.ts b/src/adapters/forgeSqlStorage.ts\n+ALTER TABLE',
+      issueKey: 'DEMO-42',
+    },
+  },
+  {
+    name: 'knox-waive-guardrail',
+    title: 'Waive Knox guardrail',
+    category: 'guardrail',
+    actionVerb: 'UPDATE',
+    description:
+      'Record an audit-trailed owner waiver on a Knox guardrail without deleting it, optionally scoped to a specific Jira issue key.',
+    params: [
+      { name: 'projectKey', type: 'string', required: true, description: 'Jira project key owning the guardrail.' },
+      { name: 'decisionId', type: 'string', required: true, description: 'Knox guardrail UUID to waive.' },
+      { name: 'waivedBy', type: 'string', required: false, description: 'Owner name or accountId approving the waiver (defaults to current account).' },
+      { name: 'reason', type: 'string', required: true, description: 'Audit-trail justification for waiving this guardrail.' },
+      { name: 'issueKey', type: 'string', required: false, description: 'Optional Jira issue key to scope this waiver to (for example DEV-42).' },
+    ],
+    examplePayload: {
+      projectKey: 'DEMO',
+      decisionId: 'demo-guardrail-1',
+      reason: 'Approved temporary migration exception',
+      issueKey: 'DEMO-42',
+    },
+  },
 ];
 
 export interface McpClientSnippetDef {
@@ -277,13 +399,13 @@ export const McpView: React.FC<McpViewProps> = ({ projectKey, onToast }) => {
               <span>Knox Rovo MCP Server &amp; Tool Inspector</span>
             </h1>
             <p className="mt-1 text-xs text-[var(--muted-foreground)]">
-              Expose all 7 Knox decision, guardrail, roster, and Jira tools to Rovo Chat and external AI IDEs via{' '}
+              Expose all 13 Knox decision, guardrail, roster, and Jira tools to Rovo Chat and external AI IDEs via{' '}
               <span className="font-mono text-[var(--foreground)]">rovo:mcp (knox-rovo-mcp)</span>.
             </p>
           </div>
           <span className="inline-flex items-center gap-1.5 rounded-full border border-[#44a282]/40 bg-[rgba(68,162,130,0.14)] px-3 py-1 font-mono text-[11px] text-[#56d364]">
             <ShieldCheck className="size-3.5" aria-hidden />
-            <span>Forge Hosted · 7 Tools</span>
+            <span>Forge Hosted · 13 Tools</span>
           </span>
         </div>
       </header>

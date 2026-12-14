@@ -443,8 +443,7 @@ export function createKnoxActionHandlers(deps: KnoxActionDeps) {
     const decisionId = requireString(payload.decisionId, 'decisionId');
     const waivedBy =
       optionalString(payload.waivedBy) ??
-      actionContext.accountId?.trim() ??
-      requireString(payload.waivedBy, 'waivedBy');
+      (actionContext.accountId?.trim() || requireString(payload.waivedBy, 'waivedBy'));
     const reason = requireString(payload.reason, 'reason');
     const issueKey = optionalString(payload.issueKey) ?? null;
 
