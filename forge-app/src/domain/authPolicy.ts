@@ -163,11 +163,10 @@ export class AuthPolicy {
     }
 
     if (!member) {
-      // Empty or non-member: read-only if browse allowed; never admin via empty roster.
-      const caps = DENY_ALL(id, key);
-      caps.canRead = true;
-      caps.role = 'none';
-      return caps;
+      // Browse-implies-contributor: any Jira user with Browse Projects can read
+      // and record/mutate decisions (e.g. via MCP), while roster bootstrap/admin,
+      // delete, waive, doubt resolution, and import/export stay gated.
+      return capabilitiesForRole('contributor', id, key);
     }
 
     return capabilitiesForRole(member.role, id, key);
@@ -298,12 +297,22 @@ export function resolveCapabilities(
     : undefined;
 
   if (!member) {
+    if (!accountId) {
+      return {
+        role: 'viewer',
+        canManageRoster: false,
+        canWaiveGuardrail: false,
+        canDeleteDecision: false,
+        canMutateDecisions: false,
+        canCreateTicket: false,
+      };
+    }
     return {
-      role: 'viewer',
+      role: 'contributor',
       canManageRoster: false,
       canWaiveGuardrail: false,
       canDeleteDecision: false,
-      canMutateDecisions: false,
+      canMutateDecisions: true,
       canCreateTicket: canJiraTicket,
     };
   }

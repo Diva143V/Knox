@@ -27,15 +27,20 @@ function policyFor(opts: {
 }
 
 describe('AuthPolicy', () => {
-  it('denies mutate when roster is empty for non-admin', async () => {
+  it('grants contributor read + mutate (never admin/delete/waive) when browse is allowed on empty or unlisted roster', async () => {
     const { auth } = policyFor({});
     const caps = await auth.resolveCapabilities('KNOX', 'user-1');
     expect(caps.canRead).toBe(true);
-    expect(caps.canMutateDecisions).toBe(false);
+    expect(caps.canMutateDecisions).toBe(true);
+    expect(caps.canDeleteDecisions).toBe(false);
+    expect(caps.canWaiveGuardrails).toBe(false);
+    expect(caps.canManageRoster).toBe(false);
     expect(caps.canBootstrapRoster).toBe(false);
-    expect(caps.role).toBe('none');
+    expect(caps.canImportExport).toBe(false);
+    expect(caps.canResolveDoubts).toBe(false);
+    expect(caps.role).toBe('contributor');
     await expect(
-      auth.requireCapability('KNOX', 'user-1', 'mutateDecisions'),
+      auth.requireCapability('KNOX', 'user-1', 'deleteDecisions'),
     ).rejects.toBeInstanceOf(AuthorizationError);
   });
 

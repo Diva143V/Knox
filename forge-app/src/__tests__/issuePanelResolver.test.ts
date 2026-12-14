@@ -311,13 +311,14 @@ describe('issuePanelResolver handlers', () => {
       files: ['src/resolver.ts'],
     });
 
-    // loadIssueContext returns viewer capabilities for unlisted user & owner capabilities for owner
+    // loadIssueContext grants contributor (browse-implies-contributor) for unlisted user & owner capabilities for owner
     const viewerCtx = await handlers.loadIssueContext(
       { projectKey: 'DEMO', issueKey: 'DEMO-15' },
       { accountId: 'acc-viewer' },
     );
-    expect(viewerCtx.capabilities?.role).toBe('viewer');
-    expect(viewerCtx.capabilities?.canMutateDecisions).toBe(false);
+    expect(viewerCtx.capabilities?.role).toBe('contributor');
+    expect(viewerCtx.capabilities?.canMutateDecisions).toBe(true);
+    expect(viewerCtx.capabilities?.canWaiveGuardrail).toBe(false);
 
     const ownerCtx = await handlers.loadIssueContext(
       { projectKey: 'DEMO', issueKey: 'DEMO-15' },
@@ -326,7 +327,7 @@ describe('issuePanelResolver handlers', () => {
     expect(ownerCtx.capabilities?.role).toBe('guardrail_owner');
     expect(ownerCtx.capabilities?.canWaiveGuardrail).toBe(true);
 
-    // Viewer & missing context fail closed on all mutating handlers
+    // Unlisted user cannot resolve doubts; missing context fails closed on all mutating handlers
     await expect(
       handlers.resolveDoubt(
         { projectKey: 'DEMO', decisionId: doubt.id, resolutionNote: 'Nope' },
@@ -343,23 +344,31 @@ describe('issuePanelResolver handlers', () => {
     ).rejects.toThrow(/Missing capability|Authenticated accountId/);
 
     await expect(
-      handlers.supersedeDecision(
-        { projectKey: 'DEMO', supersedesId: guardrail.id, summary: 'Denied' },
-        { accountId: 'acc-viewer' },
-      ),
+      handlers.supersedeDecision({
+        projectKey: 'DEMO',
+        supersedesId: guardrail.id,
+        summary: 'Denied anon',
+      }),
     ).rejects.toThrow(/Missing capability|Authenticated accountId/);
 
+    // Explicit reviewer on roster remains read-only for mutateDecisions
+    await roster.addMember({
+      projectKey: 'DEMO',
+      accountId: 'acc-explicit-reviewer',
+      displayName: 'Explicit Reviewer',
+      role: 'reviewer',
+    });
     await expect(
       handlers.createFollowUpTicket(
         { projectKey: 'DEMO', decisionId: doubt.id },
-        { accountId: 'acc-viewer' },
+        { accountId: 'acc-explicit-reviewer' },
       ),
     ).rejects.toThrow(/Missing capability|Authenticated accountId/);
 
     await expect(
       handlers.reassignIssue(
         { projectKey: 'DEMO', issueKey: 'DEMO-15', assigneeAccountId: 'acc-owner' },
-        { accountId: 'acc-viewer' },
+        { accountId: 'acc-explicit-reviewer' },
       ),
     ).rejects.toThrow(/Missing capability|Authenticated accountId/);
 

@@ -28,6 +28,7 @@ export type CapabilityRole =
   | 'admin'
   | 'guardrail_owner'
   | 'doubt_resolver'
+  | 'contributor'
   | 'code_reviewer'
   | 'viewer';
 
