@@ -33,6 +33,8 @@ interface DecisionRow {
   significance?: string | null;
   confidence?: number | null;
   commit_sha?: string | null;
+  repository_slug?: string | null;
+  pr_number?: number | null;
   session_id?: string | null;
   seen_count?: number | null;
   dedupe_key?: string | null;
@@ -98,10 +100,10 @@ export class ForgeSqlStorageAdapter implements StoragePort {
         id, project_key, issue_key, actor, kind, summary, rationale,
         rejected_alternatives_json, files_json, tags_json,
         symbols_json, context_summary, significance, confidence,
-        commit_sha, session_id, seen_count, dedupe_key,
+        commit_sha, repository_slug, pr_number, session_id, seen_count, dedupe_key,
         waived_by, waive_reason, waived_issue_key,
         is_current, is_resolved, resolution_note, confluence_page_id, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON DUPLICATE KEY UPDATE
         issue_key = VALUES(issue_key),
         summary = VALUES(summary),
@@ -114,6 +116,8 @@ export class ForgeSqlStorageAdapter implements StoragePort {
         significance = VALUES(significance),
         confidence = VALUES(confidence),
         commit_sha = VALUES(commit_sha),
+        repository_slug = VALUES(repository_slug),
+        pr_number = VALUES(pr_number),
         session_id = VALUES(session_id),
         seen_count = VALUES(seen_count),
         dedupe_key = VALUES(dedupe_key),
@@ -144,6 +148,8 @@ export class ForgeSqlStorageAdapter implements StoragePort {
         decision.significance ?? 'major',
         decision.confidence ?? null,
         decision.commitSha ?? null,
+        decision.repositorySlug ?? null,
+        decision.prNumber ?? null,
         decision.sessionId ?? null,
         decision.seenCount ?? 1,
         decision.dedupeKey ?? null,
@@ -201,6 +207,9 @@ export class ForgeSqlStorageAdapter implements StoragePort {
         input.waiveReason !== undefined ? input.waiveReason : existing.waiveReason,
       waivedIssueKey:
         input.waivedIssueKey !== undefined ? input.waivedIssueKey : existing.waivedIssueKey,
+      repositorySlug:
+        input.repositorySlug !== undefined ? input.repositorySlug : existing.repositorySlug,
+      prNumber: input.prNumber !== undefined ? input.prNumber : existing.prNumber,
     };
 
     await this.saveDecision(updated);
@@ -267,12 +276,13 @@ export class ForgeSqlStorageAdapter implements StoragePort {
   }
 
   async getStatusReport(projectKey: string): Promise<StatusReport> {
-    const [decisions, sessions, roster] = await Promise.all([
+    const [decisions, sessions, roster, queryLogs] = await Promise.all([
       this.listDecisions({ projectKey }),
       this.listRecentSessions(projectKey, 100),
       this.listRosterMembers(projectKey),
+      this.listQueryLogs(projectKey, 200),
     ]);
-    return buildStatusReport(projectKey, decisions, sessions, roster.length);
+    return buildStatusReport(projectKey, decisions, sessions, roster, queryLogs);
   }
 
   async findDedupeCandidate(
@@ -690,6 +700,14 @@ async function runMigrations(): Promise<void> {
         created_at VARCHAR(40) NOT NULL
       )`,
     )
+    .enqueue(
+      'v007_vcs_fields_repository_slug',
+      `ALTER TABLE knox_decisions ADD COLUMN IF NOT EXISTS repository_slug VARCHAR(160) NULL`,
+    )
+    .enqueue(
+      'v007_vcs_fields_pr_number',
+      `ALTER TABLE knox_decisions ADD COLUMN IF NOT EXISTS pr_number INT NULL`,
+    )
     .run();
 }
 
@@ -710,6 +728,8 @@ function mapDecisionRow(row: DecisionRow): KnoxDecision {
     significance: (row.significance as DecisionSignificance | null) ?? 'major',
     confidence: row.confidence ?? null,
     commitSha: row.commit_sha ?? null,
+    repositorySlug: row.repository_slug ?? null,
+    prNumber: row.pr_number ?? null,
     sessionId: row.session_id ?? null,
     seenCount: row.seen_count ?? 1,
     dedupeKey: row.dedupe_key ?? null,

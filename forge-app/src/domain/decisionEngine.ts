@@ -133,6 +133,11 @@ export class DecisionEngine {
       significance: input.significance ?? 'major',
       confidence: input.confidence ?? null,
       commitSha: input.commitSha?.trim() || null,
+      repositorySlug: input.repositorySlug?.trim() || null,
+      prNumber:
+        typeof input.prNumber === 'number' && Number.isFinite(input.prNumber)
+          ? input.prNumber
+          : null,
       sessionId: input.sessionId?.trim() || null,
       seenCount: 1,
       dedupeKey,
