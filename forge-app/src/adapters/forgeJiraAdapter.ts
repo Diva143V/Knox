@@ -1,4 +1,5 @@
 import api, { route, type Route } from '@forge/api';
+import { fetchWithRetry } from './httpRetry';
 import type {
   CreatedJiraIssue,
   CreateJiraIssueInput,
@@ -42,12 +43,18 @@ export class ForgeJiraAdapter implements JiraPort {
       headers['Content-Type'] = 'application/json';
     }
 
+    const method = init?.method ?? 'GET';
     const client = init?.asApp ? api.asApp() : api.asUser();
-    const response = await client.requestJira(targetRoute, {
-      method: init?.method ?? 'GET',
-      headers,
-      body: init?.body !== undefined ? JSON.stringify(init.body) : undefined,
-    });
+    const response = await fetchWithRetry(
+      (signal) =>
+        client.requestJira(targetRoute, {
+          method,
+          headers,
+          body: init?.body !== undefined ? JSON.stringify(init.body) : undefined,
+          ...(signal ? { signal } : {}),
+        }),
+      { method },
+    );
 
     if (!response.ok) {
       const detail = await response.text().catch(() => response.statusText);
