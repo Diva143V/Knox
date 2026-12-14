@@ -4,12 +4,14 @@ import {
   Edit3,
   FileCode2,
   GitBranch,
+  Lock,
   Plus,
   Save,
   Tag,
   X,
 } from 'lucide-react';
 import type {
+  CapabilitySet,
   DecisionKind,
   DecisionSignificance,
   KnoxDecision,
@@ -22,6 +24,7 @@ export interface EditNodeModalProps {
   decision: KnoxDecision | null;
   projectKey: string;
   bridge: KnoxUiPort;
+  capabilities?: CapabilitySet;
   onClose: () => void;
   onSaved: (decision: KnoxDecision) => void;
   onToast?: (message: string, variant?: ToastVariant) => void;
@@ -174,10 +177,12 @@ export const EditNodeModal: React.FC<EditNodeModalProps> = ({
   decision,
   projectKey,
   bridge,
+  capabilities,
   onClose,
   onSaved,
   onToast,
 }) => {
+  const canMutate = capabilities?.canMutateDecisions ?? true;
   const [mode, setMode] = useState<'edit' | 'supersede'>('edit');
   const [summary, setSummary] = useState(() => decision?.summary ?? '');
   const [kind, setKind] = useState<DecisionKind>(() => decision?.kind ?? 'decide');
@@ -212,6 +217,7 @@ export const EditNodeModal: React.FC<EditNodeModalProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canMutate) return;
     if (!summary.trim()) {
       onToast?.('Summary cannot be empty', 'error');
       return;
@@ -280,6 +286,12 @@ export const EditNodeModal: React.FC<EditNodeModalProps> = ({
         </div>
 
         <div className="flex-1 space-y-4 overflow-y-auto p-5 text-xs">
+          {!canMutate && (
+            <div className="flex items-center gap-2 rounded-md border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-[11px] text-[var(--muted-foreground)]">
+              <Lock className="size-3.5 shrink-0" aria-hidden />
+              <span>Read-only ({capabilities?.role ?? 'viewer'}): editing or superseding decisions is disabled.</span>
+            </div>
+          )}
           {/* Edit vs Supersede Toggle */}
           <div className="grid grid-cols-2 gap-2 rounded-md border border-[var(--border)] bg-[var(--background)] p-1">
             <button
@@ -421,7 +433,7 @@ export const EditNodeModal: React.FC<EditNodeModalProps> = ({
           </button>
           <button
             type="submit"
-            disabled={isSubmitting || !summary.trim()}
+            disabled={!canMutate || isSubmitting || !summary.trim()}
             className="flex cursor-pointer items-center gap-1.5 rounded bg-[var(--primary)] px-3.5 py-1.5 font-medium text-[var(--primary-foreground)] hover:bg-[var(--primary-hover)] disabled:opacity-50"
           >
             <Save className="size-3.5" aria-hidden />

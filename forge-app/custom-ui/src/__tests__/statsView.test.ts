@@ -133,4 +133,57 @@ describe('StatsView', () => {
     expect(html).toContain('security-lead');
     expect(html).toContain('src/storage.ts');
   });
+
+  it('surfaces knowledgeGaps with Promote to Doubt / Decision, guardrailHealth, and ownershipCoverage', () => {
+    const statusWithGaps: StatusReport = {
+      ...sampleStatus,
+      knowledgeGaps: [
+        {
+          query: 'how are forge sql migrations versioned',
+          count: 4,
+          lastAskedAt: '2026-12-14T12:00:00Z',
+          emptyReason: 'no_matching_decisions',
+        },
+        {
+          query: 'where is webhook hmac verified',
+          count: 2,
+          lastAskedAt: '2026-12-14T11:00:00Z',
+          emptyReason: 'below_confidence_threshold',
+        },
+      ],
+      guardrailHealth: { active: 3, waived: 1, total: 4 },
+      ownershipCoverage: {
+        unownedFiles: ['src/resolvers/gitWebhook.ts', 'src/domain/authPolicy.ts'],
+        ownerCount: 2,
+      },
+    };
+
+    const summary = computeStatsSummary(sampleDecisions, statusWithGaps);
+    expect(summary.knowledgeGaps).toHaveLength(2);
+    expect(summary.guardrailHealth).toEqual({ active: 3, waived: 1, total: 4 });
+    expect(summary.ownershipCoverage).toEqual({
+      unownedFiles: ['src/resolvers/gitWebhook.ts', 'src/domain/authPolicy.ts'],
+      ownerCount: 2,
+    });
+
+    const port = new DemoBridgeAdapter();
+    const html = renderToStaticMarkup(
+      React.createElement(StatsView, {
+        port,
+        projectKey: 'KNOX',
+        decisions: sampleDecisions,
+        status: statusWithGaps,
+        onNavigate: () => {},
+        onPromoteGap: () => {},
+      }),
+    );
+
+    expect(html).toContain('Knowledge Gaps');
+    expect(html).toContain('how are forge sql migrations versioned');
+    expect(html).toContain('Promote to Doubt / Decision');
+    expect(html).toContain('Guardrail Health');
+    expect(html).toContain('1 waived');
+    expect(html).toContain('Ownership Coverage');
+    expect(html).toContain('src/resolvers/gitWebhook.ts');
+  });
 });
