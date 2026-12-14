@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { DecisionEngine } from '../domain/decisionEngine';
-import { createLifecycleHandler } from '../resolvers/triggerHandler';
+import { createIssueUpdatedHandler, createLifecycleHandler } from '../resolvers/triggerHandler';
 import { FakeJiraAdapter, InMemoryStorageAdapter } from './fakes';
 
 describe('triggerHandler lifecycle', () => {
@@ -35,5 +35,48 @@ describe('triggerHandler lifecycle', () => {
     expect(jira.comments).toHaveLength(1);
     expect(jira.comments[0]?.issueKey).toBe('DEMO-55');
     expect(jira.comments[0]?.bodyText).toContain('knox:issue-link');
+  });
+
+  it('evaluates guardrails on avi:jira:updated:issue and ignores Knox feedback comments', async () => {
+    const storage = new InMemoryStorageAdapter();
+    const jira = new FakeJiraAdapter();
+    const decisions = new DecisionEngine(storage);
+
+    await decisions.recordDecision({
+      projectKey: 'KNOX',
+      actor: 'alice',
+      kind: 'guardrail',
+      summary: 'Never bypass Forge SQL parameterized queries',
+      files: ['src/adapters/forgeSqlStorage.ts'],
+    });
+
+    const onIssueUpdated = createIssueUpdatedHandler({ storage, jira });
+    const res = await onIssueUpdated({
+      issue: {
+        key: 'KNOX-42',
+        fields: {
+          project: { key: 'KNOX' },
+          summary: 'Update SQL adapter',
+          description: 'See https://github.com/acme/knox/pull/7 and src/adapters/forgeSqlStorage.ts',
+        },
+      },
+    });
+
+    expect(res.passed).toBe(false);
+    expect(res.alerted).toBe(true);
+    expect(jira.comments).toHaveLength(1);
+    expect(jira.comments[0]?.bodyText).toContain('knox:guardrail-alert');
+    expect(jira.comments[0]?.bodyText).toContain('acme/knox #7');
+
+    // Feedback loop guard: ignore Knox's own comment
+    const loopRes = await onIssueUpdated({
+      issue: {
+        key: 'KNOX-42',
+        fields: { project: { key: 'KNOX' }, summary: 'Update SQL adapter' },
+      },
+      comment: { body: jira.comments[0]?.bodyText },
+    });
+    expect(loopRes.alerted).toBe(false);
+    expect(jira.comments).toHaveLength(1);
   });
 });

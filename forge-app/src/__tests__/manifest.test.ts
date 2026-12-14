@@ -41,6 +41,7 @@ describe('manifest.yml (structural)', () => {
     expect(manifest).toContain('jira:issuePanel:');
     expect(manifest).toContain('avi:forge:installed:app');
     expect(manifest).toContain('avi:forge:upgraded:app');
+    expect(manifest).toContain('avi:jira:updated:issue');
     expect(manifest).toMatch(/app:\s*\n[\s\S]*rovo:/);
   });
 

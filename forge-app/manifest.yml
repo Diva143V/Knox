@@ -9,6 +9,10 @@ modules:
       events:
         - avi:forge:installed:app
         - avi:forge:upgraded:app
+    - key: knox-issue-updated-trigger
+      function: knox-issue-updated-fn
+      events:
+        - avi:jira:updated:issue
 
   rovo:agent:
     - key: knox-rovo-agent
@@ -546,6 +550,8 @@ modules:
       handler: resolvers/projectPageResolver.handler
     - key: knox-ip-resolver
       handler: resolvers/issuePanelResolver.handler
+    - key: knox-issue-updated-fn
+      handler: resolvers/triggerHandler.onIssueUpdated
 
 resources:
   - key: knox-custom-ui

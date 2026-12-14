@@ -353,7 +353,7 @@ export function groupRelatedEntries(entries: ParsedIngestEntry[]): ParsedIngestE
   return grouped;
 }
 
-function extractFilePaths(text: string): string[] {
+export function extractFilePaths(text: string): string[] {
   const matches = text.match(/(?:[a-zA-Z0-9_.-]+\/)+[a-zA-Z0-9_.-]+\.[a-zA-Z0-9]+/g) ?? [];
   return Array.from(new Set(matches.slice(0, 10)));
 }
