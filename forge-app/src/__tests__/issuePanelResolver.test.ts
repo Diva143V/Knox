@@ -225,4 +225,133 @@ describe('issuePanelResolver handlers', () => {
       { issueKey: 'DEMO-42', assigneeAccountId: 'acc-new-owner' },
     ]);
   });
+
+  it('returns capabilities in loadIssueContext, enforces RBAC, and derives actor/waivedBy from context.accountId', async () => {
+    const { decisions, jira, roster, handlers } = createTestHandlers();
+    jira.permissions = {
+      administerProjects: false,
+      createIssues: false,
+      assignIssues: false,
+    };
+
+    await roster.addMember({
+      projectKey: 'DEMO',
+      accountId: 'acc-owner',
+      displayName: 'Guardrail Owner',
+      role: 'guardrail_owner',
+      ownedPaths: ['src/*'],
+    });
+    await roster.addMember({
+      projectKey: 'DEMO',
+      accountId: 'acc-resolver',
+      displayName: 'Doubt Resolver',
+      role: 'doubt_resolver',
+      ownedPaths: ['src/*'],
+    });
+
+    const doubt = await decisions.recordDecision({
+      projectKey: 'DEMO',
+      issueKey: 'DEMO-15',
+      actor: 'dev',
+      kind: 'doubt',
+      summary: 'Need RBAC check?',
+    });
+    const guardrail = await decisions.recordDecision({
+      projectKey: 'DEMO',
+      issueKey: 'DEMO-15',
+      actor: 'dev',
+      kind: 'guardrail',
+      summary: 'Protect resolver',
+      files: ['src/resolver.ts'],
+    });
+
+    // loadIssueContext returns viewer capabilities for unlisted user & owner capabilities for owner
+    const viewerCtx = await handlers.loadIssueContext(
+      { projectKey: 'DEMO', issueKey: 'DEMO-15' },
+      { accountId: 'acc-viewer' },
+    );
+    expect(viewerCtx.capabilities.role).toBe('viewer');
+    expect(viewerCtx.capabilities.canMutateDecisions).toBe(false);
+
+    const ownerCtx = await handlers.loadIssueContext(
+      { projectKey: 'DEMO', issueKey: 'DEMO-15' },
+      { accountId: 'acc-owner' },
+    );
+    expect(ownerCtx.capabilities.role).toBe('guardrail_owner');
+    expect(ownerCtx.capabilities.canWaiveGuardrail).toBe(true);
+
+    // Viewer & missing context fail closed on all mutating handlers
+    await expect(
+      handlers.resolveDoubt(
+        { projectKey: 'DEMO', decisionId: doubt.id, resolutionNote: 'Nope' },
+        { accountId: 'acc-viewer' },
+      ),
+    ).rejects.toThrow(/Forbidden/);
+
+    await expect(
+      handlers.resolveDoubt({
+        projectKey: 'DEMO',
+        decisionId: doubt.id,
+        resolutionNote: 'Nope anon',
+      }),
+    ).rejects.toThrow(/Forbidden/);
+
+    await expect(
+      handlers.supersedeDecision(
+        { projectKey: 'DEMO', supersedesId: guardrail.id, summary: 'Denied' },
+        { accountId: 'acc-viewer' },
+      ),
+    ).rejects.toThrow(/Forbidden/);
+
+    await expect(
+      handlers.createFollowUpTicket(
+        { projectKey: 'DEMO', decisionId: doubt.id },
+        { accountId: 'acc-viewer' },
+      ),
+    ).rejects.toThrow(/Forbidden/);
+
+    await expect(
+      handlers.reassignIssue(
+        { projectKey: 'DEMO', issueKey: 'DEMO-15', assigneeAccountId: 'acc-owner' },
+        { accountId: 'acc-viewer' },
+      ),
+    ).rejects.toThrow(/Forbidden/);
+
+    // Doubt resolver cannot waive guardrails
+    await expect(
+      handlers.waiveGuardrail(
+        {
+          projectKey: 'DEMO',
+          decisionId: guardrail.id,
+          waiveReason: 'Unauthorized waive',
+          waivedBy: 'spoofed-owner',
+        },
+        { accountId: 'acc-resolver' },
+      ),
+    ).rejects.toThrow(/Forbidden/);
+
+    // Guardrail owner can waive and waivedBy is derived from context.accountId
+    const waived = await handlers.waiveGuardrail(
+      {
+        projectKey: 'DEMO',
+        decisionId: guardrail.id,
+        waiveReason: 'Approved',
+        waivedBy: 'spoofed-owner',
+      },
+      { accountId: 'acc-owner' },
+    );
+    expect(waived.waivedBy).toBe('acc-owner');
+
+    // supersedeDecision derives actor from context.accountId
+    const superseded = await handlers.supersedeDecision(
+      {
+        projectKey: 'DEMO',
+        supersedesId: guardrail.id,
+        summary: 'Superseded by resolver',
+        actor: 'spoofed-actor',
+      },
+      { accountId: 'acc-resolver' },
+    );
+    expect(superseded.actor).toBe('acc-resolver');
+  });
 });

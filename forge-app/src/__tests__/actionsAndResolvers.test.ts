@@ -19,6 +19,7 @@ function createTestHandlers() {
 
   const handlers = createKnoxActionHandlers({
     storage,
+    jira,
     decisions,
     guardrails,
     roster,
@@ -27,7 +28,7 @@ function createTestHandlers() {
     ingest,
   });
 
-  return { storage, jira, confluence, decisions, context, ingest, handlers };
+  return { storage, jira, confluence, decisions, roster, context, ingest, handlers };
 }
 
 describe('Knox Forge action handlers', () => {
@@ -488,5 +489,157 @@ describe('Knox Forge action handlers', () => {
         },
       }),
     ).rejects.toThrow(/waivedBy/i);
+  });
+
+  it('enforces RBAC capabilities and derives attribution from context.accountId across action handlers', async () => {
+    const { handlers, jira, roster, decisions, context, confluence } = createTestHandlers();
+    jira.permissions = {
+      administerProjects: false,
+      createIssues: false,
+      assignIssues: false,
+    };
+
+    await roster.addMember({
+      projectKey: 'KNOX',
+      accountId: 'acc-owner',
+      displayName: 'Guardrail Owner',
+      role: 'guardrail_owner',
+      ownedPaths: ['src/*'],
+    });
+    await roster.addMember({
+      projectKey: 'KNOX',
+      accountId: 'acc-resolver',
+      displayName: 'Doubt Resolver',
+      role: 'doubt_resolver',
+      ownedPaths: ['src/*'],
+    });
+
+    const guardrail = await decisions.recordDecision({
+      projectKey: 'KNOX',
+      actor: 'architect',
+      kind: 'guardrail',
+      summary: 'Protect storage adapter',
+      files: ['src/adapters/forgeSqlStorage.ts'],
+    });
+    const session = await context.beginSession({
+      projectKey: 'KNOX',
+      actor: 'acc-resolver',
+      task: 'RBAC check',
+    });
+    confluence.pages.set('99', {
+      id: '99',
+      title: 'ADR-99',
+      spaceId: '1',
+      bodyText: 'Use RBAC.',
+    });
+
+    // Viewer and missing accountId fail closed on mutating actions
+    await expect(
+      handlers.knoxRecordDecision({
+        payload: { projectKey: 'KNOX', kind: 'decide', summary: 'Denied' },
+        context: { accountId: 'acc-viewer' },
+      }),
+    ).rejects.toThrow(/Forbidden/);
+
+    await expect(
+      handlers.knoxRecordDecision({
+        payload: { projectKey: 'KNOX', kind: 'decide', summary: 'Denied anon' },
+      }),
+    ).rejects.toThrow(/Forbidden/);
+
+    await expect(
+      handlers.knoxImportConfluenceAdr({
+        payload: { projectKey: 'KNOX', pageId: '99' },
+        context: { accountId: 'acc-viewer' },
+      }),
+    ).rejects.toThrow(/Forbidden/);
+
+    await expect(
+      handlers.knoxUpdate({
+        payload: { projectKey: 'KNOX', raw: 'We decided to use X.' },
+        context: { accountId: 'acc-viewer' },
+      }),
+    ).rejects.toThrow(/Forbidden/);
+
+    await expect(
+      handlers.knoxHandoff({
+        payload: { projectKey: 'KNOX', sessionId: session.session.id },
+        context: { accountId: 'acc-viewer' },
+      }),
+    ).rejects.toThrow(/Forbidden/);
+
+    await expect(
+      handlers.knoxCreateTicket({
+        payload: { projectKey: 'KNOX', decisionId: guardrail.id },
+        context: { accountId: 'acc-viewer' },
+      }),
+    ).rejects.toThrow(/Forbidden/);
+
+    // Non-admin rostered member cannot manage roster
+    await expect(
+      handlers.knoxAddRosterUser({
+        payload: {
+          projectKey: 'KNOX',
+          accountId: 'acc-new',
+          displayName: 'New User',
+          role: 'reviewer',
+        },
+        context: { accountId: 'acc-owner' },
+      }),
+    ).rejects.toThrow(/Forbidden/);
+
+    // Doubt resolver cannot waive guardrails
+    await expect(
+      handlers.knoxWaiveGuardrail({
+        payload: {
+          projectKey: 'KNOX',
+          decisionId: guardrail.id,
+          reason: 'Should fail',
+          waivedBy: 'spoofed-owner',
+        },
+        context: { accountId: 'acc-resolver' },
+      }),
+    ).rejects.toThrow(/Forbidden/);
+
+    // Guardrail owner can waive, and context.accountId overrides spoofed payload.waivedBy
+    const waived = await handlers.knoxWaiveGuardrail({
+      payload: {
+        projectKey: 'KNOX',
+        decisionId: guardrail.id,
+        reason: 'Approved migration',
+        waivedBy: 'spoofed-user',
+      },
+      context: { accountId: 'acc-owner' },
+    });
+    expect(waived.body).toContain('Waived by:** acc-owner');
+    expect(waived.body).not.toContain('spoofed-user');
+
+    // knoxRecordDecision derives actor from context.accountId over payload.actor
+    const recorded = await handlers.knoxRecordDecision({
+      payload: {
+        projectKey: 'KNOX',
+        kind: 'decide',
+        summary: 'Derived actor check',
+        actor: 'spoofed-actor',
+      },
+      context: { accountId: 'acc-resolver' },
+    });
+    expect(recorded.body).toContain('Knox decision recorded');
+    const allDecisions = await decisions.listDecisions({ projectKey: 'KNOX' });
+    const match = allDecisions.find((d) => d.summary === 'Derived actor check');
+    expect(match?.actor).toBe('acc-resolver');
+
+    // Fallback to 'rovo' when neither accountId nor payload.actor is provided (admin)
+    jira.permissions.administerProjects = true;
+    const rovoRecorded = await handlers.knoxRecordDecision({
+      payload: {
+        projectKey: 'KNOX',
+        kind: 'note',
+        summary: 'Rovo fallback actor',
+      },
+    });
+    expect(rovoRecorded.body).toContain('Knox decision recorded');
+    const afterRovo = await decisions.listDecisions({ projectKey: 'KNOX' });
+    expect(afterRovo.find((d) => d.summary === 'Rovo fallback actor')?.actor).toBe('rovo');
   });
 });

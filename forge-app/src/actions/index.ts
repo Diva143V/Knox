@@ -1,13 +1,18 @@
 import { ForgeConfluenceAdapter } from '../adapters/forgeConfluenceAdapter';
 import { ForgeJiraAdapter } from '../adapters/forgeJiraAdapter';
 import { ForgeSqlStorageAdapter } from '../adapters/forgeSqlStorage';
+import {
+  assertCapability,
+  type CapabilityKey,
+  resolveCapabilities,
+} from '../domain/authPolicy';
 import { ContextEngine } from '../domain/contextEngine';
 import { DecisionEngine } from '../domain/decisionEngine';
 import { GuardrailMatcher } from '../domain/guardrailMatcher';
 import { IngestEngine } from '../domain/ingestEngine';
 import { RosterEngine } from '../domain/rosterEngine';
 import { createAndLinkTicket } from '../domain/ticketLink';
-import type { ConfluencePort, StoragePort } from '../domain/types';
+import type { ConfluencePort, JiraPort, StoragePort } from '../domain/types';
 import {
   optionalString,
   parseContextView,
@@ -32,6 +37,7 @@ export interface ActionResponse {
 
 export interface KnoxActionDeps {
   storage: StoragePort;
+  jira: JiraPort;
   decisions: DecisionEngine;
   guardrails: GuardrailMatcher;
   roster: RosterEngine;
@@ -62,15 +68,33 @@ function unwrapContext(event: unknown): ForgeActionContext {
 }
 
 function resolveActor(payload: Record<string, unknown>, context: ForgeActionContext): string {
-  return context.accountId?.trim() || requireString(payload.actor, 'actor');
+  return context.accountId?.trim() || optionalString(payload.actor) || 'rovo';
 }
 
 function resolveOptionalActor(
   payload: Record<string, unknown>,
   context: ForgeActionContext,
-  fallback = 'agent',
+  fallback = 'rovo',
 ): string {
   return context.accountId?.trim() || optionalString(payload.actor) || fallback;
+}
+
+async function enforceActionCapability(
+  deps: KnoxActionDeps,
+  projectKey: string,
+  actionContext: ForgeActionContext,
+  capability: CapabilityKey,
+  label: string,
+): Promise<void> {
+  const [permissions, roster] = await Promise.all([
+    deps.jira.getMyPermissions(projectKey),
+    deps.storage.listRosterMembers(projectKey),
+  ]);
+  const caps = resolveCapabilities(
+    { accountId: actionContext.accountId?.trim() || null, permissions },
+    roster,
+  );
+  assertCapability(caps, capability, label);
 }
 
 function formatMarkdown(title: string, lines: string[]): ActionResponse {
@@ -107,8 +131,16 @@ export function createKnoxActionHandlers(deps: KnoxActionDeps) {
   ): Promise<ActionResponse> {
     const payload = unwrapPayload(event);
     const context = unwrapContext(event);
+    const projectKey = requireString(payload.projectKey, 'projectKey');
+    await enforceActionCapability(
+      deps,
+      projectKey,
+      context,
+      'canMutateDecisions',
+      'record decision',
+    );
     const decision = await decisions.recordDecision({
-      projectKey: requireString(payload.projectKey, 'projectKey'),
+      projectKey,
       actor: resolveActor(payload, context),
       kind: parseDecisionKind(payload.kind),
       summary: requireString(payload.summary, 'summary'),
@@ -207,8 +239,17 @@ export function createKnoxActionHandlers(deps: KnoxActionDeps) {
 
   async function knoxAddRosterUser(event: unknown): Promise<ActionResponse> {
     const payload = unwrapPayload(event);
+    const context = unwrapContext(event);
+    const projectKey = requireString(payload.projectKey, 'projectKey');
+    await enforceActionCapability(
+      deps,
+      projectKey,
+      context,
+      'canManageRoster',
+      'add roster user',
+    );
     const member = await roster.addMember({
-      projectKey: requireString(payload.projectKey, 'projectKey'),
+      projectKey,
       accountId: requireString(payload.accountId, 'accountId'),
       displayName: requireString(payload.displayName, 'displayName'),
       role: parseRosterRole(payload.role),
@@ -230,6 +271,13 @@ export function createKnoxActionHandlers(deps: KnoxActionDeps) {
     const payload = unwrapPayload(event);
     const context = unwrapContext(event);
     const projectKey = requireString(payload.projectKey, 'projectKey');
+    await enforceActionCapability(
+      deps,
+      projectKey,
+      context,
+      'canCreateTicket',
+      'create Jira ticket',
+    );
     const decisionId = requireString(payload.decisionId, 'decisionId');
 
     const { created, linkDecision, relationType } = await createAndLinkTicket(
@@ -259,8 +307,16 @@ export function createKnoxActionHandlers(deps: KnoxActionDeps) {
   async function knoxImportConfluenceAdr(event: unknown): Promise<ActionResponse> {
     const payload = unwrapPayload(event);
     const context = unwrapContext(event);
+    const projectKey = requireString(payload.projectKey, 'projectKey');
+    await enforceActionCapability(
+      deps,
+      projectKey,
+      context,
+      'canMutateDecisions',
+      'import Confluence ADR',
+    );
     const imported = await decisions.importConfluenceAdr(
-      requireString(payload.projectKey, 'projectKey'),
+      projectKey,
       requireString(payload.pageId, 'pageId'),
       resolveActor(payload, context),
       confluence,
@@ -349,8 +405,17 @@ export function createKnoxActionHandlers(deps: KnoxActionDeps) {
 
   async function knoxHandoff(event: unknown): Promise<ActionResponse> {
     const payload = unwrapPayload(event);
+    const actionContext = unwrapContext(event);
+    const projectKey = requireString(payload.projectKey, 'projectKey');
+    await enforceActionCapability(
+      deps,
+      projectKey,
+      actionContext,
+      'canMutateDecisions',
+      'handoff session',
+    );
     const result = await contextEngine.handoffSession(
-      requireString(payload.projectKey, 'projectKey'),
+      projectKey,
       requireString(payload.sessionId, 'sessionId'),
       parseOptionalInteger(payload.budget, 800),
     );
@@ -372,9 +437,16 @@ export function createKnoxActionHandlers(deps: KnoxActionDeps) {
     const payload = unwrapPayload(event);
     const actionContext = unwrapContext(event);
     const projectKey = requireString(payload.projectKey, 'projectKey');
+    await enforceActionCapability(
+      deps,
+      projectKey,
+      actionContext,
+      'canMutateDecisions',
+      'update project memory',
+    );
     const raw = requireString(payload.raw, 'raw');
     const toolHint = parseIngestToolName(payload.toolHint);
-    const actor = optionalString(payload.actor) ?? actionContext.accountId?.trim();
+    const actor = resolveActor(payload, actionContext);
     const dryRun = parseOptionalBoolean(payload.dryRun, false);
 
     if (dryRun) {
@@ -440,10 +512,16 @@ export function createKnoxActionHandlers(deps: KnoxActionDeps) {
     const payload = unwrapPayload(event);
     const actionContext = unwrapContext(event);
     const projectKey = requireString(payload.projectKey, 'projectKey');
+    await enforceActionCapability(
+      deps,
+      projectKey,
+      actionContext,
+      'canWaiveGuardrail',
+      'waive guardrail',
+    );
     const decisionId = requireString(payload.decisionId, 'decisionId');
     const waivedBy =
-      optionalString(payload.waivedBy) ??
-      (actionContext.accountId?.trim() || requireString(payload.waivedBy, 'waivedBy'));
+      actionContext.accountId?.trim() || requireString(payload.waivedBy, 'waivedBy');
     const reason = requireString(payload.reason, 'reason');
     const issueKey = optionalString(payload.issueKey) ?? null;
 
@@ -482,12 +560,14 @@ export function createKnoxActionHandlers(deps: KnoxActionDeps) {
 }
 
 const storage = new ForgeSqlStorageAdapter();
+const jira = new ForgeJiraAdapter();
 const decisionsEngine = new DecisionEngine(storage);
 const defaultDeps: KnoxActionDeps = {
   storage,
+  jira,
   decisions: decisionsEngine,
   guardrails: new GuardrailMatcher(storage),
-  roster: new RosterEngine(storage, new ForgeJiraAdapter()),
+  roster: new RosterEngine(storage, jira),
   confluence: new ForgeConfluenceAdapter(),
   context: new ContextEngine(storage),
   ingest: new IngestEngine(storage, decisionsEngine),
