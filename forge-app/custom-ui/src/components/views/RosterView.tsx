@@ -117,12 +117,36 @@ export async function reassignIssueAction(
   return port.reassignIssue(projectKey, trimmedKey, assigneeAccountId);
 }
 
-export const ROSTER_ROLE_OPTIONS: ReadonlyArray<{ value: RosterRole; label: string }> = [
-  { value: 'guardrail_owner', label: 'Guardrail owner' },
-  { value: 'doubt_resolver', label: 'Doubt resolver' },
-  { value: 'reviewer', label: 'Reviewer' },
-  { value: 'contributor', label: 'Contributor' },
+export const ROSTER_ROLE_OPTIONS: ReadonlyArray<{
+  value: RosterRole;
+  label: string;
+  rights: string;
+}> = [
+  {
+    value: 'guardrail_owner',
+    label: 'Guardrail owner',
+    rights: 'Read, record/mutate decisions, and waive guardrails',
+  },
+  {
+    value: 'doubt_resolver',
+    label: 'Doubt resolver',
+    rights: 'Read, record/mutate decisions, and resolve doubts',
+  },
+  {
+    value: 'reviewer',
+    label: 'Reviewer',
+    rights: 'Read-only access (blocks mutations and ticket edits)',
+  },
+  {
+    value: 'contributor',
+    label: 'Contributor',
+    rights: 'Read and record/mutate decisions & create tickets',
+  },
 ];
+
+export function describeRosterRole(role: RosterRole): string {
+  return ROSTER_ROLE_OPTIONS.find((r) => r.value === role)?.rights ?? role;
+}
 
 export const FRAMEWORK_PACK_OPTIONS = [
   { value: 'atlassian-forge', label: 'Atlassian Forge' },
@@ -364,6 +388,27 @@ export const RosterView: React.FC<RosterViewProps> = ({
       onRefresh?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to remove roster member');
+    } finally {
+      setRosterBusy(false);
+    }
+  };
+
+  const handleUpdateMemberRole = async (member: RosterMember, nextRole: RosterRole) => {
+    if (nextRole === member.role) return;
+    setRosterBusy(true);
+    setError(null);
+    try {
+      await port.addRosterMember({
+        projectKey,
+        accountId: member.accountId,
+        displayName: member.displayName,
+        role: nextRole,
+        ownedPaths: member.ownedPaths,
+      });
+      onToast?.(`Updated ${member.displayName} role to ${nextRole}`, 'success');
+      onRefresh?.();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update member role');
     } finally {
       setRosterBusy(false);
     }
@@ -619,9 +664,31 @@ export const RosterView: React.FC<RosterViewProps> = ({
                       <span className="truncate text-xs font-medium text-[var(--foreground)]">
                         {member.displayName}
                       </span>
-                      <span className="rounded border border-[#4a8ad6]/40 bg-[var(--primary-muted)] px-1.5 py-0.5 font-mono text-[10px] text-[#79b8ff]">
-                        {member.role}
-                      </span>
+                      {caps.canManageRoster ? (
+                        <select
+                          aria-label={`Role for ${member.displayName}`}
+                          value={member.role}
+                          disabled={rosterBusy}
+                          onChange={(e) =>
+                            void handleUpdateMemberRole(member, e.target.value as RosterRole)
+                          }
+                          title={describeRosterRole(member.role)}
+                          className="rounded border border-[#4a8ad6]/40 bg-[var(--primary-muted)] px-1.5 py-0.5 font-mono text-[10px] text-[#79b8ff] focus:border-[var(--primary)] focus:outline-none disabled:opacity-50"
+                        >
+                          {ROSTER_ROLE_OPTIONS.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <span
+                          title={describeRosterRole(member.role)}
+                          className="rounded border border-[#4a8ad6]/40 bg-[var(--primary-muted)] px-1.5 py-0.5 font-mono text-[10px] text-[#79b8ff]"
+                        >
+                          {member.role}
+                        </span>
+                      )}
                     </div>
                     <div className="mt-0.5 truncate font-mono text-[11px] text-[var(--muted-foreground)]">
                       {member.ownedPaths.length > 0 ? member.ownedPaths.join(', ') : 'All paths'}

@@ -45,6 +45,7 @@ describe('RosterView (T-B10)', () => {
       'contributor',
     ]);
     expect(html).toContain('guardrail_owner');
+    expect(html).toContain('Role for Diwakar Venkat');
   });
 
   it('parses comma-separated file globs and checks guardrails', async () => {
