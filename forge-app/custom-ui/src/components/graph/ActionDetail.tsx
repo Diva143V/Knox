@@ -322,7 +322,7 @@ export const ActionDetail: React.FC<ActionDetailProps> = ({
         {!decision.issueKey && caps.canCreateTicket && (
           <button
             type="button"
-            disabled={busyAction !== null}
+            disabled={busyAction !== null || Boolean(decision.issueKey)}
             onClick={handleCreateTicket}
             className="flex cursor-pointer items-center gap-1 rounded bg-[var(--primary)] px-2.5 py-1 font-medium text-[var(--primary-foreground)] hover:bg-[var(--primary-hover)] disabled:opacity-50"
           >

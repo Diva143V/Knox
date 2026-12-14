@@ -62,6 +62,7 @@ const App = () => {
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [suggestionNotice, setSuggestionNotice] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     if (!projectKey || !issueKey) return;
@@ -82,16 +83,33 @@ const App = () => {
         setDefaultIssueType(projectMeta.issueTypes[0]!);
       }
 
-      const suggestions = await Promise.all(
-        data.openDoubts.map(async (doubt) => {
-          const match = await knoxInvoke<RosterMember | null>('suggestAssignee', {
+      const suggestionResults = await Promise.allSettled(
+        data.openDoubts.map(async (doubt) => ({
+          doubtId: doubt.id,
+          match: await knoxInvoke<RosterMember | null>('suggestAssignee', {
             projectKey,
             decisionId: doubt.id,
-          });
-          return [doubt.id, match] as const;
-        }),
+          }),
+        })),
       );
-      setAssignees(Object.fromEntries(suggestions));
+      const assigneeMap: Record<string, RosterMember | null> = {};
+      let failedSuggestions = 0;
+      for (let i = 0; i < suggestionResults.length; i++) {
+        const result = suggestionResults[i]!;
+        const doubtId = data.openDoubts[i]!.id;
+        if (result.status === 'fulfilled') {
+          assigneeMap[result.value.doubtId] = result.value.match;
+        } else {
+          assigneeMap[doubtId] = null;
+          failedSuggestions += 1;
+        }
+      }
+      setAssignees(assigneeMap);
+      setSuggestionNotice(
+        failedSuggestions > 0
+          ? `Could not load assignee suggestions for ${failedSuggestions} open doubt(s). You can still resolve doubts or create tickets.`
+          : null,
+      );
     } catch (err) {
       setError(formatInvokeError(err));
       setContext(null);
@@ -246,6 +264,12 @@ const App = () => {
       {error ? (
         <SectionMessage appearance="error">
           <Text>{error}</Text>
+        </SectionMessage>
+      ) : null}
+
+      {suggestionNotice ? (
+        <SectionMessage appearance="information">
+          <Text>{suggestionNotice}</Text>
         </SectionMessage>
       ) : null}
 

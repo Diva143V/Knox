@@ -125,6 +125,8 @@ describe('DecisionEngine & GuardrailMatcher', () => {
     const unrelated = await matcher.checkFiles('KNOX', ['src/apple.ts']);
     expect(unrelated.passed).toBe(true);
     expect(unrelated.findings).toHaveLength(0);
+    expect(unrelated.coverage).toBe('none');
+    expect(unrelated.unmatchedFiles).toEqual(['src/apple.ts']);
 
     const warningOnly = await matcher.checkFiles('KNOX', ['src/cache/store.ts']);
     expect(warningOnly.passed).toBe(true);
@@ -228,16 +230,20 @@ describe('DecisionEngine & GuardrailMatcher', () => {
 
     const pack = await matcher.applyFrameworkPack('KNOX', 'atlassian-forge', 'architect', engine);
     expect(pack.length).toBe(2);
+    for (const rule of pack) {
+      expect(rule.files.some((f) => f.includes('forge-app/'))).toBe(true);
+    }
 
     const diff = [
-      'diff --git a/src/adapters/forgeJiraAdapter.ts b/src/adapters/forgeJiraAdapter.ts',
-      '+++ b/src/adapters/forgeJiraAdapter.ts',
+      'diff --git a/forge-app/src/adapters/forgeJiraAdapter.ts b/forge-app/src/adapters/forgeJiraAdapter.ts',
+      '+++ b/forge-app/src/adapters/forgeJiraAdapter.ts',
       '+  await api.asApp().requestJira(...);',
     ].join('\n');
 
     const blocked = await matcher.checkDiff('KNOX', diff, 'abc1234', 'KNOX-9');
     expect(blocked.passed).toBe(false);
-    expect(blocked.parsedFiles).toContain('src/adapters/forgeJiraAdapter.ts');
+    expect(blocked.parsedFiles).toContain('forge-app/src/adapters/forgeJiraAdapter.ts');
+    expect(blocked.coverage).toBe('full');
 
     const guardrailId = blocked.findings[0].decision.id;
     await matcher.waiveGuardrail('KNOX', guardrailId, 'sec-lead', 'Approved migration', 'KNOX-9');

@@ -13,6 +13,9 @@ export type FrameworkPackName =
   | 'rust-tauri'
   | 'security-auth';
 
+/** Cap per kind when loading decisions for guardrail evaluation; sets truncated when exceeded. */
+const GUARDRAIL_DECISION_LOAD_CAP = 500;
+
 const FRAMEWORK_PACKS: Record<
   FrameworkPackName,
   Array<{ summary: string; rationale: string; rejectedAlternatives: string[]; files: string[]; tags: string[] }>
@@ -22,14 +25,14 @@ const FRAMEWORK_PACKS: Record<
       summary: 'Keep @forge/sql queries inside StoragePort adapter',
       rationale: 'Preserves testable domain seams without Forge runtime.',
       rejectedAlternatives: ['Inline sql.prepare calls in UI resolvers'],
-      files: ['src/adapters/forgeSqlStorage.ts', 'src/resolvers/'],
+      files: ['forge-app/src/adapters/forgeSqlStorage.ts', 'forge-app/src/resolvers/'],
       tags: ['forge', 'storage'],
     },
     {
       summary: 'Use api.asUser() for user-initiated Jira mutations',
       rationale: 'Enforces Jira user permissions and accurate reporter attribution.',
       rejectedAlternatives: ['Use api.asApp() for user ticket creation'],
-      files: ['src/adapters/forgeJiraAdapter.ts'],
+      files: ['forge-app/src/adapters/forgeJiraAdapter.ts'],
       tags: ['forge', 'security'],
     },
   ],
@@ -38,7 +41,7 @@ const FRAMEWORK_PACKS: Record<
       summary: 'Route all IPC/Bridge calls through KnoxUiPort adapter',
       rationale: 'Keeps components decoupled from @forge/bridge for local preview and testing.',
       rejectedAlternatives: ['Call invoke() directly inside React components', 'Use any types for DTOs'],
-      files: ['src/services/', 'src/components/'],
+      files: ['forge-app/custom-ui/src/services/', 'forge-app/custom-ui/src/components/'],
       tags: ['react', 'typescript'],
     },
   ],
@@ -47,7 +50,7 @@ const FRAMEWORK_PACKS: Record<
       summary: 'Contain all raw SQL inside src/storage/',
       rationale: 'Storage owns SQLite connections and migrations; commands orchestrate only.',
       rejectedAlternatives: ['Raw SQL outside storage', 'Import src/mcp from src/commands'],
-      files: ['src/storage/', 'src/commands/'],
+      files: ['forge-app/src/storage/', 'forge-app/src/commands/'],
       tags: ['rust', 'architecture'],
     },
   ],
@@ -56,7 +59,7 @@ const FRAMEWORK_PACKS: Record<
       summary: 'Never commit secrets or hardcode API tokens in source',
       rationale: 'Credentials must be injected via Forge environment/secret storage.',
       rejectedAlternatives: ['Hardcoded API token', 'Disable OAuth scope checks'],
-      files: ['src/', 'manifest.yml'],
+      files: ['forge-app/src/', 'forge-app/manifest.yml'],
       tags: ['security', 'auth'],
     },
   ],
@@ -76,10 +79,7 @@ export class GuardrailMatcher {
     issueKey?: string,
   ): Promise<GuardrailCheckResult> {
     await this.storage.ensureReady();
-    const decisions = await this.storage.listDecisions({
-      projectKey,
-      currentOnly: true,
-    });
+    const { decisions, truncated } = await loadGuardrailScopeDecisions(this.storage, projectKey);
 
     const normalizedTargets = normalizePaths(files);
     const intentLower = intent.toLowerCase();
@@ -107,11 +107,12 @@ export class GuardrailMatcher {
           (!decision.waivedIssueKey || decision.waivedIssueKey === issueKey),
       );
 
-      const severity: GuardrailFinding['severity'] = isWaived
-        ? 'warning'
-        : matchedRejected.length > 0 || decision.kind === 'guardrail'
-          ? 'blocker'
-          : 'warning';
+      const severity = resolveFindingSeverity(
+        decision,
+        isWaived,
+        matchedFiles.length > 0,
+        matchedRejected.length > 0,
+      );
 
       const reason = isWaived
         ? `[Waived by ${decision.waivedBy}: ${decision.waiveReason ?? 'approved'}] ${buildReason(decision, matchedFiles, matchedRejected, isOpenDoubt)}`
@@ -133,9 +134,14 @@ export class GuardrailMatcher {
     });
 
     const hasBlocker = findings.some((f) => f.severity === 'blocker');
+    const { unmatchedFiles, coverage } = computeCoverage(normalizedTargets, findings);
+
     return {
       passed: !hasBlocker,
       findings,
+      unmatchedFiles,
+      coverage,
+      truncated,
     };
   }
 
@@ -213,6 +219,87 @@ export class GuardrailMatcher {
   }
 }
 
+async function loadGuardrailScopeDecisions(
+  storage: StoragePort,
+  projectKey: string,
+): Promise<{ decisions: KnoxDecision[]; truncated: boolean }> {
+  const overfetch = GUARDRAIL_DECISION_LOAD_CAP + 1;
+
+  const [guardrailRows, doubtRows] = await Promise.all([
+    storage.listDecisions({
+      projectKey,
+      currentOnly: true,
+      kind: 'guardrail',
+      limit: overfetch,
+    }),
+    storage.listDecisions({
+      projectKey,
+      currentOnly: true,
+      kind: 'doubt',
+      isResolved: false,
+      limit: overfetch,
+    }),
+  ]);
+
+  let truncated = false;
+  let guardrails = guardrailRows;
+  if (guardrailRows.length > GUARDRAIL_DECISION_LOAD_CAP) {
+    truncated = true;
+    guardrails = guardrailRows.slice(0, GUARDRAIL_DECISION_LOAD_CAP);
+  }
+  let doubts = doubtRows;
+  if (doubtRows.length > GUARDRAIL_DECISION_LOAD_CAP) {
+    truncated = true;
+    doubts = doubtRows.slice(0, GUARDRAIL_DECISION_LOAD_CAP);
+  }
+
+  const byId = new Map<string, KnoxDecision>();
+  for (const row of [...guardrails, ...doubts]) {
+    byId.set(row.id, row);
+  }
+
+  return { decisions: Array.from(byId.values()), truncated };
+}
+
+export function computeCoverage(
+  normalizedTargets: string[],
+  findings: GuardrailFinding[],
+): { unmatchedFiles: string[]; coverage: GuardrailCheckResult['coverage'] } {
+  if (normalizedTargets.length === 0) {
+    return { unmatchedFiles: [], coverage: 'full' };
+  }
+
+  const covered = new Set<string>();
+  for (const finding of findings) {
+    for (const file of finding.matchedFiles) {
+      covered.add(file);
+    }
+  }
+
+  const unmatchedFiles = normalizedTargets.filter((t) => !covered.has(t));
+
+  if (covered.size === 0) {
+    return { unmatchedFiles, coverage: 'none' };
+  }
+  if (unmatchedFiles.length > 0) {
+    return { unmatchedFiles, coverage: 'partial' };
+  }
+  return { unmatchedFiles: [], coverage: 'full' };
+}
+
+function resolveFindingSeverity(
+  decision: KnoxDecision,
+  isWaived: boolean,
+  hasFileMatch: boolean,
+  hasRejectedMatch: boolean,
+): GuardrailFinding['severity'] {
+  if (isWaived) return 'warning';
+  if (decision.kind === 'guardrail' && hasFileMatch) return 'blocker';
+  if (decision.kind === 'guardrail' && hasRejectedMatch) return 'blocker';
+  if (hasRejectedMatch) return 'warning';
+  return 'warning';
+}
+
 export function extractFilesFromDiff(diffText: string): string[] {
   const files = new Set<string>();
   for (const line of diffText.split('\n')) {
@@ -242,13 +329,16 @@ function findOverlappingFiles(decisionFiles: string[], targetFiles: string[]): s
   return matches;
 }
 
-function findRejectedMatches(rejected: string[], intentLower: string): string[] {
+export function findRejectedMatches(rejected: string[], intentLower: string): string[] {
   if (!intentLower) return [];
   return rejected.filter((alt) => {
-    const tokens = tokenize(alt, 3);
-    if (tokens.length === 0) return false;
+    const phrase = alt.trim().toLowerCase();
+    if (phrase && intentLower.includes(phrase)) return true;
+
+    const tokens = tokenize(alt, 5);
+    if (tokens.length < 2) return false;
     const hits = tokens.filter((t) => intentLower.includes(t)).length;
-    return hits >= Math.min(2, tokens.length);
+    return hits >= 2;
   });
 }
 

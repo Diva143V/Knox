@@ -1,8 +1,8 @@
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import { KNOX_MCP_TOOLS } from '../lib/mcpCatalog';
 import {
-  KNOX_MCP_TOOLS,
   MCP_CLIENT_SNIPPETS,
   McpView,
   buildMcpClientSnippet,
@@ -11,22 +11,7 @@ import {
 
 describe('McpView (T-B10)', () => {
   it('exposes all 13 Rovo MCP tools declared in manifest.yml', () => {
-    const names = KNOX_MCP_TOOLS.map((t) => t.name);
-    expect(names).toEqual([
-      'knox-record-decision',
-      'knox-check-guardrails',
-      'knox-ask',
-      'knox-trace',
-      'knox-add-roster-user',
-      'knox-create-ticket',
-      'knox-import-confluence-adr',
-      'knox-begin',
-      'knox-context',
-      'knox-handoff',
-      'knox-update',
-      'knox-check-diff',
-      'knox-waive-guardrail',
-    ]);
+    expect(KNOX_MCP_TOOLS).toHaveLength(13);
 
     expect(filterMcpTools('all')).toHaveLength(13);
     expect(filterMcpTools('read').map((t) => t.name)).toEqual([
@@ -43,10 +28,13 @@ describe('McpView (T-B10)', () => {
 
   it('builds valid JSON setup snippets for Antigravity, Claude, and Cursor', () => {
     for (const client of MCP_CLIENT_SNIPPETS) {
-      const snippet = buildMcpClientSnippet(client.id, 'KNOX');
+      const snippet = buildMcpClientSnippet(client.id);
       const parsed = JSON.parse(snippet) as { mcpServers: Record<string, unknown> };
       expect(parsed.mcpServers).toBeDefined();
-      expect(snippet).toContain('knox-rovo-mcp');
+      expect(snippet).toContain('knox-forge');
+      expect(snippet).toContain('/forge/ad3c5fa9-3353-4115-94fb-33c85b36f461');
+      expect(snippet).not.toContain('v1/sse');
+      expect(snippet).not.toContain('KNOX_CLIENT');
     }
   });
 

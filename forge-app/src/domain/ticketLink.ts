@@ -1,4 +1,5 @@
 import type { DecisionEngine } from './decisionEngine';
+import { browseUrlForIssue } from './jiraBrowseUrl';
 import type { RosterEngine } from './rosterEngine';
 import type {
   CreatedJiraIssue,
@@ -63,6 +64,28 @@ export async function createAndLinkTicket(
     throw new Error(`Decision ${input.decisionId} not found in ${input.projectKey}`);
   }
 
+  const relationType = ticketRelationType(source.kind);
+  const relations = await deps.decisions.listRelations(input.projectKey);
+  const existingLinkRel = relations.find(
+    (rel) => rel.targetId === source.id && rel.relationType === relationType,
+  );
+  if (existingLinkRel) {
+    const linkDecision = await deps.decisions.getDecision(
+      input.projectKey,
+      existingLinkRel.sourceId,
+    );
+    const followUpKey = linkDecision?.issueKey?.trim();
+    if (linkDecision && followUpKey) {
+      const created: CreatedJiraIssue = {
+        id: followUpKey,
+        key: followUpKey,
+        url: browseUrlForIssue(followUpKey),
+        assigneeAccountId: input.assigneeAccountId ?? null,
+      };
+      return { source, created, linkDecision, relationType };
+    }
+  }
+
   const created = await deps.roster.draftAndCreateTicket({
     projectKey: input.projectKey,
     decisionId: input.decisionId,
@@ -71,7 +94,6 @@ export async function createAndLinkTicket(
     summaryOverride: input.summaryOverride,
   });
 
-  const relationType = ticketRelationType(source.kind);
   const linkDecision = await linkTicketToDecision(deps.decisions, {
     projectKey: input.projectKey,
     source,

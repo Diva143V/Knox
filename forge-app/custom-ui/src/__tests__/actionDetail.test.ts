@@ -115,6 +115,25 @@ describe('ActionDetail Inspector & KnoxUiPort mutations (T-B8)', () => {
     expect(html).toContain('Delete');
   });
 
+  it('hides Create & Assign Ticket when decision already has an issue key', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(ActionDetail, {
+        decision: sampleDecisions[0],
+        allDecisions: sampleDecisions,
+        relations,
+        projectKey: 'KNOX',
+        bridge: new DemoBridgeAdapter(),
+        onSelectDecision: vi.fn(),
+        onOpenEdit: vi.fn(),
+        onUpdated: vi.fn(),
+        onDeleted: vi.fn(),
+        onToast: vi.fn(),
+      }),
+    );
+
+    expect(html).not.toContain('Create &amp; Assign Ticket');
+  });
+
   it('renders Waive Guardrail action for unwaived guardrails', () => {
     const html = renderToStaticMarkup(
       React.createElement(ActionDetail, {

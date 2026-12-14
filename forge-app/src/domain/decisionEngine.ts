@@ -238,6 +238,11 @@ export class DecisionEngine {
     return this.storage.listDecisions(filter);
   }
 
+  async listRelations(projectKey: string) {
+    await this.storage.ensureReady();
+    return this.storage.listRelations(projectKey);
+  }
+
   /** Traces causal ancestors and descendants around a root decision via BFS. */
   async traceLineage(
     projectKey: string,
@@ -372,9 +377,9 @@ export class DecisionEngine {
       kind: 'decide',
       summary: 'Run 100% Forge-Hosted with Forge SQL for Decision Graph',
       rationale:
-        'Keeps all customer data inside Atlassian ("Runs on Atlassian") and avoids external server ops during judging.',
+        'Our platform team is standardizing on Forge so decision intelligence stays in-tenant with Runs on Atlassian and without operating external app servers.',
       rejectedAlternatives: ['Forge Remote external server', 'Store entire graph in single 240 KiB KVS blob'],
-      files: ['forge-app/src/adapters/forgeSqlStorage.ts', 'forge-app/manifest.yml'],
+      files: ['forge-app/src/adapters/forgeSqlStorage.ts'],
       tags: ['architecture', 'forge-sql'],
       symbols: ['ForgeSqlStorageAdapter'],
     });

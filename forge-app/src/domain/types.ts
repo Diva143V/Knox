@@ -239,6 +239,9 @@ export interface GuardrailFinding {
 export interface GuardrailCheckResult {
   passed: boolean;
   findings: GuardrailFinding[];
+  unmatchedFiles?: string[];
+  coverage?: 'full' | 'partial' | 'none';
+  truncated?: boolean;
 }
 
 export interface JiraUserSummary {
@@ -362,6 +365,9 @@ export interface JiraPort {
     options?: { asApp?: boolean },
   ): Promise<boolean>;
   searchIssues(jql: string, limit?: number): Promise<JiraIndexedIssue[]>;
+  getProjectPermissions(
+    projectKey: string,
+  ): Promise<{ browse: boolean; administer: boolean }>;
 }
 
 /**

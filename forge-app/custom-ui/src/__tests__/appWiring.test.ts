@@ -1,6 +1,28 @@
+import { Writable } from 'node:stream';
 import React from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
+import { renderToPipeableStream, renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
+
+async function renderResolvedHtml(element: React.ReactElement): Promise<string> {
+  return new Promise((resolve, reject) => {
+    let html = '';
+    const stream = new Writable({
+      write(chunk, _enc, cb) {
+        html += chunk.toString();
+        cb();
+      },
+    });
+    const { pipe } = renderToPipeableStream(element, {
+      onAllReady() {
+        pipe(stream);
+        stream.on('finish', () => resolve(html));
+      },
+      onError(err) {
+        reject(err);
+      },
+    });
+  });
+}
 
 vi.mock('@forge/bridge', () => ({
   invoke: vi.fn(),
@@ -9,6 +31,7 @@ vi.mock('@forge/bridge', () => ({
 
 import { invoke } from '@forge/bridge';
 import { App } from '../App';
+import { CapabilitiesErrorBanner } from '../components/layout/CapabilitiesErrorBanner';
 import { DemoBridgeAdapter } from '../services/demoBridge';
 import { ForgeBridgeAdapter } from '../services/forgeBridge';
 import type { ViewId } from '../components/layout/shellState';
@@ -34,20 +57,32 @@ describe('App wiring (T-B10)', () => {
     }
   });
 
-  it('wires IngestView, McpView, and RosterView content when selected', () => {
+  it('surfaces capability load failures with retry instead of failing silently', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(CapabilitiesErrorBanner, {
+        message: 'Resolver unavailable',
+        onRetry: () => undefined,
+      }),
+    );
+    expect(html).toContain('Permissions could not be loaded');
+    expect(html).toContain('Resolver unavailable');
+    expect(html).toContain('Retry');
+  });
+
+  it('wires IngestView, McpView, and RosterView content when selected', async () => {
     const port = new DemoBridgeAdapter();
 
-    const ingestHtml = renderToStaticMarkup(
+    const ingestHtml = await renderResolvedHtml(
       React.createElement(App, { port, initialView: 'ingest' }),
     );
     expect(ingestHtml).toContain('Dry-Run Preview');
 
-    const mcpHtml = renderToStaticMarkup(
+    const mcpHtml = await renderResolvedHtml(
       React.createElement(App, { port, initialView: 'mcp' }),
     );
     expect(mcpHtml).toContain('knox-record-decision');
 
-    const rosterHtml = renderToStaticMarkup(
+    const rosterHtml = await renderResolvedHtml(
       React.createElement(App, { port, initialView: 'roster' }),
     );
     expect(rosterHtml).toContain('Create &amp; Assign');

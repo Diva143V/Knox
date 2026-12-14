@@ -1,198 +1,110 @@
 import { describe, expect, it } from 'vitest';
-import { assertCapability, resolveCapabilities } from '../domain/authPolicy';
-import type { RosterMember } from '../domain/types';
+import {
+  AuthPolicy,
+  AuthorizationError,
+  createProjectAccessFromMaps,
+  validateRosterRole,
+} from '../domain/authPolicy';
+import { InMemoryStorageAdapter } from './fakes';
 
-function makeMember(
-  accountId: string,
-  role: RosterMember['role'],
-  ownedPaths: string[] = [],
-): RosterMember {
-  return {
-    projectKey: 'KNOX',
-    accountId,
-    displayName: accountId,
-    avatarUrl: null,
-    role,
-    ownedPaths,
-    addedAt: '2026-12-14T00:00:00.000Z',
-  };
+function policyFor(opts: {
+  admins?: string[];
+  browseDeny?: string[];
+  projects?: string[];
+}) {
+  const storage = new InMemoryStorageAdapter();
+  const access = createProjectAccessFromMaps({
+    existingProjects: new Set(opts.projects ?? ['KNOX', 'OTHER']),
+    administer: new Set((opts.admins ?? []).map((id) => `KNOX::${id}`)),
+    browse: async (projectKey, accountId) => {
+      if ((opts.browseDeny ?? []).includes(`${projectKey}::${accountId}`)) {
+        return false;
+      }
+      return true;
+    },
+  });
+  return { storage, auth: new AuthPolicy(storage, access) };
 }
 
-describe('AuthorizationPolicy RBAC (T-A11)', () => {
-  it('grants full admin capabilities to Jira Project Admin even when roster is non-empty', () => {
-    const roster = [makeMember('user-2', 'guardrail_owner', ['src/**'])];
-    const caps = resolveCapabilities(
-      {
-        accountId: 'admin-1',
-        permissions: {
-          administerProjects: true,
-          createIssues: false,
-          assignIssues: false,
-        },
-      },
-      roster,
-    );
-
-    expect(caps).toEqual({
-      role: 'admin',
-      canManageRoster: true,
-      canWaiveGuardrail: true,
-      canDeleteDecision: true,
-      canMutateDecisions: true,
-      canCreateTicket: true,
-    });
+describe('AuthPolicy', () => {
+  it('denies mutate when roster is empty for non-admin', async () => {
+    const { auth } = policyFor({});
+    const caps = await auth.resolveCapabilities('KNOX', 'user-1');
+    expect(caps.canRead).toBe(true);
+    expect(caps.canMutateDecisions).toBe(false);
+    expect(caps.canBootstrapRoster).toBe(false);
+    expect(caps.role).toBe('none');
+    await expect(
+      auth.requireCapability('KNOX', 'user-1', 'mutateDecisions'),
+    ).rejects.toBeInstanceOf(AuthorizationError);
   });
 
-  it('grants full admin capabilities when roster is empty (bootstrap mode)', () => {
-    const caps = resolveCapabilities(
-      {
-        accountId: 'user-1',
-        permissions: {
-          administerProjects: false,
-          createIssues: false,
-          assignIssues: false,
-        },
-      },
-      [],
-    );
-
-    expect(caps.role).toBe('admin');
+  it('allows project admin to bootstrap empty roster', async () => {
+    const { auth } = policyFor({ admins: ['admin-1'] });
+    const caps = await auth.requireAddRosterMember('KNOX', 'admin-1');
+    expect(caps.canBootstrapRoster).toBe(true);
     expect(caps.canManageRoster).toBe(true);
-    expect(caps.canDeleteDecision).toBe(true);
   });
 
-  it('grants guardrail_owner waive + mutate + ticket without roster admin or delete', () => {
-    const roster = [makeMember('owner-1', 'guardrail_owner', ['src/auth/**'])];
-    const caps = resolveCapabilities(
-      {
-        accountId: 'owner-1',
-        permissions: {
-          administerProjects: false,
-          createIssues: false,
-          assignIssues: false,
-        },
-      },
-      roster,
-    );
-
-    expect(caps).toEqual({
-      role: 'guardrail_owner',
-      canManageRoster: false,
-      canWaiveGuardrail: true,
-      canDeleteDecision: false,
-      canMutateDecisions: true,
-      canCreateTicket: true,
+  it('gives reviewer read-only capabilities', async () => {
+    const { storage, auth } = policyFor({});
+    await storage.upsertRosterMember({
+      projectKey: 'KNOX',
+      accountId: 'rev-1',
+      displayName: 'Reviewer',
+      avatarUrl: null,
+      role: 'reviewer',
+      ownedPaths: [],
+      addedAt: new Date().toISOString(),
     });
+    const caps = await auth.resolveCapabilities('KNOX', 'rev-1');
+    expect(caps.canRead).toBe(true);
+    expect(caps.canMutateDecisions).toBe(false);
+    expect(caps.canDeleteDecisions).toBe(false);
+    expect(caps.canWaiveGuardrails).toBe(false);
   });
 
-  it('grants doubt_resolver and reviewer mutate + ticket without waive/roster/delete', () => {
-    const roster = [
-      makeMember('resolver-1', 'doubt_resolver'),
-      makeMember('reviewer-1', 'reviewer'),
-    ];
-
-    const resolverCaps = resolveCapabilities(
-      {
-        accountId: 'resolver-1',
-        permissions: {
-          administerProjects: false,
-          createIssues: false,
-          assignIssues: false,
-        },
-      },
-      roster,
-    );
-    expect(resolverCaps).toEqual({
-      role: 'doubt_resolver',
-      canManageRoster: false,
-      canWaiveGuardrail: false,
-      canDeleteDecision: false,
-      canMutateDecisions: true,
-      canCreateTicket: true,
+  it('gives contributor mutate but not delete or waive', async () => {
+    const { storage, auth } = policyFor({});
+    await storage.upsertRosterMember({
+      projectKey: 'KNOX',
+      accountId: 'c-1',
+      displayName: 'Contributor',
+      avatarUrl: null,
+      role: 'contributor',
+      ownedPaths: [],
+      addedAt: new Date().toISOString(),
     });
-
-    const reviewerCaps = resolveCapabilities(
-      {
-        accountId: 'reviewer-1',
-        permissions: {
-          administerProjects: false,
-          createIssues: false,
-          assignIssues: false,
-        },
-      },
-      roster,
-    );
-    expect(reviewerCaps).toEqual({
-      role: 'code_reviewer',
-      canManageRoster: false,
-      canWaiveGuardrail: false,
-      canDeleteDecision: false,
-      canMutateDecisions: true,
-      canCreateTicket: true,
-    });
+    const caps = await auth.resolveCapabilities('KNOX', 'c-1');
+    expect(caps.canMutateDecisions).toBe(true);
+    expect(caps.canDeleteDecisions).toBe(false);
+    expect(caps.canWaiveGuardrails).toBe(false);
+    expect(caps.canImportExport).toBe(false);
   });
 
-  it('treats unlisted non-admin user as read-only viewer, granting canCreateTicket only with CREATE_ISSUES + ASSIGN_ISSUES', () => {
-    const roster = [makeMember('owner-1', 'guardrail_owner')];
-
-    const readOnly = resolveCapabilities(
-      {
-        accountId: 'stranger-1',
-        permissions: {
-          administerProjects: false,
-          createIssues: true,
-          assignIssues: false,
-        },
-      },
-      roster,
+  it('rejects unknown project keys', async () => {
+    const { auth } = policyFor({ projects: ['KNOX'] });
+    await expect(auth.resolveCapabilities('GHOST', 'user-1')).rejects.toThrow(
+      /Unknown project key/,
     );
-    expect(readOnly).toEqual({
-      role: 'viewer',
-      canManageRoster: false,
-      canWaiveGuardrail: false,
-      canDeleteDecision: false,
-      canMutateDecisions: false,
-      canCreateTicket: false,
-    });
-
-    const canTicketViewer = resolveCapabilities(
-      {
-        accountId: 'stranger-2',
-        permissions: {
-          administerProjects: false,
-          createIssues: true,
-          assignIssues: true,
-        },
-      },
-      roster,
-    );
-    expect(canTicketViewer).toEqual({
-      role: 'viewer',
-      canManageRoster: false,
-      canWaiveGuardrail: false,
-      canDeleteDecision: false,
-      canMutateDecisions: false,
-      canCreateTicket: true,
-    });
   });
 
-  it('assertCapability throws descriptive error when capability is missing and passes when granted', () => {
-    const roster = [makeMember('owner-1', 'guardrail_owner')];
-    const caps = resolveCapabilities(
-      {
-        accountId: 'owner-1',
-        permissions: {
-          administerProjects: false,
-          createIssues: false,
-          assignIssues: false,
-        },
-      },
-      roster,
-    );
+  it('rejects missing accountId', () => {
+    const { auth } = policyFor({});
+    expect(() => auth.requireAccountId('')).toThrow(AuthorizationError);
+  });
 
-    expect(() => assertCapability(caps, 'canWaiveGuardrail', 'waive guardrail')).not.toThrow();
-    expect(() => assertCapability(caps, 'canManageRoster', 'manage roster')).toThrow(
-      /manage roster/i,
+  it('rejects invalid roster roles', () => {
+    expect(() => validateRosterRole('code_reviewer')).toThrow(/Invalid roster role/);
+    expect(validateRosterRole('contributor')).toBe('contributor');
+  });
+
+  it('blocks browse denial as IDOR surface', async () => {
+    const { auth } = policyFor({
+      browseDeny: ['OTHER::user-a'],
+    });
+    await expect(auth.resolveCapabilities('OTHER', 'user-a')).rejects.toThrow(
+      /No browse access/,
     );
   });
 });

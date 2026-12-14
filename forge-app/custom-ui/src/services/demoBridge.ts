@@ -1,3 +1,4 @@
+import type { KnoxCapabilities } from '../../../src/domain/authPolicy';
 import type {
   AskResult,
   CapabilitySet,
@@ -101,6 +102,7 @@ export class DemoBridgeAdapter implements KnoxUiPort {
   async getProjectKey() {
     return 'DEMO';
   }
+
   async loadProjectGraph() {
     return { decisions: [...this.decisions], relations: [...this.relations], roster: [...this.roster] };
   }

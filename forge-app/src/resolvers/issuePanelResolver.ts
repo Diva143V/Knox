@@ -3,22 +3,24 @@ import { optionalString, requireString } from '../actions/schemas';
 import { ForgeJiraAdapter } from '../adapters/forgeJiraAdapter';
 import { ForgeSqlStorageAdapter } from '../adapters/forgeSqlStorage';
 import {
-  assertCapability,
-  type CapabilityKey,
-  type CapabilitySet,
+  AuthPolicy,
+  AuthorizationError,
   resolveCapabilities,
 } from '../domain/authPolicy';
 import { DecisionEngine } from '../domain/decisionEngine';
 import { GuardrailMatcher } from '../domain/guardrailMatcher';
+import { createJiraProjectAccess } from '../domain/jiraProjectAccess';
 import { RosterEngine } from '../domain/rosterEngine';
 import { createAndLinkTicket } from '../domain/ticketLink';
 import type {
+  CapabilitySet,
   CreatedJiraIssue,
   GuardrailCheckResult,
   JiraPort,
   KnoxDecision,
   StoragePort,
 } from '../domain/types';
+import type { HandlerContext } from './projectPageResolver';
 
 export interface IssuePanelDeps {
   storage: StoragePort;
@@ -26,55 +28,71 @@ export interface IssuePanelDeps {
   decisions: DecisionEngine;
   guardrails: GuardrailMatcher;
   roster: RosterEngine;
+  auth: AuthPolicy;
 }
 
 export interface IssuePanelContext {
   decisions: KnoxDecision[];
   openDoubts: KnoxDecision[];
   guardrails: GuardrailCheckResult;
-  capabilities: CapabilitySet;
+  capabilities?: CapabilitySet;
 }
 
 type ResolverPayload = Record<string, unknown>;
-export type ResolverContext = { accountId?: string };
 
 export function createIssuePanelHandlers(deps: IssuePanelDeps) {
-  async function resolveProjectCapabilities(
-    projectKey: string,
-    accountId: string | null,
-  ): Promise<CapabilitySet> {
-    const [permissions, roster] = await Promise.all([
-      deps.jira.getMyPermissions(projectKey),
-      deps.storage.listRosterMembers(projectKey),
-    ]);
-    return resolveCapabilities({ accountId, permissions }, roster);
+  const { auth } = deps;
+
+  function requireMutatingAccountId(ctx?: HandlerContext): string {
+    const accountId = ctx?.accountId?.trim();
+    if (!accountId) {
+      throw new AuthorizationError('Authenticated accountId is required');
+    }
+    return accountId;
   }
 
-  async function requireCapability(
-    projectKey: string,
-    required: CapabilityKey,
-    actionLabel: string,
-    context?: ResolverContext,
-  ): Promise<void> {
-    const caps = await resolveProjectCapabilities(
-      projectKey,
-      context?.accountId?.trim() || null,
-    );
-    assertCapability(caps, required, actionLabel);
+  async function authorizeRead(
+    payload: ResolverPayload,
+    ctx: HandlerContext | undefined,
+  ): Promise<{ accountId: string; projectKey: string }> {
+    const projectKey = requireString(payload.projectKey, 'projectKey');
+    const accountId = auth.requireAccountId(ctx?.accountId);
+    await auth.requireCapability(projectKey, accountId, 'read');
+    return { projectKey, accountId };
+  }
+
+  async function authorizeMutate(
+    payload: ResolverPayload,
+    ctx: HandlerContext | undefined,
+    capability: 'mutateDecisions' | 'resolveDoubts' | 'waiveGuardrails',
+  ): Promise<{ accountId: string; projectKey: string }> {
+    const projectKey = requireString(payload.projectKey, 'projectKey');
+    const accountId = requireMutatingAccountId(ctx);
+    await auth.requireCapability(projectKey, accountId, capability);
+    return { projectKey, accountId };
   }
 
   return {
     loadIssueContext: async (
       payload: ResolverPayload,
-      context?: ResolverContext,
+      ctx?: HandlerContext,
     ): Promise<IssuePanelContext> => {
-      const projectKey = requireString(payload.projectKey, 'projectKey');
+      const { projectKey, accountId } = await authorizeRead(payload, ctx);
       const issueKey = requireString(payload.issueKey, 'issueKey');
 
-      const [decisions, capabilities] = await Promise.all([
+      const [decisions, perms, roster] = await Promise.all([
         deps.decisions.listDecisions({ projectKey, issueKey }),
-        resolveProjectCapabilities(projectKey, context?.accountId?.trim() || null),
+        deps.jira.getMyPermissions(projectKey).catch(() => ({
+          administerProjects: false,
+          createIssues: false,
+          assignIssues: false,
+        })),
+        deps.storage.listRosterMembers(projectKey),
       ]);
+      const capabilities = resolveCapabilities(
+        { accountId, jiraPermissions: perms },
+        roster,
+      );
       const openDoubts = decisions.filter((d) => d.kind === 'doubt' && !d.isResolved);
 
       const files = [
@@ -93,42 +111,47 @@ export function createIssuePanelHandlers(deps: IssuePanelDeps) {
 
     resolveDoubt: async (
       payload: ResolverPayload,
-      context?: ResolverContext,
+      ctx?: HandlerContext,
     ): Promise<KnoxDecision> => {
-      const projectKey = requireString(payload.projectKey, 'projectKey');
-      await requireCapability(projectKey, 'canMutateDecisions', 'resolve doubt', context);
+      const { projectKey } = await authorizeMutate(payload, ctx, 'resolveDoubts');
+
       const decisionId = requireString(payload.decisionId, 'decisionId');
       const resolutionNote = requireString(payload.resolutionNote, 'resolutionNote');
       return deps.decisions.resolveDoubt(projectKey, decisionId, resolutionNote);
     },
 
-    suggestAssignee: async (payload: ResolverPayload) => {
-      const projectKey = requireString(payload.projectKey, 'projectKey');
+    suggestAssignee: async (payload: ResolverPayload, ctx?: HandlerContext) => {
+      const { projectKey } = await authorizeRead(payload, ctx);
       const decisionId = requireString(payload.decisionId, 'decisionId');
       return deps.roster.suggestAssigneeForDecision(projectKey, decisionId);
     },
 
     getProjectIssueTypes: async (
       payload: ResolverPayload,
+      ctx?: HandlerContext,
     ): Promise<{ issueTypes: string[] }> => {
-      const projectKey = requireString(payload.projectKey, 'projectKey');
+      const { projectKey } = await authorizeRead(payload, ctx);
       const details = await deps.jira.getProjectDetails(projectKey);
       return { issueTypes: details.issueTypes };
     },
 
     createFollowUpTicket: async (
       payload: ResolverPayload,
-      context?: ResolverContext,
+      ctx?: HandlerContext,
     ): Promise<CreatedJiraIssue> => {
-      const projectKey = requireString(payload.projectKey, 'projectKey');
-      await requireCapability(projectKey, 'canCreateTicket', 'create follow-up ticket', context);
+      const { projectKey, accountId } = await authorizeMutate(
+        payload,
+        ctx,
+        'mutateDecisions',
+      );
+
       const decisionId = requireString(payload.decisionId, 'decisionId');
       const { created } = await createAndLinkTicket(
         { decisions: deps.decisions, roster: deps.roster },
         {
           projectKey,
           decisionId,
-          actor: context?.accountId?.trim() || optionalString(payload.actor) || 'forge-ui',
+          actor: accountId,
           issueType: optionalString(payload.issueType),
           assigneeAccountId: optionalString(payload.assigneeAccountId) ?? null,
           summaryOverride: optionalString(payload.summaryOverride),
@@ -139,18 +162,20 @@ export function createIssuePanelHandlers(deps: IssuePanelDeps) {
 
     waiveGuardrail: async (
       payload: ResolverPayload,
-      context?: ResolverContext,
+      ctx?: HandlerContext,
     ): Promise<KnoxDecision> => {
-      const projectKey = requireString(payload.projectKey, 'projectKey');
-      await requireCapability(projectKey, 'canWaiveGuardrail', 'waive guardrail', context);
+      const { projectKey, accountId } = await authorizeMutate(
+        payload,
+        ctx,
+        'waiveGuardrails',
+      );
+
       const decisionId = requireString(payload.decisionId, 'decisionId');
       const waiveReason = requireString(payload.waiveReason, 'waiveReason');
-      const waivedBy =
-        context?.accountId?.trim() || optionalString(payload.waivedBy) || 'forge-issue-panel';
       return deps.guardrails.waiveGuardrail(
         projectKey,
         decisionId,
-        waivedBy,
+        accountId,
         waiveReason,
         optionalString(payload.issueKey) ?? null,
       );
@@ -158,15 +183,19 @@ export function createIssuePanelHandlers(deps: IssuePanelDeps) {
 
     supersedeDecision: async (
       payload: ResolverPayload,
-      context?: ResolverContext,
+      ctx?: HandlerContext,
     ): Promise<KnoxDecision> => {
-      const projectKey = requireString(payload.projectKey, 'projectKey');
-      await requireCapability(projectKey, 'canMutateDecisions', 'supersede decision', context);
+      const { projectKey, accountId } = await authorizeMutate(
+        payload,
+        ctx,
+        'mutateDecisions',
+      );
+
       const supersedesId = requireString(payload.supersedesId, 'supersedesId');
       const summary = requireString(payload.summary, 'summary');
       return deps.decisions.recordDecision({
         projectKey,
-        actor: context?.accountId?.trim() || optionalString(payload.actor) || 'forge-issue-panel',
+        actor: accountId,
         kind: 'decide',
         summary,
         rationale: optionalString(payload.rationale) ?? null,
@@ -177,16 +206,10 @@ export function createIssuePanelHandlers(deps: IssuePanelDeps) {
 
     reassignIssue: async (
       payload: ResolverPayload,
-      context?: ResolverContext,
+      ctx?: HandlerContext,
     ): Promise<{ ok: true }> => {
+      await authorizeMutate(payload, ctx, 'mutateDecisions');
       const issueKey = requireString(payload.issueKey, 'issueKey');
-      const projectKey =
-        optionalString(payload.projectKey) ??
-        (issueKey.includes('-') ? issueKey.split('-')[0].trim() : '');
-      if (!projectKey) {
-        throw new Error('projectKey is required');
-      }
-      await requireCapability(projectKey, 'canCreateTicket', 'reassign Jira issue', context);
       const assigneeAccountId = requireString(payload.assigneeAccountId, 'assigneeAccountId');
       await deps.jira.reassignIssue(issueKey, assigneeAccountId);
       return { ok: true };
@@ -205,7 +228,7 @@ export function createIssuePanelResolver(deps: IssuePanelDeps) {
   >) {
     resolver.define(
       name,
-      async (req: { payload: ResolverPayload; context?: ResolverContext }) =>
+      async (req: { payload: ResolverPayload; context?: HandlerContext }) =>
         fn(req.payload, req.context),
     );
   }
@@ -216,12 +239,14 @@ export function createIssuePanelResolver(deps: IssuePanelDeps) {
 function defaultDeps(): IssuePanelDeps {
   const storage = new ForgeSqlStorageAdapter();
   const jira = new ForgeJiraAdapter();
+  const access = createJiraProjectAccess(jira);
   return {
     storage,
     jira,
     decisions: new DecisionEngine(storage),
     guardrails: new GuardrailMatcher(storage),
     roster: new RosterEngine(storage, jira),
+    auth: new AuthPolicy(storage, access),
   };
 }
 

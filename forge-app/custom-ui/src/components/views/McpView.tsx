@@ -10,7 +10,10 @@ import {
   Terminal,
 } from 'lucide-react';
 import type { KnoxUiPort, WebhookInfoPayload } from '../../services/port';
+import { FORGE_MCP_URL, KNOX_MCP_TOOLS as KNOX_MCP_TOOL_NAMES } from '../../lib/mcpCatalog';
 import type { ToastVariant } from '../layout/shellState';
+
+const KNOX_MCP_TOOL_COUNT = KNOX_MCP_TOOL_NAMES.length;
 
 export type McpToolCategory = 'read' | 'write' | 'guardrail' | 'jira';
 export type McpCategoryFilter = 'all' | McpToolCategory;
@@ -33,7 +36,7 @@ export interface McpToolDef {
   examplePayload: Record<string, unknown>;
 }
 
-export const KNOX_MCP_TOOLS: readonly McpToolDef[] = [
+export const KNOX_MCP_TOOL_DEFS: readonly McpToolDef[] = [
   {
     name: 'knox-record-decision',
     title: 'Record Knox decision',
@@ -329,27 +332,23 @@ export const MCP_CLIENT_SNIPPETS: readonly McpClientSnippetDef[] = [
 ];
 
 export function filterMcpTools(category: McpCategoryFilter): McpToolDef[] {
-  if (category === 'all') return [...KNOX_MCP_TOOLS];
-  return KNOX_MCP_TOOLS.filter((t) => t.category === category);
+  if (category === 'all') return [...KNOX_MCP_TOOL_DEFS];
+  return KNOX_MCP_TOOL_DEFS.filter((t) => t.category === category);
 }
 
-export function buildMcpClientSnippet(client: McpClientId, projectKey: string): string {
-  const serverUrl = 'https://mcp.atlassian.com/v1/sse';
+export function buildMcpClientSnippet(_client: McpClientId): string {
   const entry = {
     mcpServers: {
-      'knox-rovo-mcp': {
+      'knox-forge': {
         command: 'npx',
-        args: ['-y', 'mcp-remote', serverUrl],
-        env: {
-          KNOX_DEFAULT_PROJECT_KEY: projectKey || 'KNOX',
-          KNOX_ROVO_MCP_KEY: 'knox-rovo-mcp',
-          KNOX_CLIENT: client,
-        },
+        args: ['-y', 'mcp-remote', FORGE_MCP_URL],
       },
     },
   };
   return JSON.stringify(entry, null, 2);
 }
+
+export { FORGE_MCP_URL, KNOX_MCP_TOOLS } from '../../lib/mcpCatalog';
 
 const CATEGORY_BADGE: Record<McpToolCategory, string> = {
   read: 'border-[#4a8ad6]/40 bg-[rgba(74,138,214,0.14)] text-[#79b8ff]',
@@ -415,8 +414,8 @@ export const McpView: React.FC<McpViewProps> = ({ projectKey, port, onToast }) =
   const activeClientDef =
     MCP_CLIENT_SNIPPETS.find((c) => c.id === activeClient) ?? MCP_CLIENT_SNIPPETS[0]!;
   const clientSnippet = useMemo(
-    () => buildMcpClientSnippet(activeClient, projectKey),
-    [activeClient, projectKey],
+    () => buildMcpClientSnippet(activeClient),
+    [activeClient],
   );
 
   const copyText = async (key: string, value: string, label: string) => {
@@ -443,13 +442,16 @@ export const McpView: React.FC<McpViewProps> = ({ projectKey, port, onToast }) =
               <span>Knox Rovo MCP Server &amp; Tool Inspector</span>
             </h1>
             <p className="mt-1 text-xs text-[var(--muted-foreground)]">
-              Expose all 13 Knox decision, guardrail, roster, and Jira tools to Rovo Chat and external AI IDEs via{' '}
-              <span className="font-mono text-[var(--foreground)]">rovo:mcp (knox-rovo-mcp)</span>.
+              Expose all {KNOX_MCP_TOOL_COUNT} Knox decision, guardrail, roster, and Jira tools to Rovo Chat and external AI IDEs via{' '}
+              <span className="font-mono text-[var(--foreground)]">rovo:mcp (knox-rovo-mcp)</span> at{' '}
+              <span className="font-mono text-[var(--foreground)]">{FORGE_MCP_URL}</span>.
             </p>
           </div>
           <span className="inline-flex items-center gap-1.5 rounded-full border border-[#44a282]/40 bg-[rgba(68,162,130,0.14)] px-3 py-1 font-mono text-[11px] text-[#56d364]">
             <ShieldCheck className="size-3.5" aria-hidden />
-            <span>Forge Hosted · 13 Tools</span>
+            <span>
+              Forge Hosted · {KNOX_MCP_TOOL_COUNT} Tools
+            </span>
           </span>
         </div>
       </header>

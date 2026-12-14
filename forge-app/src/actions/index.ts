@@ -2,19 +2,19 @@ import { ForgeConfluenceAdapter } from '../adapters/forgeConfluenceAdapter';
 import { ForgeJiraAdapter } from '../adapters/forgeJiraAdapter';
 import { ForgeSqlStorageAdapter } from '../adapters/forgeSqlStorage';
 import {
-  assertCapability,
-  type CapabilityKey,
-  resolveCapabilities,
+  AuthPolicy,
+  type KnoxCapability,
 } from '../domain/authPolicy';
+import { parseConfluencePageId } from '../domain/confluenceUrl';
 import { ContextEngine } from '../domain/contextEngine';
 import { DecisionEngine } from '../domain/decisionEngine';
 import { GuardrailMatcher } from '../domain/guardrailMatcher';
 import { IngestEngine } from '../domain/ingestEngine';
+import { createJiraProjectAccess } from '../domain/jiraProjectAccess';
 import { RosterEngine } from '../domain/rosterEngine';
 import { createAndLinkTicket } from '../domain/ticketLink';
 import type { ConfluencePort, JiraPort, StoragePort } from '../domain/types';
 import {
-  MAX_RATIONALE_LEN,
   optionalString,
   parseContextView,
   parseCsvOrJsonArray,
@@ -25,7 +25,6 @@ import {
   parseOptionalInteger,
   parseRelationType,
   parseRosterRole,
-  requireBulkString,
   requireString,
 } from './schemas';
 
@@ -39,13 +38,14 @@ export interface ActionResponse {
 
 export interface KnoxActionDeps {
   storage: StoragePort;
-  jira: JiraPort;
+  jira?: JiraPort;
   decisions: DecisionEngine;
   guardrails: GuardrailMatcher;
   roster: RosterEngine;
   confluence: ConfluencePort;
   context: ContextEngine;
   ingest: IngestEngine;
+  auth: AuthPolicy;
 }
 
 type RawActionEvent = Record<string, unknown> & {
@@ -67,36 +67,6 @@ function unwrapContext(event: unknown): ForgeActionContext {
   if (!event || typeof event !== 'object') return {};
   const record = event as RawActionEvent & { context?: ForgeActionContext };
   return record.context ?? {};
-}
-
-function resolveActor(payload: Record<string, unknown>, context: ForgeActionContext): string {
-  return context.accountId?.trim() || optionalString(payload.actor) || 'rovo';
-}
-
-function resolveOptionalActor(
-  payload: Record<string, unknown>,
-  context: ForgeActionContext,
-  fallback = 'rovo',
-): string {
-  return context.accountId?.trim() || optionalString(payload.actor) || fallback;
-}
-
-async function enforceActionCapability(
-  deps: KnoxActionDeps,
-  projectKey: string,
-  actionContext: ForgeActionContext,
-  capability: CapabilityKey,
-  label: string,
-): Promise<void> {
-  const [permissions, roster] = await Promise.all([
-    deps.jira.getMyPermissions(projectKey),
-    deps.storage.listRosterMembers(projectKey),
-  ]);
-  const caps = resolveCapabilities(
-    { accountId: actionContext.accountId?.trim() || null, permissions },
-    roster,
-  );
-  assertCapability(caps, capability, label);
 }
 
 function formatMarkdown(title: string, lines: string[]): ActionResponse {
@@ -126,7 +96,26 @@ function formatGuardrailFindings(
 }
 
 export function createKnoxActionHandlers(deps: KnoxActionDeps) {
-  const { storage: storagePort, decisions, guardrails, roster, confluence, context: contextEngine, ingest } = deps;
+  const {
+    storage: storagePort,
+    decisions,
+    guardrails,
+    roster,
+    confluence,
+    context: contextEngine,
+    ingest,
+    auth,
+  } = deps;
+
+  async function authorizeAction(
+    projectKey: string,
+    context: ForgeActionContext,
+    capability: KnoxCapability,
+  ): Promise<string> {
+    const accountId = auth.requireAccountId(context.accountId);
+    await auth.requireCapability(projectKey, accountId, capability);
+    return accountId;
+  }
 
   async function knoxRecordDecision(
     event: unknown,
@@ -134,16 +123,10 @@ export function createKnoxActionHandlers(deps: KnoxActionDeps) {
     const payload = unwrapPayload(event);
     const context = unwrapContext(event);
     const projectKey = requireString(payload.projectKey, 'projectKey');
-    await enforceActionCapability(
-      deps,
-      projectKey,
-      context,
-      'canMutateDecisions',
-      'record decision',
-    );
+    const actor = await authorizeAction(projectKey, context, 'mutateDecisions');
     const decision = await decisions.recordDecision({
       projectKey,
-      actor: resolveActor(payload, context),
+      actor,
       kind: parseDecisionKind(payload.kind),
       summary: requireString(payload.summary, 'summary'),
       rationale: optionalString(payload.rationale) ?? null,
@@ -169,13 +152,17 @@ export function createKnoxActionHandlers(deps: KnoxActionDeps) {
 
   async function knoxCheckGuardrails(event: unknown): Promise<ActionResponse> {
     const payload = unwrapPayload(event);
+    const context = unwrapContext(event);
+    const projectKey = requireString(payload.projectKey, 'projectKey');
+    await authorizeAction(projectKey, context, 'read');
+
     const files = parseFileList(payload.files);
     if (files.length === 0) {
       throw new Error('files is required');
     }
 
     const result = await guardrails.checkFiles(
-      requireString(payload.projectKey, 'projectKey'),
+      projectKey,
       files,
       optionalString(payload.intent) ?? '',
     );
@@ -191,8 +178,12 @@ export function createKnoxActionHandlers(deps: KnoxActionDeps) {
 
   async function knoxAsk(event: unknown): Promise<ActionResponse> {
     const payload = unwrapPayload(event);
+    const context = unwrapContext(event);
+    const projectKey = requireString(payload.projectKey, 'projectKey');
+    await authorizeAction(projectKey, context, 'read');
+
     const answer = await decisions.askProjectMemory(
-      requireString(payload.projectKey, 'projectKey'),
+      projectKey,
       requireString(payload.question, 'question'),
     );
 
@@ -209,8 +200,12 @@ export function createKnoxActionHandlers(deps: KnoxActionDeps) {
 
   async function knoxTrace(event: unknown): Promise<ActionResponse> {
     const payload = unwrapPayload(event);
+    const context = unwrapContext(event);
+    const projectKey = requireString(payload.projectKey, 'projectKey');
+    await authorizeAction(projectKey, context, 'read');
+
     const trace = await decisions.traceLineage(
-      requireString(payload.projectKey, 'projectKey'),
+      projectKey,
       requireString(payload.decisionId, 'decisionId'),
       parseOptionalInteger(payload.maxDepth, 4),
     );
@@ -243,13 +238,9 @@ export function createKnoxActionHandlers(deps: KnoxActionDeps) {
     const payload = unwrapPayload(event);
     const context = unwrapContext(event);
     const projectKey = requireString(payload.projectKey, 'projectKey');
-    await enforceActionCapability(
-      deps,
-      projectKey,
-      context,
-      'canManageRoster',
-      'add roster user',
-    );
+    const accountId = auth.requireAccountId(context.accountId);
+    await auth.requireAddRosterMember(projectKey, accountId);
+
     const member = await roster.addMember({
       projectKey,
       accountId: requireString(payload.accountId, 'accountId'),
@@ -273,13 +264,7 @@ export function createKnoxActionHandlers(deps: KnoxActionDeps) {
     const payload = unwrapPayload(event);
     const context = unwrapContext(event);
     const projectKey = requireString(payload.projectKey, 'projectKey');
-    await enforceActionCapability(
-      deps,
-      projectKey,
-      context,
-      'canCreateTicket',
-      'create Jira ticket',
-    );
+    const actor = await authorizeAction(projectKey, context, 'mutateDecisions');
     const decisionId = requireString(payload.decisionId, 'decisionId');
 
     const { created, linkDecision, relationType } = await createAndLinkTicket(
@@ -287,7 +272,7 @@ export function createKnoxActionHandlers(deps: KnoxActionDeps) {
       {
         projectKey,
         decisionId,
-        actor: resolveActor(payload, context),
+        actor,
         issueType: optionalString(payload.issueType),
         assigneeAccountId: optionalString(payload.assigneeAccountId) ?? null,
         summaryOverride: optionalString(payload.summaryOverride),
@@ -310,17 +295,11 @@ export function createKnoxActionHandlers(deps: KnoxActionDeps) {
     const payload = unwrapPayload(event);
     const context = unwrapContext(event);
     const projectKey = requireString(payload.projectKey, 'projectKey');
-    await enforceActionCapability(
-      deps,
-      projectKey,
-      context,
-      'canMutateDecisions',
-      'import Confluence ADR',
-    );
+    const actor = await authorizeAction(projectKey, context, 'mutateDecisions');
     const imported = await decisions.importConfluenceAdr(
       projectKey,
-      requireString(payload.pageId, 'pageId'),
-      resolveActor(payload, context),
+      parseConfluencePageId(requireString(payload.pageId, 'pageId')),
+      actor,
       confluence,
     );
 
@@ -334,9 +313,11 @@ export function createKnoxActionHandlers(deps: KnoxActionDeps) {
   async function knoxBegin(event: unknown): Promise<ActionResponse> {
     const payload = unwrapPayload(event);
     const actionContext = unwrapContext(event);
+    const projectKey = requireString(payload.projectKey, 'projectKey');
+    const actor = await authorizeAction(projectKey, actionContext, 'mutateDecisions');
     const result = await contextEngine.beginSession({
-      projectKey: requireString(payload.projectKey, 'projectKey'),
-      actor: resolveOptionalActor(payload, actionContext),
+      projectKey,
+      actor,
       task: optionalString(payload.task) ?? null,
       budget: parseOptionalInteger(payload.budget, 1200),
     });
@@ -356,7 +337,9 @@ export function createKnoxActionHandlers(deps: KnoxActionDeps) {
 
   async function knoxContext(event: unknown): Promise<ActionResponse> {
     const payload = unwrapPayload(event);
+    const context = unwrapContext(event);
     const projectKey = requireString(payload.projectKey, 'projectKey');
+    await authorizeAction(projectKey, context, 'read');
     const view = parseContextView(payload.view);
     const budget = parseOptionalInteger(payload.budget, 1200);
 
@@ -407,15 +390,9 @@ export function createKnoxActionHandlers(deps: KnoxActionDeps) {
 
   async function knoxHandoff(event: unknown): Promise<ActionResponse> {
     const payload = unwrapPayload(event);
-    const actionContext = unwrapContext(event);
+    const context = unwrapContext(event);
     const projectKey = requireString(payload.projectKey, 'projectKey');
-    await enforceActionCapability(
-      deps,
-      projectKey,
-      actionContext,
-      'canMutateDecisions',
-      'handoff session',
-    );
+    await authorizeAction(projectKey, context, 'mutateDecisions');
     const result = await contextEngine.handoffSession(
       projectKey,
       requireString(payload.sessionId, 'sessionId'),
@@ -439,19 +416,13 @@ export function createKnoxActionHandlers(deps: KnoxActionDeps) {
     const payload = unwrapPayload(event);
     const actionContext = unwrapContext(event);
     const projectKey = requireString(payload.projectKey, 'projectKey');
-    await enforceActionCapability(
-      deps,
-      projectKey,
-      actionContext,
-      'canMutateDecisions',
-      'update project memory',
-    );
-    const raw = requireBulkString(payload.raw, 'raw');
+    const raw = requireString(payload.raw, 'raw');
     const toolHint = parseIngestToolName(payload.toolHint);
-    const actor = resolveActor(payload, actionContext);
     const dryRun = parseOptionalBoolean(payload.dryRun, false);
 
     if (dryRun) {
+      await authorizeAction(projectKey, actionContext, 'read');
+      const actor = optionalString(payload.actor) ?? actionContext.accountId?.trim();
       const preview = await ingest.previewIngest(projectKey, raw, toolHint, actor);
       const entryLines = preview.entries.slice(0, 10).map(
         (entry, idx) => `${idx + 1}. [${entry.kind}] ${entry.summary}`,
@@ -466,6 +437,7 @@ export function createKnoxActionHandlers(deps: KnoxActionDeps) {
       ]);
     }
 
+    const actor = await authorizeAction(projectKey, actionContext, 'mutateDecisions');
     const committed = await ingest.commitIngest(projectKey, raw, toolHint, actor);
     return formatMarkdown('Ingest committed', [
       `- **Project:** ${projectKey}`,
@@ -481,8 +453,10 @@ export function createKnoxActionHandlers(deps: KnoxActionDeps) {
 
   async function knoxCheckDiff(event: unknown): Promise<ActionResponse> {
     const payload = unwrapPayload(event);
+    const context = unwrapContext(event);
     const projectKey = requireString(payload.projectKey, 'projectKey');
-    const diff = requireBulkString(payload.diff, 'diff');
+    await authorizeAction(projectKey, context, 'read');
+    const diff = requireString(payload.diff, 'diff');
     const commitSha = optionalString(payload.commitSha);
     const issueKey = optionalString(payload.issueKey);
 
@@ -514,16 +488,8 @@ export function createKnoxActionHandlers(deps: KnoxActionDeps) {
     const payload = unwrapPayload(event);
     const actionContext = unwrapContext(event);
     const projectKey = requireString(payload.projectKey, 'projectKey');
-    await enforceActionCapability(
-      deps,
-      projectKey,
-      actionContext,
-      'canWaiveGuardrail',
-      'waive guardrail',
-    );
+    const waivedBy = await authorizeAction(projectKey, actionContext, 'waiveGuardrails');
     const decisionId = requireString(payload.decisionId, 'decisionId');
-    const waivedBy =
-      actionContext.accountId?.trim() || requireString(payload.waivedBy, 'waivedBy');
     const reason = requireString(payload.reason, 'reason');
     const issueKey = optionalString(payload.issueKey) ?? null;
 
@@ -548,26 +514,14 @@ export function createKnoxActionHandlers(deps: KnoxActionDeps) {
     const payload = unwrapPayload(event);
     const actionContext = unwrapContext(event);
     const projectKey = requireString(payload.projectKey, 'projectKey');
-    await enforceActionCapability(
-      deps,
-      projectKey,
-      actionContext,
-      'canMutateDecisions',
-      'resolve doubt',
-    );
+    await authorizeAction(projectKey, actionContext, 'resolveDoubts');
     const decisionId = requireString(payload.decisionId, 'decisionId');
-    const resolutionNote = requireString(
-      payload.resolutionNote,
-      'resolutionNote',
-      MAX_RATIONALE_LEN,
-    );
-
+    const resolutionNote = requireString(payload.resolutionNote, 'resolutionNote', 10_000);
     const resolved = await decisions.resolveDoubt(projectKey, decisionId, resolutionNote);
-
     return formatMarkdown('Doubt resolved', [
       `- **Decision ID:** \`${resolved.id}\``,
       `- **Summary:** ${resolved.summary}`,
-      `- **Resolution note:** ${resolved.resolutionNote ?? resolutionNote}`,
+      `- **Resolution:** ${resolved.resolutionNote ?? resolutionNote}`,
     ]);
   }
 
@@ -575,20 +529,14 @@ export function createKnoxActionHandlers(deps: KnoxActionDeps) {
     const payload = unwrapPayload(event);
     const actionContext = unwrapContext(event);
     const projectKey = requireString(payload.projectKey, 'projectKey');
-    await enforceActionCapability(
-      deps,
-      projectKey,
-      actionContext,
-      'canMutateDecisions',
-      'update decision',
-    );
+    await authorizeAction(projectKey, actionContext, 'mutateDecisions');
     const decisionId = requireString(payload.decisionId, 'decisionId');
-
     const updated = await decisions.updateDecision({
       projectKey,
       id: decisionId,
       summary: optionalString(payload.summary, 500),
-      rationale: payload.rationale !== undefined ? (optionalString(payload.rationale) ?? null) : undefined,
+      rationale:
+        payload.rationale !== undefined ? (optionalString(payload.rationale) ?? null) : undefined,
       files: payload.files !== undefined ? parseCsvOrJsonArray(payload.files) : undefined,
       tags: payload.tags !== undefined ? parseCsvOrJsonArray(payload.tags) : undefined,
       symbols: payload.symbols !== undefined ? parseCsvOrJsonArray(payload.symbols) : undefined,
@@ -597,30 +545,20 @@ export function createKnoxActionHandlers(deps: KnoxActionDeps) {
           ? parseOptionalBoolean(payload.isCurrent)
           : undefined,
     });
-
     return formatMarkdown('Decision updated', [
       `- **Decision ID:** \`${updated.id}\``,
       `- **Summary:** ${updated.summary}`,
       `- **Current:** ${updated.isCurrent ? 'yes' : 'no'}`,
-      updated.rationale ? `- **Rationale:** ${updated.rationale}` : '',
-    ].filter(Boolean));
+    ]);
   }
 
   async function knoxDeleteDecision(event: unknown): Promise<ActionResponse> {
     const payload = unwrapPayload(event);
     const actionContext = unwrapContext(event);
     const projectKey = requireString(payload.projectKey, 'projectKey');
-    await enforceActionCapability(
-      deps,
-      projectKey,
-      actionContext,
-      'canDeleteDecision',
-      'delete decision',
-    );
+    await authorizeAction(projectKey, actionContext, 'deleteDecisions');
     const decisionId = requireString(payload.decisionId, 'decisionId');
-
     await decisions.deleteDecision(projectKey, decisionId);
-
     return formatMarkdown('Decision deleted', [
       `- **Project:** ${projectKey}`,
       `- **Decision ID:** \`${decisionId}\``,
@@ -632,26 +570,20 @@ export function createKnoxActionHandlers(deps: KnoxActionDeps) {
     const actionContext = unwrapContext(event);
     const projectKey = requireString(payload.projectKey, 'projectKey');
     const dryRun = parseOptionalBoolean(payload.dryRun) ?? false;
-    if (!dryRun) {
-      await enforceActionCapability(
-        deps,
-        projectKey,
-        actionContext,
-        'canMutateDecisions',
-        'index Jira issues',
-      );
+    await authorizeAction(projectKey, actionContext, dryRun ? 'read' : 'mutateDecisions');
+    if (!deps.jira) {
+      throw new Error('Jira adapter not configured for knox-index-jira');
     }
-
-    const issueKey = optionalString(payload.issueKey);
-    const jql = optionalString(payload.jql);
-    const limit = Math.min(50, parseOptionalInteger(payload.limit, 20));
     const report = await ingest.indexJiraIssues(
       projectKey,
-      { issueKey, jql, limit },
+      {
+        issueKey: optionalString(payload.issueKey),
+        jql: optionalString(payload.jql),
+        limit: Math.min(50, parseOptionalInteger(payload.limit, 20)),
+      },
       deps.jira,
       dryRun,
     );
-
     return formatMarkdown('Jira knowledge index', [
       `- **Project:** ${projectKey}`,
       `- **Scanned issues:** ${report.scannedCount}`,
@@ -665,26 +597,17 @@ export function createKnoxActionHandlers(deps: KnoxActionDeps) {
     const actionContext = unwrapContext(event);
     const projectKey = requireString(payload.projectKey, 'projectKey');
     const dryRun = parseOptionalBoolean(payload.dryRun) ?? false;
-    if (!dryRun) {
-      await enforceActionCapability(
-        deps,
-        projectKey,
-        actionContext,
-        'canMutateDecisions',
-        'index Confluence pages',
-      );
-    }
-
-    const pageIdOrUrl = optionalString(payload.pageIdOrUrl);
-    const spaceKey = optionalString(payload.spaceKey);
-    const limit = Math.min(50, parseOptionalInteger(payload.limit, 20));
+    await authorizeAction(projectKey, actionContext, dryRun ? 'read' : 'mutateDecisions');
     const report = await ingest.indexConfluenceSource(
       projectKey,
-      { pageIdOrUrl, spaceKey, limit },
+      {
+        pageIdOrUrl: optionalString(payload.pageIdOrUrl),
+        spaceKey: optionalString(payload.spaceKey),
+        limit: Math.min(50, parseOptionalInteger(payload.limit, 20)),
+      },
       deps.confluence,
       dryRun,
     );
-
     return formatMarkdown('Confluence knowledge index', [
       `- **Project:** ${projectKey}`,
       `- **Scanned pages:** ${report.scannedCount}`,
@@ -716,17 +639,19 @@ export function createKnoxActionHandlers(deps: KnoxActionDeps) {
 }
 
 const storage = new ForgeSqlStorageAdapter();
-const jira = new ForgeJiraAdapter();
 const decisionsEngine = new DecisionEngine(storage);
+const defaultJira = new ForgeJiraAdapter();
+const defaultAccess = createJiraProjectAccess(defaultJira);
 const defaultDeps: KnoxActionDeps = {
   storage,
-  jira,
+  jira: defaultJira,
   decisions: decisionsEngine,
   guardrails: new GuardrailMatcher(storage),
-  roster: new RosterEngine(storage, jira),
+  roster: new RosterEngine(storage, defaultJira),
   confluence: new ForgeConfluenceAdapter(),
   context: new ContextEngine(storage),
   ingest: new IngestEngine(storage, decisionsEngine),
+  auth: new AuthPolicy(storage, defaultAccess),
 };
 
 const handlers = createKnoxActionHandlers(defaultDeps);

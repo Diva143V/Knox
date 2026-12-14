@@ -1,3 +1,4 @@
+import { browseUrlForIssue } from './jiraBrowseUrl';
 import { matchesPathPrefix, normalizePaths } from './text';
 import type {
   CreatedJiraIssue,

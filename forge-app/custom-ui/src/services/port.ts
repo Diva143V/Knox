@@ -1,3 +1,4 @@
+import type { KnoxCapabilities } from '../../../src/domain/authPolicy';
 import type {
   AskResult,
   CapabilitySet,

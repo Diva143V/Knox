@@ -5,7 +5,9 @@ description: Connect Antigravity, Claude, and Cursor to Knox Decision MCP on Atl
 
 # Knox Decision MCP (`rovo:mcp`)
 
-Knox exposes its full decision-intelligence graph as an Atlassian Forge **`rovo:mcp`** server (`knox-rovo-mcp`) alongside the **`rovo:agent`** (`knox-rovo-agent`). External AI coding clients connect to the Forge-hosted Atlassian Rovo MCP endpoint using Atlassian OAuth 2.1 / `mcp-remote`.
+Knox exposes its full decision-intelligence graph as an Atlassian Forge **`rovo:mcp`** server (`knox-rovo-mcp`) alongside the **`rovo:agent`** (`knox-rovo-agent`). External AI coding clients connect to the Forge-hosted Atlassian Rovo MCP endpoint using Atlassian OAuth 2.1 and streamable HTTP via `mcp-remote`.
+
+**Forge MCP URL:** `https://mcp.atlassian.com/forge/ad3c5fa9-3353-4115-94fb-33c85b36f461`
 
 ## 1. Available MCP Tools (16 Actions)
 
@@ -37,7 +39,12 @@ Knox exposes its full decision-intelligence graph as an Atlassian Forge **`rovo:
 
 ## 2. External MCP Client Setup
 
-Once `knox-forge` is deployed to your Atlassian site (`forge deploy && forge install`), obtain your site's Rovo MCP server URL from the Atlassian Developer Console / Rovo MCP settings (typically `https://mcp.atlassian.com/v1/sse` or your Forge `rovo:mcp` endpoint).
+After `forge deploy && forge install` on your Atlassian site:
+
+1. **Enable external MCP for the app:** A site admin must allow Knox under **Apps → Sites → Connected apps** (or equivalent site MCP / connected-app settings) so external clients can reach the Forge `rovo:mcp` server.
+2. **Use the Forge MCP endpoint** (streamable HTTP via `mcp-remote`):
+
+`https://mcp.atlassian.com/forge/ad3c5fa9-3353-4115-94fb-33c85b36f461`
 
 ### Antigravity (`~/.gemini/antigravity/mcp_config.json`)
 ```json
@@ -45,7 +52,7 @@ Once `knox-forge` is deployed to your Atlassian site (`forge deploy && forge ins
   "mcpServers": {
     "knox-forge": {
       "command": "npx",
-      "args": ["-y", "mcp-remote", "https://mcp.atlassian.com/v1/sse"]
+      "args": ["-y", "mcp-remote", "https://mcp.atlassian.com/forge/ad3c5fa9-3353-4115-94fb-33c85b36f461"]
     }
   }
 }
@@ -54,7 +61,7 @@ Once `knox-forge` is deployed to your Atlassian site (`forge deploy && forge ins
 ### Claude Code & Claude Desktop
 **Claude Code CLI:**
 ```bash
-claude mcp add --transport sse knox-forge https://mcp.atlassian.com/v1/sse
+claude mcp add --transport http knox-forge https://mcp.atlassian.com/forge/ad3c5fa9-3353-4115-94fb-33c85b36f461
 ```
 
 **Claude Desktop (`claude_desktop_config.json`):**
@@ -63,7 +70,7 @@ claude mcp add --transport sse knox-forge https://mcp.atlassian.com/v1/sse
   "mcpServers": {
     "knox-forge": {
       "command": "npx",
-      "args": ["-y", "mcp-remote", "https://mcp.atlassian.com/v1/sse"]
+      "args": ["-y", "mcp-remote", "https://mcp.atlassian.com/forge/ad3c5fa9-3353-4115-94fb-33c85b36f461"]
     }
   }
 }
@@ -75,13 +82,17 @@ claude mcp add --transport sse knox-forge https://mcp.atlassian.com/v1/sse
   "mcpServers": {
     "knox-forge": {
       "command": "npx",
-      "args": ["-y", "mcp-remote", "https://mcp.atlassian.com/v1/sse"]
+      "args": ["-y", "mcp-remote", "https://mcp.atlassian.com/forge/ad3c5fa9-3353-4115-94fb-33c85b36f461"]
     }
   }
 }
 ```
 
 Complete the Atlassian OAuth prompt on first connection and authorize the Jira/Confluence site where Knox is installed.
+
+### Verify the connection
+
+List available tools from your MCP client and confirm **`knox-record-decision`** appears among the 13 Knox tools.
 
 ---
 

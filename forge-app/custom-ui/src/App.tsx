@@ -7,6 +7,7 @@ import {
   type WebhookInfoPayload,
 } from './services/bridge';
 import { AppShell } from './components/layout/AppShell';
+import { CapabilitiesErrorBanner } from './components/layout/CapabilitiesErrorBanner';
 import {
   createInitialShellState,
   shellReducer,
@@ -83,6 +84,8 @@ export function App({ port = defaultBridge, initialView = 'graph' }: AppProps) {
   const [webhookInfo, setWebhookInfo] = useState<WebhookInfoPayload | null>(null);
   const [preferences, setPreferences] = useState<ClientPreferences>(() => loadPreferences());
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [capabilitiesError, setCapabilitiesError] = useState<string | null>(null);
+  const [capabilitiesLoading, setCapabilitiesLoading] = useState<boolean>(true);
   const [editModalDecision, setEditModalDecision] = useState<KnoxDecision | null>(null);
   const [quickThoughtOpen, setQuickThoughtOpen] = useState<boolean>(false);
   const [quickThoughtInitialSummary, setQuickThoughtInitialSummary] = useState<string>('');
@@ -93,22 +96,40 @@ export function App({ port = defaultBridge, initialView = 'graph' }: AppProps) {
     dispatch({ type: 'SHOW_TOAST', message, variant });
   }, []);
 
+  const loadCapabilities = useCallback(
+    async (key: string) => {
+      setCapabilitiesLoading(true);
+      setCapabilitiesError(null);
+      try {
+        const caps = await port.getCurrentCapabilities(key);
+        setCapabilities(caps);
+      } catch (err) {
+        setCapabilities(null);
+        const message =
+          err instanceof Error ? err.message : 'Failed to load your Knox permissions';
+        setCapabilitiesError(message);
+      } finally {
+        setCapabilitiesLoading(false);
+      }
+    },
+    [port],
+  );
+
   const loadGraph = useCallback(async (): Promise<boolean> => {
     setIsLoading(true);
     try {
       const key = projectKey || (await port.getProjectKey());
       setProjectKey(key);
-      const [data, report, caps, webhook] = await Promise.all([
+      const [data, report, webhook] = await Promise.all([
         port.loadProjectGraph(key),
         port.getStatusReport(key).catch(() => null),
-        port.getCurrentCapabilities(key).catch(() => READ_ONLY_CAPABILITIES),
         port.getWebhookInfo().catch(() => null),
+        loadCapabilities(key),
       ]);
       setGraph(data);
       if (report) {
         setStatus(report);
       }
-      setCapabilities(caps);
       if (webhook) {
         setWebhookInfo(webhook);
       }
@@ -120,7 +141,7 @@ export function App({ port = defaultBridge, initialView = 'graph' }: AppProps) {
     } finally {
       setIsLoading(false);
     }
-  }, [port, projectKey]);
+  }, [port, projectKey, loadCapabilities]);
 
   useEffect(() => {
     void loadGraph();
@@ -255,13 +276,29 @@ export function App({ port = defaultBridge, initialView = 'graph' }: AppProps) {
     }
   };
 
+  const retryCapabilities = useCallback(() => {
+    if (!projectKey) return;
+    void loadCapabilities(projectKey);
+  }, [loadCapabilities, projectKey]);
+
   return (
     <>
+      {capabilitiesError ? (
+        <CapabilitiesErrorBanner
+          message={capabilitiesError}
+          onRetry={retryCapabilities}
+          retrying={capabilitiesLoading}
+        />
+      ) : null}
+      {capabilities && !capabilitiesError ? (
+        <span className="sr-only">{`Knox permissions loaded (${capabilities.role})`}</span>
+      ) : null}
+
       <AppShell
         projectKey={projectKey}
         activeView={state.activeView}
         currentOnly={state.currentOnly}
-        isLoading={isLoading}
+        isLoading={isLoading || capabilitiesLoading}
         readOnly={!effectiveCapabilities.canMutateDecisions}
         decisions={decisions}
         selectedDecision={selectedDecision}
@@ -303,6 +340,7 @@ export function App({ port = defaultBridge, initialView = 'graph' }: AppProps) {
                 dispatch({ type: 'SELECT_DECISION', decisionId: null });
                 void loadGraph();
               }}
+              onTicketCreated={() => void loadGraph()}
               onToast={showToast}
             />
           ) : undefined

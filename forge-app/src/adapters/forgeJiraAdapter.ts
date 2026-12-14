@@ -1,4 +1,5 @@
 import api, { route, type Route } from '@forge/api';
+import { browseUrlForIssue } from '../domain/jiraBrowseUrl';
 import { fetchWithRetry } from './httpRetry';
 import type {
   CreatedJiraIssue,
@@ -9,6 +10,8 @@ import type {
   JiraProjectSummary,
   JiraUserSummary,
 } from '../domain/types';
+
+export { browseUrlForIssue } from '../domain/jiraBrowseUrl';
 
 interface JiraAssignableUserApiItem {
   accountId: string;
@@ -34,6 +37,20 @@ interface JiraCreateIssueApiResponse {
  * user lookups and ticket creations respect the invoking user's Jira permissions.
  */
 export class ForgeJiraAdapter implements JiraPort {
+  private siteBaseUrl: string;
+
+  constructor(siteBaseUrl?: string) {
+    const fromEnv =
+      typeof process !== 'undefined' && process.env?.JIRA_SITE_URL
+        ? process.env.JIRA_SITE_URL
+        : '';
+    this.siteBaseUrl = (siteBaseUrl ?? fromEnv).replace(/\/$/, '');
+  }
+
+  setSiteUrl(url: string): void {
+    this.siteBaseUrl = url.replace(/\/$/, '');
+  }
+
   private async requestJiraJson<T>(
     label: string,
     targetRoute: Route,
@@ -115,6 +132,22 @@ export class ForgeJiraAdapter implements JiraPort {
     };
   }
 
+  async getProjectPermissions(
+    projectKey: string,
+  ): Promise<{ browse: boolean; administer: boolean }> {
+    const data = await this.requestJiraJson<{
+      permissions?: Record<string, { havePermission?: boolean }>;
+    }>(
+      'Jira project permissions lookup failed',
+      route`/rest/api/3/mypermissions?projectKey=${projectKey}&permissions=BROWSE_PROJECTS,ADMINISTER_PROJECTS`,
+    );
+
+    return {
+      browse: data.permissions?.BROWSE_PROJECTS?.havePermission === true,
+      administer: data.permissions?.ADMINISTER_PROJECTS?.havePermission === true,
+    };
+  }
+
   async countUserOpenIssues(projectKey: string, accountId: string): Promise<number> {
     try {
       const safeProject = projectKey.replace(/"/g, '');
@@ -154,7 +187,10 @@ export class ForgeJiraAdapter implements JiraPort {
     return {
       id: created.id,
       key: created.key,
-      url: `/browse/${created.key}`,
+      url: browseUrlForIssue(created.key, {
+        self: created.self,
+        siteBaseUrl: this.siteBaseUrl,
+      }),
       assigneeAccountId: input.assigneeAccountId ?? null,
     };
   }
