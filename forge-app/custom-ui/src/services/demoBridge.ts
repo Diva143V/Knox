@@ -293,4 +293,60 @@ export class DemoBridgeAdapter implements KnoxUiPort {
   async getWebhookInfo(): Promise<WebhookInfoPayload> {
     return { url: null, configured: false };
   }
+  async indexJiraIssues(input: {
+    projectKey: string;
+    issueKey?: string;
+    jql?: string;
+    limit?: number;
+    dryRun?: boolean;
+  }) {
+    const label = input.issueKey || input.jql || `project = ${input.projectKey}`;
+    const summary = `${input.issueKey || `${input.projectKey}-101`}: Demo indexed Jira context (${label})`;
+    if (!input.dryRun) {
+      await this.recordDecision({
+        projectKey: input.projectKey,
+        issueKey: input.issueKey || `${input.projectKey}-101`,
+        actor: 'jira',
+        kind: 'note',
+        summary,
+        tags: ['ingested', 'source:jira'],
+      });
+    }
+    return {
+      source: 'jira' as const,
+      scannedCount: 1,
+      storedCount: input.dryRun ? 0 : 1,
+      dryRun: Boolean(input.dryRun),
+      createdIds: input.dryRun ? [] : ['demo-jira-idx'],
+      summaries: [summary],
+    };
+  }
+  async indexConfluenceSource(input: {
+    projectKey: string;
+    pageIdOrUrl?: string;
+    spaceKey?: string;
+    limit?: number;
+    dryRun?: boolean;
+  }) {
+    const label = input.pageIdOrUrl || input.spaceKey || 'ENG';
+    const summary = `Confluence ADR (${label})`;
+    if (!input.dryRun) {
+      await this.recordDecision({
+        projectKey: input.projectKey,
+        actor: 'confluence',
+        kind: 'decide',
+        summary,
+        confluencePageId: input.pageIdOrUrl || '12345',
+        tags: ['ingested', 'source:confluence'],
+      });
+    }
+    return {
+      source: 'confluence' as const,
+      scannedCount: 1,
+      storedCount: input.dryRun ? 0 : 1,
+      dryRun: Boolean(input.dryRun),
+      createdIds: input.dryRun ? [] : ['demo-conf-idx'],
+      summaries: [summary],
+    };
+  }
 }

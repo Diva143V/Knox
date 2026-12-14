@@ -33,6 +33,7 @@ modules:
         - Check my edited files against Knox guardrails
         - Trace the lineage of a Knox decision
         - Create a Jira ticket from an open Knox doubt
+        - Index Jira issues or Confluence ADRs into the Knox graph
       actions:
         - knox-record-decision
         - knox-check-guardrails
@@ -50,6 +51,8 @@ modules:
         - knox-resolve-doubt
         - knox-update-decision
         - knox-delete-decision
+        - knox-index-jira
+        - knox-index-confluence
 
   rovo:mcp:
     - key: knox-rovo-mcp
@@ -71,6 +74,8 @@ modules:
         - knox-resolve-doubt
         - knox-update-decision
         - knox-delete-decision
+        - knox-index-jira
+        - knox-index-confluence
 
   jira:projectPage:
     - key: knox-project-page
@@ -615,6 +620,74 @@ modules:
           required: true
           description: Knox decision UUID to delete.
 
+    - key: knox-index-jira
+      name: Index Jira issues into Knox
+      function: knox-index-jira-fn
+      actionVerb: CREATE
+      description: >
+        Index Jira issues and comments (by issue key, JQL, or project) into
+        Knox decisions and doubts with Jira and GitHub link provenance.
+      inputs:
+        projectKey:
+          title: Project key
+          type: string
+          required: true
+          description: Jira project key to store indexed decisions under.
+        issueKey:
+          title: Issue key
+          type: string
+          required: false
+          description: Optional single Jira issue key to index (for example KNOX-12).
+        jql:
+          title: JQL query
+          type: string
+          required: false
+          description: Optional JQL filter to select Jira issues for indexing.
+        limit:
+          title: Max issues
+          type: integer
+          required: false
+          description: Maximum number of Jira issues to scan (1 to 50).
+        dryRun:
+          title: Dry run
+          type: boolean
+          required: false
+          description: When true, preview matched issues without writing to Knox storage.
+
+    - key: knox-index-confluence
+      name: Index Confluence ADRs into Knox
+      function: knox-idx-conf-fn
+      actionVerb: CREATE
+      description: >
+        Index a Confluence page (by page ID or URL) or an entire Confluence
+        space (by space key) into Knox decisions with Confluence provenance.
+      inputs:
+        projectKey:
+          title: Project key
+          type: string
+          required: true
+          description: Jira project key to store indexed Confluence ADRs under.
+        pageIdOrUrl:
+          title: Page ID or URL
+          type: string
+          required: false
+          description: Confluence page numeric ID or full Confluence page URL.
+        spaceKey:
+          title: Space key
+          type: string
+          required: false
+          description: Confluence space key to batch-index pages from (for example ENG).
+        limit:
+          title: Max pages
+          type: integer
+          required: false
+          description: Maximum number of Confluence pages to scan (1 to 50).
+        dryRun:
+          title: Dry run
+          type: boolean
+          required: false
+          description: When true, preview matched pages without writing to Knox storage.
+
   function:
     - key: knox-lifecycle-fn
       handler: resolvers/triggerHandler.onAppLifecycle
@@ -650,6 +723,10 @@ modules:
       handler: actions/index.knoxUpdateDecision
     - key: knox-delete-decision-fn
       handler: actions/index.knoxDeleteDecision
+    - key: knox-index-jira-fn
+      handler: actions/index.knoxIndexJira
+    - key: knox-idx-conf-fn
+      handler: actions/index.knoxIndexConfluence
     - key: project-page-resolver
       handler: resolvers/projectPageResolver.handler
     - key: knox-ip-resolver

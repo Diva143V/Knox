@@ -35,6 +35,8 @@ const REQUIRED_ACTIONS = [
   'knox-resolve-doubt',
   'knox-update-decision',
   'knox-delete-decision',
+  'knox-index-jira',
+  'knox-index-confluence',
 ] as const;
 
 describe('manifest.yml (structural)', () => {

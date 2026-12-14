@@ -795,4 +795,39 @@ describe('Knox Forge action handlers', () => {
     expect(deleted.body).toContain('Decision deleted');
     expect(await decisions.getDecision('KNOX', doubt.id)).toBeNull();
   });
+
+  it('supports knoxIndexJira and knoxIndexConfluence actions with RBAC enforcement', async () => {
+    const { handlers, jira, confluence } = createTestHandlers();
+    jira.indexedIssues.push({
+      key: 'KNOX-88',
+      summary: 'Decided to index Jira issues into Knox',
+      descriptionText: 'See https://github.com/acme/knox/pull/99',
+      commentsText: '',
+      reporterName: 'alice',
+      updatedAt: '2026-12-14T10:00:00.000Z',
+    });
+    confluence.pages.set('445566', {
+      id: '445566',
+      title: 'ADR-002: Rovo Indexing',
+      spaceId: 'ENG',
+      bodyText: 'Decision: Use Rovo actions for indexing.',
+    });
+
+    const jiraOut = await handlers.knoxIndexJira({
+      payload: { projectKey: 'KNOX', issueKey: 'KNOX-88' },
+      context: { accountId: 'acc-admin' },
+    });
+    expect(jiraOut.body).toContain('Jira knowledge index');
+    expect(jiraOut.body).toContain('KNOX-88');
+
+    const confOut = await handlers.knoxIndexConfluence({
+      payload: {
+        projectKey: 'KNOX',
+        pageIdOrUrl: 'https://knox-dev.atlassian.net/wiki/spaces/ENG/pages/445566/ADR-002',
+      },
+      context: { accountId: 'acc-admin' },
+    });
+    expect(confOut.body).toContain('Confluence knowledge index');
+    expect(confOut.body).toContain('ADR-002');
+  });
 });

@@ -280,6 +280,15 @@ export interface ConfluencePageSummary {
   bodyText: string;
 }
 
+export interface JiraIndexedIssue {
+  key: string;
+  summary: string;
+  descriptionText: string;
+  commentsText: string;
+  reporterName: string | null;
+  updatedAt: string | null;
+}
+
 export interface QueryLogEntry {
   id: string;
   projectKey: string;
@@ -352,6 +361,7 @@ export interface JiraPort {
     needle: string,
     options?: { asApp?: boolean },
   ): Promise<boolean>;
+  searchIssues(jql: string, limit?: number): Promise<JiraIndexedIssue[]>;
 }
 
 /**
@@ -359,4 +369,5 @@ export interface JiraPort {
  */
 export interface ConfluencePort {
   getPage(pageId: string): Promise<ConfluencePageSummary>;
+  listSpacePages(spaceKeyOrId: string, limit?: number): Promise<ConfluencePageSummary[]>;
 }

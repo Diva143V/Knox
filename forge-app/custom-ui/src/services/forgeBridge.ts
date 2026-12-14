@@ -20,6 +20,7 @@ import type {
   CheckDiffResult,
   IngestPreviewPayload,
   KnoxUiPort,
+  MultiSourceIndexPayload,
   ProjectGraphPayload,
   WebhookInfoPayload,
 } from './port';
@@ -153,5 +154,23 @@ export class ForgeBridgeAdapter implements KnoxUiPort {
   }
   getWebhookInfo() {
     return callResolver<WebhookInfoPayload>('getWebhookInfo', {});
+  }
+  indexJiraIssues(input: {
+    projectKey: string;
+    issueKey?: string;
+    jql?: string;
+    limit?: number;
+    dryRun?: boolean;
+  }) {
+    return callResolver<MultiSourceIndexPayload>('indexJiraIssues', { ...input });
+  }
+  indexConfluenceSource(input: {
+    projectKey: string;
+    pageIdOrUrl?: string;
+    spaceKey?: string;
+    limit?: number;
+    dryRun?: boolean;
+  }) {
+    return callResolver<MultiSourceIndexPayload>('indexConfluenceSource', { ...input });
   }
 }

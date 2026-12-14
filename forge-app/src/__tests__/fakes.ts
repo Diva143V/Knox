@@ -6,6 +6,7 @@ import type {
   CreateJiraIssueInput,
   DecisionFilter,
   DecisionRelation,
+  JiraIndexedIssue,
   JiraPermissions,
   JiraPort,
   JiraProjectSummary,
@@ -267,6 +268,7 @@ export class FakeJiraAdapter implements JiraPort {
   public createdIssues: Array<{ input: CreateJiraIssueInput; result: CreatedJiraIssue }> = [];
   public reassignedIssues: Array<{ issueKey: string; assigneeAccountId: string }> = [];
   public comments: Array<{ issueKey: string; bodyText: string; asApp?: boolean }> = [];
+  public indexedIssues: JiraIndexedIssue[] = [];
   public permissions: JiraPermissions = {
     administerProjects: true,
     createIssues: true,
@@ -337,6 +339,14 @@ export class FakeJiraAdapter implements JiraPort {
       (c) => c.issueKey === issueKey && c.bodyText.includes(needle),
     );
   }
+
+  async searchIssues(jql: string, limit = 25): Promise<JiraIndexedIssue[]> {
+    const matchKey = jql.match(/key\s*=\s*["']?([A-Z0-9]+-\d+)["']?/i)?.[1];
+    const items = matchKey
+      ? this.indexedIssues.filter((i) => i.key.toUpperCase() === matchKey.toUpperCase())
+      : this.indexedIssues;
+    return items.slice(0, limit);
+  }
 }
 
 /**
@@ -351,5 +361,11 @@ export class FakeConfluenceAdapter implements ConfluencePort {
       throw new Error(`Confluence page ${pageId} not found`);
     }
     return page;
+  }
+
+  async listSpacePages(spaceKeyOrId: string, limit = 25): Promise<ConfluencePageSummary[]> {
+    return Array.from(this.pages.values())
+      .filter((p) => !spaceKeyOrId || p.spaceId === spaceKeyOrId)
+      .slice(0, limit);
   }
 }

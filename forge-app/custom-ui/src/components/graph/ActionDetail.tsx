@@ -288,6 +288,19 @@ export const ActionDetail: React.FC<ActionDetailProps> = ({
     <div className="space-y-4 text-xs">
       {/* Quick Action Bar */}
       <div className="flex flex-wrap items-center gap-1.5 border-y border-[var(--border)] py-2.5">
+        {(decision.confluencePageId ||
+          decision.repositorySlug ||
+          decision.tags.includes('source:jira') ||
+          decision.tags.includes('source:github')) && (
+          <span className="inline-flex items-center gap-1 rounded border border-[#44a282]/40 bg-[rgba(68,162,130,0.12)] px-2 py-0.5 font-mono text-[10px] text-[#56d364]">
+            Verified:{' '}
+            {decision.confluencePageId
+              ? 'Confluence'
+              : decision.repositorySlug || decision.tags.includes('source:github')
+                ? 'GitHub'
+                : 'Jira'}
+          </span>
+        )}
         {isReadOnly && (
           <span className="inline-flex items-center gap-1 rounded border border-[var(--border)] bg-[var(--background)] px-2 py-0.5 font-mono text-[11px] text-[var(--muted-foreground)]">
             <Lock className="size-3" aria-hidden />

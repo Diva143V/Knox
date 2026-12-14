@@ -627,6 +627,72 @@ export function createKnoxActionHandlers(deps: KnoxActionDeps) {
     ]);
   }
 
+  async function knoxIndexJira(event: unknown): Promise<ActionResponse> {
+    const payload = unwrapPayload(event);
+    const actionContext = unwrapContext(event);
+    const projectKey = requireString(payload.projectKey, 'projectKey');
+    const dryRun = parseOptionalBoolean(payload.dryRun) ?? false;
+    if (!dryRun) {
+      await enforceActionCapability(
+        deps,
+        projectKey,
+        actionContext,
+        'canMutateDecisions',
+        'index Jira issues',
+      );
+    }
+
+    const issueKey = optionalString(payload.issueKey);
+    const jql = optionalString(payload.jql);
+    const limit = Math.min(50, parseOptionalInteger(payload.limit, 20));
+    const report = await ingest.indexJiraIssues(
+      projectKey,
+      { issueKey, jql, limit },
+      deps.jira,
+      dryRun,
+    );
+
+    return formatMarkdown('Jira knowledge index', [
+      `- **Project:** ${projectKey}`,
+      `- **Scanned issues:** ${report.scannedCount}`,
+      `- **Stored decisions:** ${report.storedCount}${report.dryRun ? ' (dry-run)' : ''}`,
+      ...report.summaries.slice(0, 10).map((s) => `- ${s}`),
+    ]);
+  }
+
+  async function knoxIndexConfluence(event: unknown): Promise<ActionResponse> {
+    const payload = unwrapPayload(event);
+    const actionContext = unwrapContext(event);
+    const projectKey = requireString(payload.projectKey, 'projectKey');
+    const dryRun = parseOptionalBoolean(payload.dryRun) ?? false;
+    if (!dryRun) {
+      await enforceActionCapability(
+        deps,
+        projectKey,
+        actionContext,
+        'canMutateDecisions',
+        'index Confluence pages',
+      );
+    }
+
+    const pageIdOrUrl = optionalString(payload.pageIdOrUrl);
+    const spaceKey = optionalString(payload.spaceKey);
+    const limit = Math.min(50, parseOptionalInteger(payload.limit, 20));
+    const report = await ingest.indexConfluenceSource(
+      projectKey,
+      { pageIdOrUrl, spaceKey, limit },
+      deps.confluence,
+      dryRun,
+    );
+
+    return formatMarkdown('Confluence knowledge index', [
+      `- **Project:** ${projectKey}`,
+      `- **Scanned pages:** ${report.scannedCount}`,
+      `- **Stored decisions:** ${report.storedCount}${report.dryRun ? ' (dry-run)' : ''}`,
+      ...report.summaries.slice(0, 10).map((s) => `- ${s}`),
+    ]);
+  }
+
   return {
     knoxRecordDecision,
     knoxCheckGuardrails,
@@ -644,6 +710,8 @@ export function createKnoxActionHandlers(deps: KnoxActionDeps) {
     knoxResolveDoubt,
     knoxUpdateDecision,
     knoxDeleteDecision,
+    knoxIndexJira,
+    knoxIndexConfluence,
   };
 }
 
@@ -679,3 +747,5 @@ export const knoxWaiveGuardrail = handlers.knoxWaiveGuardrail;
 export const knoxResolveDoubt = handlers.knoxResolveDoubt;
 export const knoxUpdateDecision = handlers.knoxUpdateDecision;
 export const knoxDeleteDecision = handlers.knoxDeleteDecision;
+export const knoxIndexJira = handlers.knoxIndexJira;
+export const knoxIndexConfluence = handlers.knoxIndexConfluence;

@@ -68,6 +68,15 @@ export interface IngestPreviewPayload {
  * Frontend-to-backend seam implemented by ForgeBridgeAdapter (in Jira) and
  * DemoBridgeAdapter (for local `vite dev` preview and unit tests).
  */
+export interface MultiSourceIndexPayload {
+  source: 'jira' | 'confluence';
+  scannedCount: number;
+  storedCount: number;
+  dryRun: boolean;
+  createdIds: string[];
+  summaries: string[];
+}
+
 export interface KnoxUiPort {
   getProjectKey(): Promise<string>;
   loadProjectGraph(projectKey: string): Promise<ProjectGraphPayload>;
@@ -116,4 +125,18 @@ export interface KnoxUiPort {
   reassignIssue(projectKey: string, issueKey: string, assigneeAccountId: string): Promise<{ ok: true }>;
   checkDiff(input: CheckDiffInput): Promise<CheckDiffResult>;
   getWebhookInfo(): Promise<WebhookInfoPayload>;
+  indexJiraIssues(input: {
+    projectKey: string;
+    issueKey?: string;
+    jql?: string;
+    limit?: number;
+    dryRun?: boolean;
+  }): Promise<MultiSourceIndexPayload>;
+  indexConfluenceSource(input: {
+    projectKey: string;
+    pageIdOrUrl?: string;
+    spaceKey?: string;
+    limit?: number;
+    dryRun?: boolean;
+  }): Promise<MultiSourceIndexPayload>;
 }

@@ -480,6 +480,55 @@ export function createProjectPageHandlers(deps: ProjectPageDeps) {
       const bundle = payload.bundle as Record<string, unknown>;
       return importProjectBundle(projectKey, bundle, deps.storage, deps.decisions);
     },
+
+    indexJiraIssues: async (payload: ResolverPayload, context?: ResolverContext) => {
+      const projectKey = requireString(payload.projectKey, 'projectKey');
+      const dryRun = Boolean(payload.dryRun);
+      if (!dryRun) {
+        await requireCapability(projectKey, 'canMutateDecisions', 'index Jira issues', context);
+      }
+      const limit =
+        typeof payload.limit === 'number' && Number.isFinite(payload.limit)
+          ? payload.limit
+          : 20;
+      return ingest.indexJiraIssues(
+        projectKey,
+        {
+          issueKey: optionalString(payload.issueKey),
+          jql: optionalString(payload.jql),
+          limit,
+        },
+        deps.jira,
+        dryRun,
+      );
+    },
+
+    indexConfluenceSource: async (payload: ResolverPayload, context?: ResolverContext) => {
+      const projectKey = requireString(payload.projectKey, 'projectKey');
+      const dryRun = Boolean(payload.dryRun);
+      if (!dryRun) {
+        await requireCapability(
+          projectKey,
+          'canMutateDecisions',
+          'index Confluence source',
+          context,
+        );
+      }
+      const limit =
+        typeof payload.limit === 'number' && Number.isFinite(payload.limit)
+          ? payload.limit
+          : 20;
+      return ingest.indexConfluenceSource(
+        projectKey,
+        {
+          pageIdOrUrl: optionalString(payload.pageIdOrUrl),
+          spaceKey: optionalString(payload.spaceKey),
+          limit,
+        },
+        deps.confluence,
+        dryRun,
+      );
+    },
   };
 }
 
