@@ -10,10 +10,10 @@ import {
 } from '../components/views/McpView';
 
 describe('McpView (T-B10)', () => {
-  it('exposes all 13 Rovo MCP tools declared in manifest.yml', () => {
-    expect(KNOX_MCP_TOOLS).toHaveLength(13);
+  it('exposes all 18 Rovo MCP tools declared in manifest.yml', () => {
+    expect(KNOX_MCP_TOOLS).toHaveLength(18);
 
-    expect(filterMcpTools('all')).toHaveLength(13);
+    expect(filterMcpTools('all')).toHaveLength(18);
     expect(filterMcpTools('read').map((t) => t.name)).toEqual([
       'knox-ask',
       'knox-trace',
@@ -46,7 +46,7 @@ describe('McpView (T-B10)', () => {
     );
 
     expect(html).toContain('rovo:mcp');
-    expect(html).toContain('13 Tools');
+    expect(html).toContain('18 Tools');
     expect(html).toContain('knox-record-decision');
     expect(html).toContain('knox-check-guardrails');
     expect(html).toContain('knox-begin');

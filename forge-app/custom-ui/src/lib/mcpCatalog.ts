@@ -18,4 +18,9 @@ export const KNOX_MCP_TOOLS = [
   'knox-update',
   'knox-check-diff',
   'knox-waive-guardrail',
+  'knox-resolve-doubt',
+  'knox-update-decision',
+  'knox-delete-decision',
+  'knox-index-jira',
+  'knox-index-confluence',
 ] as const;

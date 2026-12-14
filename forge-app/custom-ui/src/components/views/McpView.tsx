@@ -30,7 +30,7 @@ export interface McpToolDef {
   name: string;
   title: string;
   category: McpToolCategory;
-  actionVerb: 'GET' | 'CREATE' | 'UPDATE';
+  actionVerb: 'GET' | 'CREATE' | 'UPDATE' | 'DELETE';
   description: string;
   params: McpToolParam[];
   examplePayload: Record<string, unknown>;
@@ -299,6 +299,104 @@ export const KNOX_MCP_TOOL_DEFS: readonly McpToolDef[] = [
       decisionId: 'demo-guardrail-1',
       reason: 'Approved temporary migration exception',
       issueKey: 'DEMO-42',
+    },
+  },
+  {
+    name: 'knox-resolve-doubt',
+    title: 'Resolve Knox doubt',
+    category: 'write',
+    actionVerb: 'UPDATE',
+    description:
+      'Mark an open Knox doubt as resolved with an explanation note documenting the final architectural resolution.',
+    params: [
+      { name: 'projectKey', type: 'string', required: true, description: 'Jira project key owning the doubt.' },
+      { name: 'decisionId', type: 'string', required: true, description: 'Knox doubt UUID to mark as resolved.' },
+      { name: 'resolutionNote', type: 'string', required: true, description: 'Explanation of how the doubt was resolved.' },
+    ],
+    examplePayload: {
+      projectKey: 'DEMO',
+      decisionId: 'demo-doubt-1',
+      resolutionNote: 'Confirmed Forge SQL handles all required query paths.',
+    },
+  },
+  {
+    name: 'knox-update-decision',
+    title: 'Update Knox decision',
+    category: 'write',
+    actionVerb: 'UPDATE',
+    description:
+      'Update mutable fields on an existing Knox decision node such as summary, rationale, affected files, tags, symbols, or current status.',
+    params: [
+      { name: 'projectKey', type: 'string', required: true, description: 'Jira project key owning the decision.' },
+      { name: 'decisionId', type: 'string', required: true, description: 'Knox decision UUID to update.' },
+      { name: 'summary', type: 'string', required: false, description: 'Updated short title for the decision.' },
+      { name: 'rationale', type: 'string', required: false, description: 'Updated rationale explaining the decision.' },
+      { name: 'files', type: 'string', required: false, description: 'Comma-separated or JSON-array file paths touched by this decision.' },
+      { name: 'tags', type: 'string', required: false, description: 'Comma-separated or JSON-array tags for discovery.' },
+      { name: 'symbols', type: 'string', required: false, description: 'Comma-separated or JSON-array code symbols associated with this decision.' },
+      { name: 'isCurrent', type: 'boolean', required: false, description: 'Whether this decision remains active and current in the graph.' },
+    ],
+    examplePayload: {
+      projectKey: 'DEMO',
+      decisionId: 'demo-1',
+      rationale: 'Updated after production load verification.',
+    },
+  },
+  {
+    name: 'knox-delete-decision',
+    title: 'Delete Knox decision',
+    category: 'write',
+    actionVerb: 'DELETE',
+    description:
+      'Permanently delete a Knox decision node and its incident causal relations from the project graph (admin only).',
+    params: [
+      { name: 'projectKey', type: 'string', required: true, description: 'Jira project key owning the decision.' },
+      { name: 'decisionId', type: 'string', required: true, description: 'Knox decision UUID to delete.' },
+    ],
+    examplePayload: {
+      projectKey: 'DEMO',
+      decisionId: 'demo-obsolete-1',
+    },
+  },
+  {
+    name: 'knox-index-jira',
+    title: 'Index Jira issues into Knox',
+    category: 'jira',
+    actionVerb: 'CREATE',
+    description:
+      'Index Jira issues and comments (by issue key, JQL, or project) into Knox decisions and doubts with Jira and GitHub link provenance.',
+    params: [
+      { name: 'projectKey', type: 'string', required: true, description: 'Jira project key to store indexed decisions under.' },
+      { name: 'issueKey', type: 'string', required: false, description: 'Optional single Jira issue key to index (for example KNOX-12).' },
+      { name: 'jql', type: 'string', required: false, description: 'Optional JQL filter to select Jira issues for indexing.' },
+      { name: 'limit', type: 'integer', required: false, description: 'Maximum number of Jira issues to scan (1 to 50).' },
+      { name: 'dryRun', type: 'boolean', required: false, description: 'When true, preview matched issues without writing to Knox storage.' },
+    ],
+    examplePayload: {
+      projectKey: 'DEMO',
+      limit: 20,
+      dryRun: true,
+    },
+  },
+  {
+    name: 'knox-index-confluence',
+    title: 'Index Confluence ADRs into Knox',
+    category: 'write',
+    actionVerb: 'CREATE',
+    description:
+      'Index a Confluence page (by page ID or URL) or an entire Confluence space (by space key) into Knox decisions with Confluence provenance.',
+    params: [
+      { name: 'projectKey', type: 'string', required: true, description: 'Jira project key to store indexed Confluence ADRs under.' },
+      { name: 'pageIdOrUrl', type: 'string', required: false, description: 'Confluence page numeric ID or full Confluence page URL.' },
+      { name: 'spaceKey', type: 'string', required: false, description: 'Confluence space key to batch-index pages from (for example ENG).' },
+      { name: 'limit', type: 'integer', required: false, description: 'Maximum number of Confluence pages to scan (1 to 50).' },
+      { name: 'dryRun', type: 'boolean', required: false, description: 'When true, preview matched pages without writing to Knox storage.' },
+    ],
+    examplePayload: {
+      projectKey: 'DEMO',
+      spaceKey: 'ENG',
+      limit: 20,
+      dryRun: true,
     },
   },
 ];

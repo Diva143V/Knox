@@ -16,11 +16,16 @@ const EXPECTED_TOOLS = [
   'knox-update',
   'knox-check-diff',
   'knox-waive-guardrail',
+  'knox-resolve-doubt',
+  'knox-update-decision',
+  'knox-delete-decision',
+  'knox-index-jira',
+  'knox-index-confluence',
 ] as const;
 
 describe('mcpCatalog', () => {
-  it('matches manifest rovo:mcp tool list (13 tools)', () => {
-    expect(KNOX_MCP_TOOLS).toHaveLength(13);
+  it('matches manifest rovo:mcp tool list (18 tools)', () => {
+    expect(KNOX_MCP_TOOLS).toHaveLength(18);
     expect([...KNOX_MCP_TOOLS]).toEqual([...EXPECTED_TOOLS]);
     expect(KNOX_MCP_TOOL_DEFS.map((t) => t.name)).toEqual([...EXPECTED_TOOLS]);
   });
