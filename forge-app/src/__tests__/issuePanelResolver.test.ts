@@ -213,4 +213,16 @@ describe('issuePanelResolver handlers', () => {
       ),
     ).toBe(true);
   });
+
+  it('reassigns the active issue via jira.reassignIssue', async () => {
+    const { jira, handlers } = createTestHandlers();
+    const res = await handlers.reassignIssue({
+      issueKey: 'DEMO-42',
+      assigneeAccountId: 'acc-new-owner',
+    });
+    expect(res).toEqual({ ok: true });
+    expect(jira.reassignedIssues).toEqual([
+      { issueKey: 'DEMO-42', assigneeAccountId: 'acc-new-owner' },
+    ]);
+  });
 });

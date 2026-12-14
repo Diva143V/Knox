@@ -1,5 +1,6 @@
 import type {
   AskResult,
+  CapabilitySet,
   DecisionFilter,
   DecisionRelation,
   GuardrailCheckResult,
@@ -13,7 +14,13 @@ import type {
   TraceResult,
   UpdateDecisionInput,
 } from '../../../src/domain/types';
-import type { IngestPreviewPayload, KnoxUiPort } from './port';
+import type {
+  CheckDiffInput,
+  CheckDiffResult,
+  IngestPreviewPayload,
+  KnoxUiPort,
+  WebhookInfoPayload,
+} from './port';
 
 /** In-memory Demo adapter for local `vite dev` preview and Vitest unit tests. */
 export class DemoBridgeAdapter implements KnoxUiPort {
@@ -117,6 +124,16 @@ export class DemoBridgeAdapter implements KnoxUiPort {
       byKind: { decide: 1, guardrail: 1, doubt: 1 },
       recentActivityByDay: [],
       topFiles: [{ file: 'src/adapters/forgeJiraAdapter.ts', count: 2 }],
+      knowledgeGaps: [],
+      guardrailHealth: {
+        active: this.decisions.filter((d) => d.kind === 'guardrail' && !d.waivedBy).length,
+        waived: this.decisions.filter((d) => d.kind === 'guardrail' && Boolean(d.waivedBy)).length,
+        total: this.decisions.filter((d) => d.kind === 'guardrail').length,
+      },
+      ownershipCoverage: {
+        unownedFiles: ['src/adapters/forgeSqlStorage.ts'],
+        ownerCount: this.roster.length,
+      },
     };
   }
   async seedDemoData() {
@@ -134,6 +151,9 @@ export class DemoBridgeAdapter implements KnoxUiPort {
       rejectedAlternatives: input.rejectedAlternatives ?? [],
       files: input.files ?? [],
       tags: input.tags ?? [],
+      commitSha: input.commitSha ?? null,
+      repositorySlug: input.repositorySlug ?? null,
+      prNumber: input.prNumber ?? null,
       isCurrent: true,
       isResolved: input.kind !== 'doubt',
       resolutionNote: null,
@@ -223,5 +243,54 @@ export class DemoBridgeAdapter implements KnoxUiPort {
   }
   async importBundle() {
     return { importedDecisions: 0 };
+  }
+  async getCurrentCapabilities(_projectKey: string): Promise<CapabilitySet> {
+    return {
+      role: 'admin',
+      canManageRoster: true,
+      canWaiveGuardrail: true,
+      canDeleteDecision: true,
+      canMutateDecisions: true,
+      canCreateTicket: true,
+    };
+  }
+  async reassignIssue(_projectKey: string, _issueKey: string, _assigneeAccountId: string) {
+    return { ok: true as const };
+  }
+  async checkDiff(input: CheckDiffInput): Promise<CheckDiffResult> {
+    const parsedFromDiff = (input.diff ?? '')
+      .split('\n')
+      .filter((line) => line.startsWith('+++ b/'))
+      .map((line) => line.slice('+++ b/'.length).trim())
+      .filter(Boolean);
+    const parsedFiles = [...new Set([...parsedFromDiff, ...(input.files ?? [])])];
+
+    const findings = this.decisions
+      .filter((d) => d.kind === 'guardrail' && d.isCurrent)
+      .filter((d) =>
+        d.files.some((pattern) =>
+          parsedFiles.some((f) => f === pattern || f.startsWith(pattern.replace(/\*$/, ''))),
+        ),
+      )
+      .map((decision) => ({
+        decision,
+        reason: `Demo guardrail match: ${decision.summary}`,
+        matchedFiles: parsedFiles,
+        matchedRejectedAlternatives: [],
+        severity: 'blocker' as const,
+        waived: false,
+      }));
+
+    return {
+      passed: findings.length === 0,
+      findings,
+      parsedFiles,
+      commitSha: input.commitSha ?? null,
+      repositorySlug: input.repositorySlug ?? null,
+      prNumber: input.prNumber ?? null,
+    };
+  }
+  async getWebhookInfo(): Promise<WebhookInfoPayload> {
+    return { url: null, configured: false };
   }
 }

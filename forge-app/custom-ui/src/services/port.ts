@@ -1,5 +1,6 @@
 import type {
   AskResult,
+  CapabilitySet,
   CreatedJiraIssue,
   DecisionFilter,
   DecisionKind,
@@ -15,6 +16,31 @@ import type {
   TraceResult,
   UpdateDecisionInput,
 } from '../../../src/domain/types';
+
+export type DecisionRecordInput = RecordDecisionInput;
+export type DecisionUpdateInput = UpdateDecisionInput;
+
+export interface CheckDiffInput {
+  projectKey: string;
+  diff?: string;
+  files?: string[];
+  commitSha?: string;
+  repositorySlug?: string;
+  prNumber?: number;
+  issueKey?: string;
+}
+
+export interface CheckDiffResult extends GuardrailCheckResult {
+  parsedFiles: string[];
+  commitSha: string | null;
+  repositorySlug: string | null;
+  prNumber: number | null;
+}
+
+export interface WebhookInfoPayload {
+  url: string | null;
+  configured: boolean;
+}
 
 export interface ProjectGraphPayload {
   decisions: KnoxDecision[];
@@ -86,4 +112,8 @@ export interface KnoxUiPort {
   commitIngest(projectKey: string, raw: string, toolHint?: string): Promise<IngestPreviewPayload & { storedCount: number }>;
   exportBundle(projectKey: string): Promise<Record<string, unknown>>;
   importBundle(projectKey: string, bundle: Record<string, unknown>): Promise<{ importedDecisions: number }>;
+  getCurrentCapabilities(projectKey: string): Promise<CapabilitySet>;
+  reassignIssue(projectKey: string, issueKey: string, assigneeAccountId: string): Promise<{ ok: true }>;
+  checkDiff(input: CheckDiffInput): Promise<CheckDiffResult>;
+  getWebhookInfo(): Promise<WebhookInfoPayload>;
 }

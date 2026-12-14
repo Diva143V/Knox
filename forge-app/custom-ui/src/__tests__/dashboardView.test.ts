@@ -82,6 +82,9 @@ const sampleStatus: StatusReport = {
   byKind: { decide: 1, doubt: 1, guardrail: 1 },
   recentActivityByDay: [],
   topFiles: [{ file: 'src/jira.ts', count: 1 }],
+  knowledgeGaps: [],
+  guardrailHealth: { active: 1, waived: 0, total: 1 },
+  ownershipCoverage: { unownedFiles: [], ownerCount: 4 },
 };
 
 describe('DashboardView', () => {
