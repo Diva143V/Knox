@@ -259,7 +259,7 @@ export class ForgeSqlStorageAdapter implements StoragePort {
     );
 
     // Forge SQL rejects bound LIMIT placeholders (ER_WRONG_ARGUMENTS).
-    let limitClause = '';
+    let limitClause = ' LIMIT 500';
     if (!needsInMemoryFilter && filter.limit !== undefined && Number.isFinite(filter.limit)) {
       const safeLimit = Math.floor(Math.max(1, Math.min(200, filter.limit)));
       limitClause = ` LIMIT ${safeLimit}`;
@@ -362,7 +362,7 @@ export class ForgeSqlStorageAdapter implements StoragePort {
     await this.ensureReady();
     const result = await sql
       .prepare<DecisionRow>(
-        "SELECT * FROM knox_decisions WHERE issue_key IS NOT NULL AND issue_key != '' AND is_current = 1 ORDER BY created_at DESC",
+        "SELECT * FROM knox_decisions WHERE issue_key IS NOT NULL AND issue_key != '' AND is_current = 1 ORDER BY created_at DESC LIMIT 200",
       )
       .execute();
 
@@ -450,7 +450,7 @@ export class ForgeSqlStorageAdapter implements StoragePort {
     await this.ensureReady();
     const result = await sql
       .prepare<RelationRow>(
-        'SELECT id, project_key, source_id, target_id, relation_type FROM knox_relations WHERE project_key = ?',
+        'SELECT id, project_key, source_id, target_id, relation_type FROM knox_relations WHERE project_key = ? LIMIT 1000',
       )
       .bindParams(projectKey)
       .execute();
@@ -571,7 +571,7 @@ export class ForgeSqlStorageAdapter implements StoragePort {
     await this.ensureReady();
     const result = await sql
       .prepare<RosterRow>(
-        'SELECT project_key, account_id, display_name, avatar_url, role, owned_paths_json, added_at FROM knox_roster WHERE project_key = ? ORDER BY display_name ASC',
+        'SELECT project_key, account_id, display_name, avatar_url, role, owned_paths_json, added_at FROM knox_roster WHERE project_key = ? ORDER BY display_name ASC LIMIT 200',
       )
       .bindParams(projectKey)
       .execute();

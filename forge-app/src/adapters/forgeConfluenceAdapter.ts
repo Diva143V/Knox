@@ -1,5 +1,6 @@
 import api, { route } from '@forge/api';
 import type { ConfluencePageSummary, ConfluencePort } from '../domain/types';
+import { fetchWithRetry } from './httpRetry';
 
 interface ConfluencePageApiResponse {
   id: string;
@@ -17,9 +18,16 @@ interface ConfluencePageApiResponse {
  */
 export class ForgeConfluenceAdapter implements ConfluencePort {
   async getPage(pageId: string): Promise<ConfluencePageSummary> {
-    const response = await api.asUser().requestConfluence(
-      route`/wiki/api/v2/pages/${pageId}?body-format=storage`,
-      { headers: { Accept: 'application/json' } },
+    const response = await fetchWithRetry(
+      (signal) =>
+        api.asUser().requestConfluence(
+          route`/wiki/api/v2/pages/${pageId}?body-format=storage`,
+          {
+            headers: { Accept: 'application/json' },
+            ...(signal ? { signal } : {}),
+          },
+        ),
+      { method: 'GET' },
     );
 
     if (!response.ok) {
