@@ -278,4 +278,73 @@ describe('projectPageResolver handlers', () => {
     const webhookInfo = await handlers.getWebhookInfo({});
     expect(webhookInfo).toEqual({ url: null, configured: false });
   });
+
+  it('fails closed when context.accountId is absent and enforces canMutateDecisions on seedDemoData, importConfluenceAdr, and applyFrameworkPack', async () => {
+    const { jira, roster, confluence, handlers } = createTestHandlers();
+    jira.permissions = {
+      administerProjects: false,
+      createIssues: false,
+      assignIssues: false,
+    };
+
+    await roster.addMember({
+      projectKey: 'DEMO',
+      accountId: 'acc-owner',
+      displayName: 'Guardrail Owner',
+      role: 'guardrail_owner',
+      ownedPaths: ['src/*'],
+    });
+
+    confluence.pages.set('77', {
+      id: '77',
+      title: 'ADR-077',
+      spaceId: '1',
+      bodyText: 'Fail closed RBAC.',
+    });
+
+    // Missing context.accountId fails closed when roster is non-empty
+    await expect(
+      handlers.recordDecision({
+        projectKey: 'DEMO',
+        kind: 'decide',
+        summary: 'Anonymous mutation',
+      }),
+    ).rejects.toThrow(/Forbidden/);
+
+    // seedDemoData, importConfluenceAdr, applyFrameworkPack reject viewer and missing accountId
+    await expect(
+      handlers.seedDemoData({ projectKey: 'DEMO' }, { accountId: 'acc-viewer' }),
+    ).rejects.toThrow(/Forbidden/);
+
+    await expect(
+      handlers.seedDemoData({ projectKey: 'DEMO' }),
+    ).rejects.toThrow(/Forbidden/);
+
+    await expect(
+      handlers.importConfluenceAdr(
+        { projectKey: 'DEMO', pageId: '77' },
+        { accountId: 'acc-viewer' },
+      ),
+    ).rejects.toThrow(/Forbidden/);
+
+    await expect(
+      handlers.applyFrameworkPack(
+        { projectKey: 'DEMO', pack: 'atlassian-forge' },
+        { accountId: 'acc-viewer' },
+      ),
+    ).rejects.toThrow(/Forbidden/);
+
+    // Guardrail owner is allowed to run all three
+    const packResult = await handlers.applyFrameworkPack(
+      { projectKey: 'DEMO', pack: 'atlassian-forge' },
+      { accountId: 'acc-owner' },
+    );
+    expect(packResult.length).toBeGreaterThan(0);
+
+    const imported = await handlers.importConfluenceAdr(
+      { projectKey: 'DEMO', pageId: '77', actor: 'spoofed' },
+      { accountId: 'acc-owner' },
+    );
+    expect(imported.actor).toBe('acc-owner');
+  });
 });

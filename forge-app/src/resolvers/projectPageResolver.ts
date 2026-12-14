@@ -70,10 +70,10 @@ export function createProjectPageHandlers(deps: ProjectPageDeps) {
     actionLabel: string,
     context?: ResolverContext,
   ): Promise<void> {
-    if (!context?.accountId) {
-      return;
-    }
-    const caps = await resolveProjectCapabilities(projectKey, context.accountId);
+    const caps = await resolveProjectCapabilities(
+      projectKey,
+      context?.accountId?.trim() || null,
+    );
     assertCapability(caps, required, actionLabel);
   }
 
@@ -96,15 +96,24 @@ export function createProjectPageHandlers(deps: ProjectPageDeps) {
       return deps.decisions.traceLineage(projectKey, decisionId);
     },
 
-    seedDemoData: async (payload: ResolverPayload): Promise<SeedDemoResult> => {
+    seedDemoData: async (
+      payload: ResolverPayload,
+      context?: ResolverContext,
+    ): Promise<SeedDemoResult> => {
       const projectKey = requireString(payload.projectKey, 'projectKey');
+      await requireCapability(projectKey, 'canMutateDecisions', 'seed demo data', context);
       return deps.decisions.seedDemoProject(projectKey);
     },
 
-    importConfluenceAdr: async (payload: ResolverPayload): Promise<KnoxDecision> => {
+    importConfluenceAdr: async (
+      payload: ResolverPayload,
+      context?: ResolverContext,
+    ): Promise<KnoxDecision> => {
       const projectKey = requireString(payload.projectKey, 'projectKey');
+      await requireCapability(projectKey, 'canMutateDecisions', 'import Confluence ADR', context);
       const pageId = requireString(payload.pageId, 'pageId');
-      const actor = optionalString(payload.actor) ?? 'project-page-user';
+      const actor =
+        context?.accountId?.trim() || optionalString(payload.actor) || 'project-page-user';
       return deps.decisions.importConfluenceAdr(
         projectKey,
         pageId,
@@ -183,7 +192,7 @@ export function createProjectPageHandlers(deps: ProjectPageDeps) {
         {
           projectKey,
           decisionId,
-          actor: optionalString(payload.actor) ?? 'forge-ui',
+          actor: context?.accountId?.trim() || optionalString(payload.actor) || 'forge-ui',
           issueType: optionalString(payload.issueType),
           assigneeAccountId: optionalString(payload.assigneeAccountId) ?? null,
           summaryOverride: optionalString(payload.summaryOverride),
@@ -254,7 +263,7 @@ export function createProjectPageHandlers(deps: ProjectPageDeps) {
       await requireCapability(projectKey, 'canMutateDecisions', 'record decision', context);
       return deps.decisions.recordDecision({
         projectKey,
-        actor: optionalString(payload.actor) ?? 'forge-ui',
+        actor: context?.accountId?.trim() || optionalString(payload.actor) || 'forge-ui',
         kind: parseDecisionKind(payload.kind ?? 'decide'),
         summary: requireString(payload.summary, 'summary'),
         rationale: optionalString(payload.rationale) ?? null,
@@ -351,7 +360,8 @@ export function createProjectPageHandlers(deps: ProjectPageDeps) {
       const projectKey = requireString(payload.projectKey, 'projectKey');
       await requireCapability(projectKey, 'canWaiveGuardrail', 'waive guardrail', context);
       const decisionId = requireString(payload.decisionId, 'decisionId');
-      const waivedBy = optionalString(payload.waivedBy) ?? 'forge-ui';
+      const waivedBy =
+        context?.accountId?.trim() || optionalString(payload.waivedBy) || 'forge-ui';
       const waiveReason = requireString(payload.waiveReason, 'waiveReason');
       return guardrails.waiveGuardrail(
         projectKey,
@@ -362,10 +372,11 @@ export function createProjectPageHandlers(deps: ProjectPageDeps) {
       );
     },
 
-    applyFrameworkPack: async (payload: ResolverPayload) => {
+    applyFrameworkPack: async (payload: ResolverPayload, context?: ResolverContext) => {
       const projectKey = requireString(payload.projectKey, 'projectKey');
+      await requireCapability(projectKey, 'canMutateDecisions', 'apply framework pack', context);
       const pack = requireString(payload.pack, 'pack') as FrameworkPackName;
-      const actor = optionalString(payload.actor) ?? 'forge-ui';
+      const actor = context?.accountId?.trim() || optionalString(payload.actor) || 'forge-ui';
       return guardrails.applyFrameworkPack(projectKey, pack, actor, deps.decisions);
     },
 
