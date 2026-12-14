@@ -1,6 +1,12 @@
 import { normalizeList, normalizePaths } from '../domain/text';
 import type { DecisionKind, RelationType, RosterRole } from '../domain/types';
 
+export const MAX_SUMMARY_LEN = 500;
+export const MAX_RATIONALE_LEN = 10_000;
+export const MAX_BULK_TEXT_LEN = 200_000;
+export const MAX_ARRAY_ITEMS = 100;
+export const MAX_ITEM_LEN = 500;
+
 const DECISION_KINDS: DecisionKind[] = ['decide', 'doubt', 'guardrail', 'note'];
 const ROSTER_ROLES: RosterRole[] = [
   'guardrail_owner',
@@ -18,24 +24,41 @@ const RELATION_TYPES: RelationType[] = [
   'relates_to',
 ];
 
-function requireString(value: unknown, field: string): string {
+function requireString(value: unknown, field: string, maxLen = MAX_SUMMARY_LEN): string {
   const str = typeof value === 'string' ? value.trim() : String(value ?? '').trim();
   if (!str) {
     throw new Error(`${field} is required`);
   }
+  if (str.length > maxLen) {
+    throw new Error(`${field} exceeds maximum length of ${maxLen} characters`);
+  }
   return str;
 }
 
-function optionalString(value: unknown): string | undefined {
+function optionalString(value: unknown, maxLen = MAX_RATIONALE_LEN): string | undefined {
   if (value == null) return undefined;
   const str = String(value).trim();
-  return str || undefined;
+  if (!str) return undefined;
+  if (str.length > maxLen) {
+    throw new Error(`Input exceeds maximum length of ${maxLen} characters`);
+  }
+  return str;
+}
+
+function requireBulkString(value: unknown, field: string, maxLen = MAX_BULK_TEXT_LEN): string {
+  return requireString(value, field, maxLen);
+}
+
+function capArrayItems(items: string[]): string[] {
+  return normalizeList(items)
+    .slice(0, MAX_ARRAY_ITEMS)
+    .map((item) => item.slice(0, MAX_ITEM_LEN));
 }
 
 export function parseCsvOrJsonArray(value: unknown): string[] | undefined {
   if (value == null || value === '') return undefined;
   if (Array.isArray(value)) {
-    return normalizeList(value.map((item) => String(item)));
+    return capArrayItems(value.map((item) => String(item)));
   }
 
   const raw = String(value).trim();
@@ -43,14 +66,14 @@ export function parseCsvOrJsonArray(value: unknown): string[] | undefined {
     try {
       const parsed = JSON.parse(raw) as unknown;
       if (Array.isArray(parsed)) {
-        return normalizeList(parsed.map((item) => String(item)));
+        return capArrayItems(parsed.map((item) => String(item)));
       }
     } catch {
       // Fall back to delimiter splitting below.
     }
   }
 
-  return normalizeList(raw.split(/[,|]/));
+  return capArrayItems(raw.split(/[,|]/));
 }
 
 export function parseDecisionKind(value: unknown): DecisionKind {
@@ -134,4 +157,4 @@ export function parseOptionalBoolean(value: unknown, fallback = false): boolean 
   throw new Error(`Invalid boolean value: ${value}`);
 }
 
-export { requireString, optionalString };
+export { requireString, optionalString, requireBulkString };

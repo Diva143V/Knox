@@ -13,6 +13,7 @@ import ForgeReconciler, {
 } from '@forge/react';
 import React, { useCallback, useEffect, useState } from 'react';
 import type {
+  CapabilitySet,
   CreatedJiraIssue,
   GuardrailCheckResult,
   KnoxDecision,
@@ -29,7 +30,17 @@ interface IssuePanelContext {
   decisions: KnoxDecision[];
   openDoubts: KnoxDecision[];
   guardrails: GuardrailCheckResult;
+  capabilities?: CapabilitySet;
 }
+
+const READ_ONLY_CAPABILITIES: CapabilitySet = {
+  role: 'viewer',
+  canManageRoster: false,
+  canWaiveGuardrail: false,
+  canDeleteDecision: false,
+  canMutateDecisions: false,
+  canCreateTicket: false,
+};
 
 function useIssueKeys() {
   const ctx = useProductContext();
@@ -183,6 +194,24 @@ const App = () => {
     }
   };
 
+  const onReassignIssue = async (decisionId: string, accountId: string) => {
+    if (!projectKey || !issueKey || !accountId) return;
+    setBusyId(decisionId);
+    setError(null);
+    try {
+      await knoxInvoke('reassignIssue', {
+        projectKey,
+        issueKey,
+        assigneeAccountId: accountId,
+      });
+      await load();
+    } catch (err) {
+      setError(formatInvokeError(err));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const onSupersedeDecision = async (decisionId: string) => {
     if (!projectKey || !issueKey) return;
     const summary = (supersedeSummaries[decisionId] ?? '').trim();
@@ -223,6 +252,7 @@ const App = () => {
   const decisions = context?.decisions ?? [];
   const openDoubts = context?.openDoubts ?? [];
   const guardrails = context?.guardrails;
+  const caps = context?.capabilities ?? READ_ONLY_CAPABILITIES;
 
   return (
     <Stack space="space.300">
@@ -273,7 +303,7 @@ const App = () => {
                     <Button
                       appearance="warning"
                       onClick={() => void onWaiveGuardrail(finding.decision.id)}
-                      isDisabled={busyId === finding.decision.id}
+                      isDisabled={busyId === finding.decision.id || !caps.canWaiveGuardrail}
                     >
                       Waive guardrail
                     </Button>
@@ -328,7 +358,7 @@ const App = () => {
                   <Button
                     appearance="default"
                     onClick={() => void onSupersedeDecision(decision.id)}
-                    isDisabled={busyId === decision.id}
+                    isDisabled={busyId === decision.id || !caps.canMutateDecisions}
                   >
                     Supersede
                   </Button>
@@ -369,17 +399,26 @@ const App = () => {
                   <Button
                     appearance="primary"
                     onClick={() => void onResolveDoubt(doubt.id)}
-                    isDisabled={busy}
+                    isDisabled={busy || !caps.canMutateDecisions}
                   >
                     Resolve doubt
                   </Button>
                   <Button
                     appearance="default"
                     onClick={() => void onCreateFollowUp(doubt.id)}
-                    isDisabled={busy}
+                    isDisabled={busy || !caps.canCreateTicket}
                   >
                     Create &amp; assign follow-up ticket
                   </Button>
+                  {suggested ? (
+                    <Button
+                      appearance="subtle"
+                      onClick={() => void onReassignIssue(doubt.id, suggested.accountId)}
+                      isDisabled={busy || !caps.canCreateTicket}
+                    >
+                      Reassign this issue to {suggested.displayName}
+                    </Button>
+                  ) : null}
                 </Inline>
                 <Text>
                   Suggested assignee:{' '}

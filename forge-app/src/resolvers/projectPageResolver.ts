@@ -449,10 +449,103 @@ export function createProjectPageHandlers(deps: ProjectPageDeps) {
     getCurrentCapabilities: async (
       payload: ResolverPayload,
       ctx?: HandlerContext,
-    ): Promise<KnoxCapabilities> => {
+    ) => {
       const projectKey = requireString(payload.projectKey, 'projectKey');
       const accountId = auth.requireAccountId(ctx?.accountId);
-      return auth.resolveCapabilities(projectKey, accountId);
+      const caps = await auth.resolveCapabilities(projectKey, accountId);
+      return {
+        ...caps,
+        canWaiveGuardrail: caps.canWaiveGuardrails,
+        canDeleteDecision: caps.canDeleteDecisions,
+        canCreateTicket: caps.canMutateDecisions || caps.canManageRoster,
+      };
+    },
+
+    reassignIssue: async (payload: ResolverPayload, ctx?: HandlerContext) => {
+      await authorize(payload, ctx, 'mutateDecisions', true);
+      const issueKey = requireString(payload.issueKey, 'issueKey');
+      const assigneeAccountId = requireString(payload.assigneeAccountId, 'assigneeAccountId');
+      await deps.jira.reassignIssue(issueKey, assigneeAccountId);
+      return { ok: true as const };
+    },
+
+    checkDiff: async (payload: ResolverPayload, ctx?: HandlerContext) => {
+      const { projectKey } = await authorizeRead(payload, ctx);
+      const diff = typeof payload.diff === 'string' ? payload.diff : '';
+      const explicitFiles = parseCsvOrJsonArray(payload.files) ?? [];
+      const commitSha = optionalString(payload.commitSha);
+      const issueKey = optionalString(payload.issueKey);
+      const repositorySlug = optionalString(payload.repositorySlug) ?? null;
+      const prNumber =
+        typeof payload.prNumber === 'number' && Number.isFinite(payload.prNumber)
+          ? payload.prNumber
+          : null;
+
+      if (diff.trim()) {
+        const result = await guardrails.checkDiff(projectKey, diff, commitSha, issueKey);
+        return { ...result, repositorySlug, prNumber };
+      }
+
+      const result = await guardrails.checkFiles(
+        projectKey,
+        explicitFiles,
+        undefined,
+        issueKey,
+      );
+      return {
+        ...result,
+        parsedFiles: explicitFiles,
+        commitSha: commitSha ?? null,
+        repositorySlug,
+        prNumber,
+      };
+    },
+
+    getWebhookInfo: async (_payload: ResolverPayload) => ({
+      url: null,
+      configured: false,
+    }),
+
+    indexJiraIssues: async (payload: ResolverPayload, ctx?: HandlerContext) => {
+      const dryRun = Boolean(payload.dryRun);
+      const { projectKey } = dryRun
+        ? await authorizeRead(payload, ctx)
+        : await authorize(payload, ctx, 'mutateDecisions', true);
+      const limit =
+        typeof payload.limit === 'number' && Number.isFinite(payload.limit)
+          ? payload.limit
+          : 20;
+      return ingest.indexJiraIssues(
+        projectKey,
+        {
+          issueKey: optionalString(payload.issueKey),
+          jql: optionalString(payload.jql),
+          limit,
+        },
+        deps.jira,
+        dryRun,
+      );
+    },
+
+    indexConfluenceSource: async (payload: ResolverPayload, ctx?: HandlerContext) => {
+      const dryRun = Boolean(payload.dryRun);
+      const { projectKey } = dryRun
+        ? await authorizeRead(payload, ctx)
+        : await authorize(payload, ctx, 'mutateDecisions', true);
+      const limit =
+        typeof payload.limit === 'number' && Number.isFinite(payload.limit)
+          ? payload.limit
+          : 20;
+      return ingest.indexConfluenceSource(
+        projectKey,
+        {
+          pageIdOrUrl: optionalString(payload.pageIdOrUrl),
+          spaceKey: optionalString(payload.spaceKey),
+          limit,
+        },
+        deps.confluence,
+        dryRun,
+      );
     },
   };
 }

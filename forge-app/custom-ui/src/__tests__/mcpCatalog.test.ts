@@ -16,11 +16,16 @@ const EXPECTED_TOOLS = [
   'knox-update',
   'knox-check-diff',
   'knox-waive-guardrail',
+  'knox-resolve-doubt',
+  'knox-update-decision',
+  'knox-delete-decision',
+  'knox-index-jira',
+  'knox-index-confluence',
 ] as const;
 
 describe('mcpCatalog', () => {
-  it('matches manifest rovo:mcp tool list (13 tools)', () => {
-    expect(KNOX_MCP_TOOLS).toHaveLength(13);
+  it('matches manifest rovo:mcp tool list (18 tools)', () => {
+    expect(KNOX_MCP_TOOLS).toHaveLength(18);
     expect([...KNOX_MCP_TOOLS]).toEqual([...EXPECTED_TOOLS]);
     expect(KNOX_MCP_TOOL_DEFS.map((t) => t.name)).toEqual([...EXPECTED_TOOLS]);
   });
@@ -31,10 +36,19 @@ describe('mcpCatalog', () => {
     );
   });
 
-  it('client setup snippets use Forge URL without legacy SSE or KNOX_* env', () => {
-    for (const client of ['antigravity', 'claude', 'cursor'] as const) {
-      const snippet = buildMcpClientSnippet(client);
+  it('client setup snippets use native Streamable HTTP serverUrl/url without mcp-remote or legacy SSE', () => {
+    const antigravity = buildMcpClientSnippet('antigravity');
+    expect(antigravity).toContain('"serverUrl"');
+
+    const claude = buildMcpClientSnippet('claude');
+    expect(claude).toContain('"url"');
+
+    const cursor = buildMcpClientSnippet('cursor');
+    expect(cursor).toContain('"url"');
+
+    for (const snippet of [antigravity, claude, cursor]) {
       expect(snippet).toContain(FORGE_MCP_URL);
+      expect(snippet).not.toContain('mcp-remote');
       expect(snippet).not.toContain('v1/sse');
       expect(snippet).not.toContain('KNOX_CLIENT');
       expect(snippet).not.toContain('KNOX_DEFAULT_PROJECT_KEY');

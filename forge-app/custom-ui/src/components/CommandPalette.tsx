@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BarChart2,
+  Compass,
   FileInput,
   Filter,
   LayoutDashboard,
@@ -8,6 +9,7 @@ import {
   PlugZap,
   RefreshCw,
   Search,
+  Settings,
   Users,
   X,
 } from 'lucide-react';
@@ -16,7 +18,7 @@ import { KIND_BADGE_STYLES } from '../lib/kindStyles';
 import { VIEW_ITEMS, type ViewId, type ViewItemDef } from './layout/shellState';
 
 export interface PaletteCommandDef {
-  id: 'toggle-current-only' | 'refresh-graph';
+  id: 'toggle-current-only' | 'refresh-graph' | 'open-settings' | 'open-tour';
   label: string;
   description: string;
   shortcut: string;
@@ -34,6 +36,18 @@ export const PALETTE_COMMANDS: readonly PaletteCommandDef[] = [
     label: 'Refresh Graph',
     description: 'Reload decisions, relations, and roster from Forge storage',
     shortcut: 'R',
+  },
+  {
+    id: 'open-settings',
+    label: 'Open Cloud Settings',
+    description: 'Configure appearance, graph physics, RBAC privileges, and demo data',
+    shortcut: ',',
+  },
+  {
+    id: 'open-tour',
+    label: 'Replay Onboarding Tour',
+    description: 'Launch the 4-step Atlassian Cloud workspace walkthrough',
+    shortcut: '?',
   },
 ];
 
@@ -99,6 +113,8 @@ export interface CommandPaletteProps {
   onToggleCurrentOnly: () => void;
   onRefresh: () => void;
   onSelectDecision: (decisionId: string) => void;
+  onOpenSettings?: () => void;
+  onOpenTour?: () => void;
 }
 
 type FlatPaletteItem =
@@ -115,6 +131,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   onToggleCurrentOnly,
   onRefresh,
   onSelectDecision,
+  onOpenSettings,
+  onOpenTour,
 }) => {
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
@@ -167,6 +185,12 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     } else if (item.kind === 'command') {
       if (item.command.id === 'toggle-current-only') {
         onToggleCurrentOnly();
+      } else if (item.command.id === 'open-settings') {
+        onOpenSettings?.();
+        onOpenChange(false);
+      } else if (item.command.id === 'open-tour') {
+        onOpenTour?.();
+        onOpenChange(false);
       } else {
         onRefresh();
         onOpenChange(false);
@@ -293,10 +317,17 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                     }`}
                   >
                     <div className="flex min-w-0 items-center gap-2.5 truncate">
-                      {command.id === 'toggle-current-only' ? (
+                      {command.id === 'toggle-current-only' && (
                         <Filter className="size-4 text-[var(--primary)]" />
-                      ) : (
+                      )}
+                      {command.id === 'refresh-graph' && (
                         <RefreshCw className="size-4 text-[var(--primary)]" />
+                      )}
+                      {command.id === 'open-settings' && (
+                        <Settings className="size-4 text-[var(--primary)]" />
+                      )}
+                      {command.id === 'open-tour' && (
+                        <Compass className="size-4 text-[var(--primary)]" />
                       )}
                       <span className="font-medium">{command.label}</span>
                       {command.id === 'toggle-current-only' && (

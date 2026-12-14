@@ -1,6 +1,7 @@
 import type { KnoxCapabilities } from '../../../src/domain/authPolicy';
 import type {
   AskResult,
+  CapabilitySet,
   CreatedJiraIssue,
   DecisionFilter,
   DecisionKind,
@@ -16,6 +17,31 @@ import type {
   TraceResult,
   UpdateDecisionInput,
 } from '../../../src/domain/types';
+
+export type DecisionRecordInput = RecordDecisionInput;
+export type DecisionUpdateInput = UpdateDecisionInput;
+
+export interface CheckDiffInput {
+  projectKey: string;
+  diff?: string;
+  files?: string[];
+  commitSha?: string;
+  repositorySlug?: string;
+  prNumber?: number;
+  issueKey?: string;
+}
+
+export interface CheckDiffResult extends GuardrailCheckResult {
+  parsedFiles: string[];
+  commitSha: string | null;
+  repositorySlug: string | null;
+  prNumber: number | null;
+}
+
+export interface WebhookInfoPayload {
+  url: string | null;
+  configured: boolean;
+}
 
 export interface ProjectGraphPayload {
   decisions: KnoxDecision[];
@@ -43,9 +69,17 @@ export interface IngestPreviewPayload {
  * Frontend-to-backend seam implemented by ForgeBridgeAdapter (in Jira) and
  * DemoBridgeAdapter (for local `vite dev` preview and unit tests).
  */
+export interface MultiSourceIndexPayload {
+  source: 'jira' | 'confluence';
+  scannedCount: number;
+  storedCount: number;
+  dryRun: boolean;
+  createdIds: string[];
+  summaries: string[];
+}
+
 export interface KnoxUiPort {
   getProjectKey(): Promise<string>;
-  getCurrentCapabilities(projectKey: string): Promise<KnoxCapabilities>;
   loadProjectGraph(projectKey: string): Promise<ProjectGraphPayload>;
   queryActions(filter: DecisionFilter): Promise<QueryActionsResult>;
   getStatusReport(projectKey: string): Promise<StatusReport>;
@@ -88,4 +122,22 @@ export interface KnoxUiPort {
   commitIngest(projectKey: string, raw: string, toolHint?: string): Promise<IngestPreviewPayload & { storedCount: number }>;
   exportBundle(projectKey: string): Promise<Record<string, unknown>>;
   importBundle(projectKey: string, bundle: Record<string, unknown>): Promise<{ importedDecisions: number }>;
+  getCurrentCapabilities(projectKey: string): Promise<CapabilitySet>;
+  reassignIssue(projectKey: string, issueKey: string, assigneeAccountId: string): Promise<{ ok: true }>;
+  checkDiff(input: CheckDiffInput): Promise<CheckDiffResult>;
+  getWebhookInfo(): Promise<WebhookInfoPayload>;
+  indexJiraIssues(input: {
+    projectKey: string;
+    issueKey?: string;
+    jql?: string;
+    limit?: number;
+    dryRun?: boolean;
+  }): Promise<MultiSourceIndexPayload>;
+  indexConfluenceSource(input: {
+    projectKey: string;
+    pageIdOrUrl?: string;
+    spaceKey?: string;
+    limit?: number;
+    dryRun?: boolean;
+  }): Promise<MultiSourceIndexPayload>;
 }

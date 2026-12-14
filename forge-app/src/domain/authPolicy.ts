@@ -254,3 +254,101 @@ export function createProjectAccessFromMaps(options: {
     canAdminister: (pk, id) => check(options.administer, pk, id, false),
   };
 }
+
+import type { CapabilitySet, JiraPermissions } from './types';
+
+export interface Principal {
+  accountId: string | null;
+  jiraPermissions: JiraPermissions;
+}
+
+export type CapabilityKey =
+  | 'canManageRoster'
+  | 'canWaiveGuardrail'
+  | 'canDeleteDecision'
+  | 'canMutateDecisions'
+  | 'canCreateTicket';
+
+/**
+ * Default-deny CapabilitySet resolver (P0-2):
+ * - Empty roster never grants admin to non-admins.
+ * - `reviewer` / `viewer` cannot mutate decisions.
+ */
+export function resolveCapabilities(
+  principal: Principal,
+  roster: RosterMember[],
+): CapabilitySet {
+  const canJiraTicket =
+    principal.jiraPermissions.createIssues && principal.jiraPermissions.assignIssues;
+
+  if (principal.jiraPermissions.administerProjects) {
+    return {
+      role: 'admin',
+      canManageRoster: true,
+      canWaiveGuardrail: true,
+      canDeleteDecision: true,
+      canMutateDecisions: true,
+      canCreateTicket: true,
+    };
+  }
+
+  const accountId = principal.accountId?.trim() || null;
+  const member = accountId
+    ? roster.find((m) => m.accountId === accountId)
+    : undefined;
+
+  if (!member) {
+    return {
+      role: 'viewer',
+      canManageRoster: false,
+      canWaiveGuardrail: false,
+      canDeleteDecision: false,
+      canMutateDecisions: false,
+      canCreateTicket: canJiraTicket,
+    };
+  }
+
+  switch (member.role) {
+    case 'guardrail_owner':
+      return {
+        role: 'guardrail_owner',
+        canManageRoster: false,
+        canWaiveGuardrail: true,
+        canDeleteDecision: false,
+        canMutateDecisions: true,
+        canCreateTicket: true,
+      };
+    case 'doubt_resolver':
+    case 'contributor':
+      return {
+        role: 'doubt_resolver',
+        canManageRoster: false,
+        canWaiveGuardrail: false,
+        canDeleteDecision: false,
+        canMutateDecisions: true,
+        canCreateTicket: true,
+      };
+    case 'reviewer':
+    default:
+      return {
+        role: 'code_reviewer',
+        canManageRoster: false,
+        canWaiveGuardrail: false,
+        canDeleteDecision: false,
+        canMutateDecisions: false,
+        canCreateTicket: canJiraTicket,
+      };
+  }
+}
+
+export function assertCapability(
+  capabilities: CapabilitySet,
+  required: CapabilityKey,
+  actionLabel: string,
+): void {
+  if (!capabilities[required]) {
+    throw new AuthorizationError(
+      `Forbidden: role "${capabilities.role}" lacks ${required} for ${actionLabel}.`,
+    );
+  }
+}

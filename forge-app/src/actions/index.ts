@@ -38,6 +38,7 @@ export interface ActionResponse {
 
 export interface KnoxActionDeps {
   storage: StoragePort;
+  jira?: JiraPort;
   decisions: DecisionEngine;
   guardrails: GuardrailMatcher;
   roster: RosterEngine;
@@ -570,6 +571,112 @@ export function createKnoxActionHandlers(deps: KnoxActionDeps) {
     ]);
   }
 
+  async function knoxResolveDoubt(event: unknown): Promise<ActionResponse> {
+    const payload = unwrapPayload(event);
+    const actionContext = unwrapContext(event);
+    const projectKey = requireString(payload.projectKey, 'projectKey');
+    await authorizeAction(projectKey, actionContext, 'resolveDoubts');
+    const decisionId = requireString(payload.decisionId, 'decisionId');
+    const resolutionNote = requireString(payload.resolutionNote, 'resolutionNote', 10_000);
+    const resolved = await decisions.resolveDoubt(projectKey, decisionId, resolutionNote);
+    return formatMarkdown('Doubt resolved', [
+      `- **Decision ID:** \`${resolved.id}\``,
+      `- **Summary:** ${resolved.summary}`,
+      `- **Resolution:** ${resolved.resolutionNote ?? resolutionNote}`,
+    ]);
+  }
+
+  async function knoxUpdateDecision(event: unknown): Promise<ActionResponse> {
+    const payload = unwrapPayload(event);
+    const actionContext = unwrapContext(event);
+    const projectKey = requireString(payload.projectKey, 'projectKey');
+    await authorizeAction(projectKey, actionContext, 'mutateDecisions');
+    const decisionId = requireString(payload.decisionId, 'decisionId');
+    const updated = await decisions.updateDecision({
+      projectKey,
+      id: decisionId,
+      summary: optionalString(payload.summary, 500),
+      rationale:
+        payload.rationale !== undefined ? (optionalString(payload.rationale) ?? null) : undefined,
+      files: payload.files !== undefined ? parseCsvOrJsonArray(payload.files) : undefined,
+      tags: payload.tags !== undefined ? parseCsvOrJsonArray(payload.tags) : undefined,
+      symbols: payload.symbols !== undefined ? parseCsvOrJsonArray(payload.symbols) : undefined,
+      isCurrent:
+        payload.isCurrent !== undefined && payload.isCurrent !== ''
+          ? parseOptionalBoolean(payload.isCurrent)
+          : undefined,
+    });
+    return formatMarkdown('Decision updated', [
+      `- **Decision ID:** \`${updated.id}\``,
+      `- **Summary:** ${updated.summary}`,
+      `- **Current:** ${updated.isCurrent ? 'yes' : 'no'}`,
+    ]);
+  }
+
+  async function knoxDeleteDecision(event: unknown): Promise<ActionResponse> {
+    const payload = unwrapPayload(event);
+    const actionContext = unwrapContext(event);
+    const projectKey = requireString(payload.projectKey, 'projectKey');
+    await authorizeAction(projectKey, actionContext, 'deleteDecisions');
+    const decisionId = requireString(payload.decisionId, 'decisionId');
+    await decisions.deleteDecision(projectKey, decisionId);
+    return formatMarkdown('Decision deleted', [
+      `- **Project:** ${projectKey}`,
+      `- **Decision ID:** \`${decisionId}\``,
+    ]);
+  }
+
+  async function knoxIndexJira(event: unknown): Promise<ActionResponse> {
+    const payload = unwrapPayload(event);
+    const actionContext = unwrapContext(event);
+    const projectKey = requireString(payload.projectKey, 'projectKey');
+    const dryRun = parseOptionalBoolean(payload.dryRun) ?? false;
+    await authorizeAction(projectKey, actionContext, dryRun ? 'read' : 'mutateDecisions');
+    if (!deps.jira) {
+      throw new Error('Jira adapter not configured for knox-index-jira');
+    }
+    const report = await ingest.indexJiraIssues(
+      projectKey,
+      {
+        issueKey: optionalString(payload.issueKey),
+        jql: optionalString(payload.jql),
+        limit: Math.min(50, parseOptionalInteger(payload.limit, 20)),
+      },
+      deps.jira,
+      dryRun,
+    );
+    return formatMarkdown('Jira knowledge index', [
+      `- **Project:** ${projectKey}`,
+      `- **Scanned issues:** ${report.scannedCount}`,
+      `- **Stored decisions:** ${report.storedCount}${report.dryRun ? ' (dry-run)' : ''}`,
+      ...report.summaries.slice(0, 10).map((s) => `- ${s}`),
+    ]);
+  }
+
+  async function knoxIndexConfluence(event: unknown): Promise<ActionResponse> {
+    const payload = unwrapPayload(event);
+    const actionContext = unwrapContext(event);
+    const projectKey = requireString(payload.projectKey, 'projectKey');
+    const dryRun = parseOptionalBoolean(payload.dryRun) ?? false;
+    await authorizeAction(projectKey, actionContext, dryRun ? 'read' : 'mutateDecisions');
+    const report = await ingest.indexConfluenceSource(
+      projectKey,
+      {
+        pageIdOrUrl: optionalString(payload.pageIdOrUrl),
+        spaceKey: optionalString(payload.spaceKey),
+        limit: Math.min(50, parseOptionalInteger(payload.limit, 20)),
+      },
+      deps.confluence,
+      dryRun,
+    );
+    return formatMarkdown('Confluence knowledge index', [
+      `- **Project:** ${projectKey}`,
+      `- **Scanned pages:** ${report.scannedCount}`,
+      `- **Stored decisions:** ${report.storedCount}${report.dryRun ? ' (dry-run)' : ''}`,
+      ...report.summaries.slice(0, 10).map((s) => `- ${s}`),
+    ]);
+  }
+
   return {
     knoxRecordDecision,
     knoxCheckGuardrails,
@@ -584,6 +691,11 @@ export function createKnoxActionHandlers(deps: KnoxActionDeps) {
     knoxUpdate,
     knoxCheckDiff,
     knoxWaiveGuardrail,
+    knoxResolveDoubt,
+    knoxUpdateDecision,
+    knoxDeleteDecision,
+    knoxIndexJira,
+    knoxIndexConfluence,
   };
 }
 
@@ -593,6 +705,7 @@ const defaultJira = new ForgeJiraAdapter();
 const defaultAccess = createJiraProjectAccess(defaultJira);
 const defaultDeps: KnoxActionDeps = {
   storage,
+  jira: defaultJira,
   decisions: decisionsEngine,
   guardrails: new GuardrailMatcher(storage),
   roster: new RosterEngine(storage, defaultJira),
@@ -618,3 +731,8 @@ export const knoxHandoff = handlers.knoxHandoff;
 export const knoxUpdate = handlers.knoxUpdate;
 export const knoxCheckDiff = handlers.knoxCheckDiff;
 export const knoxWaiveGuardrail = handlers.knoxWaiveGuardrail;
+export const knoxResolveDoubt = handlers.knoxResolveDoubt;
+export const knoxUpdateDecision = handlers.knoxUpdateDecision;
+export const knoxDeleteDecision = handlers.knoxDeleteDecision;
+export const knoxIndexJira = handlers.knoxIndexJira;
+export const knoxIndexConfluence = handlers.knoxIndexConfluence;

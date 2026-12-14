@@ -5,6 +5,7 @@ import { ForgeSqlStorageAdapter } from '../adapters/forgeSqlStorage';
 import {
   AuthPolicy,
   AuthorizationError,
+  resolveCapabilities,
 } from '../domain/authPolicy';
 import { DecisionEngine } from '../domain/decisionEngine';
 import { GuardrailMatcher } from '../domain/guardrailMatcher';
@@ -12,6 +13,7 @@ import { createJiraProjectAccess } from '../domain/jiraProjectAccess';
 import { RosterEngine } from '../domain/rosterEngine';
 import { createAndLinkTicket } from '../domain/ticketLink';
 import type {
+  CapabilitySet,
   CreatedJiraIssue,
   GuardrailCheckResult,
   JiraPort,
@@ -33,6 +35,7 @@ export interface IssuePanelContext {
   decisions: KnoxDecision[];
   openDoubts: KnoxDecision[];
   guardrails: GuardrailCheckResult;
+  capabilities?: CapabilitySet;
 }
 
 type ResolverPayload = Record<string, unknown>;
@@ -74,10 +77,22 @@ export function createIssuePanelHandlers(deps: IssuePanelDeps) {
       payload: ResolverPayload,
       ctx?: HandlerContext,
     ): Promise<IssuePanelContext> => {
-      const { projectKey } = await authorizeRead(payload, ctx);
+      const { projectKey, accountId } = await authorizeRead(payload, ctx);
       const issueKey = requireString(payload.issueKey, 'issueKey');
 
-      const decisions = await deps.decisions.listDecisions({ projectKey, issueKey });
+      const [decisions, perms, roster] = await Promise.all([
+        deps.decisions.listDecisions({ projectKey, issueKey }),
+        deps.jira.getMyPermissions(projectKey).catch(() => ({
+          administerProjects: false,
+          createIssues: false,
+          assignIssues: false,
+        })),
+        deps.storage.listRosterMembers(projectKey),
+      ]);
+      const capabilities = resolveCapabilities(
+        { accountId, jiraPermissions: perms },
+        roster,
+      );
       const openDoubts = decisions.filter((d) => d.kind === 'doubt' && !d.isResolved);
 
       const files = [
@@ -91,7 +106,7 @@ export function createIssuePanelHandlers(deps: IssuePanelDeps) {
           ? await deps.guardrails.checkFiles(projectKey, files, undefined, issueKey)
           : { passed: true, findings: [] };
 
-      return { decisions, openDoubts, guardrails };
+      return { decisions, openDoubts, guardrails, capabilities };
     },
 
     resolveDoubt: async (
@@ -187,6 +202,17 @@ export function createIssuePanelHandlers(deps: IssuePanelDeps) {
         issueKey: optionalString(payload.issueKey) ?? null,
         supersedesId,
       });
+    },
+
+    reassignIssue: async (
+      payload: ResolverPayload,
+      ctx?: HandlerContext,
+    ): Promise<{ ok: true }> => {
+      await authorizeMutate(payload, ctx, 'mutateDecisions');
+      const issueKey = requireString(payload.issueKey, 'issueKey');
+      const assigneeAccountId = requireString(payload.assigneeAccountId, 'assigneeAccountId');
+      await deps.jira.reassignIssue(issueKey, assigneeAccountId);
+      return { ok: true };
     },
   };
 }

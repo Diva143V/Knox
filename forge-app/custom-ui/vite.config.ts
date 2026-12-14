@@ -8,6 +8,16 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     emptyOutDir: true,
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          'vendor-react': ['react', 'react-dom'],
+          'vendor-xyflow': ['@xyflow/react'],
+          'vendor-lucide': ['lucide-react'],
+          'vendor-forge-bridge': ['@forge/bridge'],
+        },
+      },
+    },
   },
   server: {
     port: 5173,

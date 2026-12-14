@@ -11,6 +11,7 @@ import {
 import '@xyflow/react/dist/style.css';
 import { Network, Plus } from 'lucide-react';
 import type {
+  CapabilitySet,
   DecisionKind,
   DecisionRelation,
   KnoxDecision,
@@ -43,6 +44,7 @@ export interface KnoxGraphCanvasProps {
   relations: DecisionRelation[];
   selectedDecisionId: string | null;
   currentOnly: boolean;
+  capabilities?: CapabilitySet;
   onSelectDecision: (decisionId: string | null) => void;
   onToggleCurrentOnly?: () => void;
   onOpenQuickThought?: () => void;
@@ -54,10 +56,12 @@ export const KnoxGraphCanvas: React.FC<KnoxGraphCanvasProps> = ({
   relations,
   selectedDecisionId,
   currentOnly,
+  capabilities,
   onSelectDecision,
   onToggleCurrentOnly,
   onOpenQuickThought,
 }) => {
+  const canMutate = capabilities?.canMutateDecisions ?? true;
   const [viewMode, setViewMode] = useState<GraphDisplayMode>('cards');
   const [kindFilter, setKindFilter] = useState<DecisionKind | 'all'>('all');
   const [actorFilter, setActorFilter] = useState<string>('all');
@@ -172,8 +176,9 @@ export const KnoxGraphCanvas: React.FC<KnoxGraphCanvasProps> = ({
         {onOpenQuickThought && (
           <button
             type="button"
+            disabled={!canMutate}
             onClick={onOpenQuickThought}
-            className="mt-1 flex cursor-pointer items-center gap-1.5 rounded-md bg-[var(--primary)] px-3 py-1.5 text-xs font-medium text-[var(--primary-foreground)] hover:bg-[var(--primary-hover)]"
+            className="ml-1 flex cursor-pointer items-center gap-1.5 rounded-md bg-[var(--primary)] px-3 py-1.5 text-xs font-medium text-[var(--primary-foreground)] hover:bg-[var(--primary-hover)] disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Plus className="size-3.5" aria-hidden />
             Record Thought or Doubt
@@ -207,6 +212,7 @@ export const KnoxGraphCanvas: React.FC<KnoxGraphCanvasProps> = ({
         showMinimap={showMinimap}
         onToggleMinimap={() => setShowMinimap((v) => !v)}
         onOpenQuickThought={onOpenQuickThought}
+        canMutate={canMutate}
         onResetFilters={handleResetFilters}
       />
 

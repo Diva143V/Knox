@@ -4,12 +4,21 @@ import {
   AlertTriangle,
   BarChart2,
   FileCode2,
+  HelpCircle,
   Layers,
+  PlusCircle,
   RefreshCw,
   ShieldCheck,
   Users,
 } from 'lucide-react';
-import type { KnoxDecision, StatusReport } from '../../../../src/domain/types';
+import type {
+  CapabilitySet,
+  GuardrailHealth,
+  KnowledgeGap,
+  KnoxDecision,
+  OwnershipCoverage,
+  StatusReport,
+} from '../../../../src/domain/types';
 import type { KnoxUiPort } from '../../services/port';
 import type { ViewId } from '../layout/shellState';
 import { RecentTrendChart } from './RecentTrendChart';
@@ -21,7 +30,9 @@ export interface StatsViewProps {
   decisions?: KnoxDecision[];
   status?: StatusReport | null;
   isLoading?: boolean;
+  capabilities?: CapabilitySet;
   onNavigate?: (view: ViewId) => void;
+  onPromoteGap?: (query: string) => void;
 }
 
 export interface StatsSummary {
@@ -36,6 +47,9 @@ export interface StatsSummary {
   actorEntries: Array<{ actor: string; count: number; pct: number }>;
   kindEntries: Array<{ kind: string; count: number; pct: number }>;
   topFiles: Array<{ file: string; count: number }>;
+  knowledgeGaps: KnowledgeGap[];
+  guardrailHealth: GuardrailHealth;
+  ownershipCoverage: OwnershipCoverage;
 }
 
 const KIND_BAR_COLORS: Record<string, string> = {
@@ -107,6 +121,14 @@ export function computeStatsSummary(
     .slice(0, 8)
     .map(([file, count]) => ({ file, count }));
 
+  const activeGuardrailsCount =
+    status?.activeGuardrails ??
+    decisions.filter((d) => d.kind === 'guardrail' && d.isCurrent).length;
+  const waivedGuardrailsCount = decisions.filter(
+    (d) => d.kind === 'guardrail' && Boolean(d.waivedBy),
+  ).length;
+  const totalGuardrailsCount = decisions.filter((d) => d.kind === 'guardrail').length;
+
   return {
     totalDecisions,
     currentDecisions,
@@ -114,15 +136,23 @@ export function computeStatsSummary(
     supersededPct,
     openSessions: status?.openSessions ?? 0,
     totalSessions: status?.totalSessions ?? 0,
-    activeGuardrails:
-      status?.activeGuardrails ??
-      decisions.filter((d) => d.kind === 'guardrail' && d.isCurrent).length,
+    activeGuardrails: activeGuardrailsCount,
     openDoubts:
       status?.openDoubts ??
       decisions.filter((d) => d.kind === 'doubt' && !d.isResolved).length,
     actorEntries,
     kindEntries,
     topFiles,
+    knowledgeGaps: (status?.knowledgeGaps ?? []).slice(0, 10),
+    guardrailHealth: status?.guardrailHealth ?? {
+      active: activeGuardrailsCount,
+      waived: waivedGuardrailsCount,
+      total: Math.max(totalGuardrailsCount, activeGuardrailsCount + waivedGuardrailsCount),
+    },
+    ownershipCoverage: status?.ownershipCoverage ?? {
+      unownedFiles: [],
+      ownerCount: status?.rosterCount ?? 0,
+    },
   };
 }
 
@@ -158,8 +188,11 @@ export const StatsView: React.FC<StatsViewProps> = ({
   decisions: controlledDecisions,
   status: controlledStatus,
   isLoading: controlledLoading,
+  capabilities,
   onNavigate,
+  onPromoteGap,
 }) => {
+  const canMutate = capabilities?.canMutateDecisions ?? true;
   const [localDecisions, setLocalDecisions] = useState<KnoxDecision[]>([]);
   const [localStatus, setLocalStatus] = useState<StatusReport | null>(null);
   const [localLoading, setLocalLoading] = useState<boolean>(
@@ -408,6 +441,129 @@ export const StatsView: React.FC<StatsViewProps> = ({
             </div>
           </section>
         )}
+
+        {/* Guardrail Health & Ownership Coverage */}
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          <section className="rounded-lg border border-[var(--border)] bg-[var(--card)]">
+            <div className="flex items-center justify-between border-b border-[var(--rule)] px-4 py-3">
+              <h2 className="flex items-center gap-2 text-xs font-semibold text-[var(--foreground)]">
+                <ShieldCheck className="size-4 text-[var(--success)]" aria-hidden />
+                Guardrail Health
+              </h2>
+              <span className="font-mono text-[11px] text-[var(--muted-foreground)]">
+                {summary.guardrailHealth.total} total
+              </span>
+            </div>
+            <div className="grid grid-cols-3 divide-x divide-[var(--rule)] p-4 text-center">
+              <div>
+                <div className="font-mono text-lg font-semibold tabular-nums text-[var(--success)]">
+                  {summary.guardrailHealth.active}
+                </div>
+                <div className="text-[11px] text-[var(--muted-foreground)]">
+                  {summary.guardrailHealth.active} active
+                </div>
+              </div>
+              <div>
+                <div className="font-mono text-lg font-semibold tabular-nums text-[var(--warning)]">
+                  {summary.guardrailHealth.waived}
+                </div>
+                <div className="text-[11px] text-[var(--muted-foreground)]">
+                  {summary.guardrailHealth.waived} waived
+                </div>
+              </div>
+              <div>
+                <div className="font-mono text-lg font-semibold tabular-nums text-[var(--foreground)]">
+                  {summary.guardrailHealth.total}
+                </div>
+                <div className="text-[11px] text-[var(--muted-foreground)]">total</div>
+              </div>
+            </div>
+          </section>
+
+          <section className="rounded-lg border border-[var(--border)] bg-[var(--card)]">
+            <div className="flex items-center justify-between border-b border-[var(--rule)] px-4 py-3">
+              <h2 className="flex items-center gap-2 text-xs font-semibold text-[var(--foreground)]">
+                <Users className="size-4 text-[var(--primary)]" aria-hidden />
+                Ownership Coverage
+              </h2>
+              <span className="font-mono text-[11px] text-[var(--muted-foreground)]">
+                {summary.ownershipCoverage.ownerCount} owners
+              </span>
+            </div>
+            <div className="space-y-2 p-4 text-xs">
+              <div className="flex items-center justify-between text-[var(--muted-foreground)]">
+                <span>Unowned referenced files</span>
+                <span className="font-mono font-semibold tabular-nums text-[var(--foreground)]">
+                  {summary.ownershipCoverage.unownedFiles.length}
+                </span>
+              </div>
+              {summary.ownershipCoverage.unownedFiles.length === 0 ? (
+                <p className="text-[11px] text-[var(--muted-foreground)]">
+                  All referenced decision files are covered by a Roster owner.
+                </p>
+              ) : (
+                <ul className="flex flex-wrap gap-1.5">
+                  {summary.ownershipCoverage.unownedFiles.slice(0, 8).map((file) => (
+                    <li
+                      key={file}
+                      className="rounded border border-[var(--warning)]/40 bg-[rgba(217,164,65,0.1)] px-2 py-0.5 font-mono text-[11px] text-[var(--foreground)]"
+                    >
+                      {file}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </section>
+        </div>
+
+        {/* Knowledge Gaps */}
+        <section className="rounded-lg border border-[var(--border)] bg-[var(--card)]">
+          <div className="flex items-center justify-between border-b border-[var(--rule)] px-4 py-3">
+            <h2 className="flex items-center gap-2 text-xs font-semibold text-[var(--foreground)]">
+              <HelpCircle className="size-4 text-[var(--warning)]" aria-hidden />
+              Knowledge Gaps
+            </h2>
+            <span className="font-mono text-[11px] text-[var(--muted-foreground)]">
+              {summary.knowledgeGaps.length} unanswered
+            </span>
+          </div>
+          {summary.knowledgeGaps.length === 0 ? (
+            <p className="px-4 py-4 text-xs text-[var(--muted-foreground)]">
+              No unanswered agent queries logged yet.
+            </p>
+          ) : (
+            <div className="divide-y divide-[var(--rule)]">
+              {summary.knowledgeGaps.map((gap) => (
+                <div
+                  key={gap.query}
+                  className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 text-xs"
+                >
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="truncate font-medium text-[var(--foreground)]">
+                      {gap.query}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-[var(--muted-foreground)]">
+                      <span>{gap.count}× asked</span>
+                      {gap.emptyReason && <span>· {gap.emptyReason}</span>}
+                    </div>
+                  </div>
+                  {onPromoteGap && (
+                    <button
+                      type="button"
+                      disabled={!canMutate}
+                      onClick={() => onPromoteGap(gap.query)}
+                      className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded border border-[var(--border)] bg-[var(--background)] px-2.5 py-1 text-[11px] font-medium text-[var(--foreground)] hover:border-[var(--primary)] hover:text-[var(--primary)] disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <PlusCircle className="size-3.5" aria-hidden />
+                      Promote to Doubt / Decision
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
       </div>
     </div>
   );

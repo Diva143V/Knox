@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { InMemoryStorageAdapter } from './fakes';
+import { FakeConfluenceAdapter, FakeJiraAdapter, InMemoryStorageAdapter } from './fakes';
 import { DecisionEngine } from '../domain/decisionEngine';
-import { IngestEngine } from '../domain/ingestEngine';
+import {
+  extractGitHubVcsLinks,
+  IngestEngine,
+  parseConfluencePageId,
+} from '../domain/ingestEngine';
 import { exportProjectBundle, importProjectBundle } from '../domain/transfer';
 
 describe('IngestEngine & Bundle Transfer (T-A9)', () => {
@@ -118,5 +122,55 @@ describe('IngestEngine & Bundle Transfer (T-A9)', () => {
     expect(imported?.waivedBy).toBe('bob');
     expect(imported?.waivedIssueKey).toBe('KNOX-9');
     expect(imported?.createdAt).toBe('2026-01-01T00:00:00.000Z');
+  });
+
+  it('indexes Jira issues, Confluence page URLs/spaces, and extracts GitHub PR/commit links', async () => {
+    const storage = new InMemoryStorageAdapter();
+    const decisions = new DecisionEngine(storage);
+    const ingest = new IngestEngine(storage, decisions);
+    const jira = new FakeJiraAdapter();
+    const confluence = new FakeConfluenceAdapter();
+
+    expect(parseConfluencePageId('https://knox-dev.atlassian.net/wiki/spaces/ENG/pages/987654/ADR')).toBe(
+      '987654',
+    );
+    expect(extractGitHubVcsLinks('See https://github.com/acme/knox/pull/42')).toEqual({
+      repositorySlug: 'acme/knox',
+      prNumber: 42,
+      commitSha: null,
+    });
+
+    jira.indexedIssues.push({
+      key: 'KNOX-77',
+      summary: 'Decided to adopt Forge SQL for storage',
+      descriptionText: 'Rationale: zero external infra. PR https://github.com/acme/knox/pull/42',
+      commentsText: '',
+      reporterName: 'alice',
+      updatedAt: '2026-12-14T10:00:00.000Z',
+    });
+
+    const jiraReport = await ingest.indexJiraIssues('KNOX', { issueKey: 'KNOX-77' }, jira, false);
+    expect(jiraReport.scannedCount).toBe(1);
+    expect(jiraReport.storedCount).toBe(1);
+    const storedJira = await storage.getDecision('KNOX', jiraReport.createdIds[0]!);
+    expect(storedJira?.repositorySlug).toBe('acme/knox');
+    expect(storedJira?.prNumber).toBe(42);
+    expect(storedJira?.tags).toContain('source:jira');
+    expect(storedJira?.tags).toContain('source:github');
+
+    confluence.pages.set('987654', {
+      id: '987654',
+      title: 'ADR-001: Zero-Egress Forge',
+      spaceId: 'ENG',
+      bodyText: 'Decision: Keep Forge zero-egress.\nRationale: Preserves Runs on Atlassian.',
+    });
+    const confReport = await ingest.indexConfluenceSource(
+      'KNOX',
+      { spaceKey: 'ENG' },
+      confluence,
+      false,
+    );
+    expect(confReport.scannedCount).toBe(1);
+    expect(confReport.storedCount).toBe(1);
   });
 });

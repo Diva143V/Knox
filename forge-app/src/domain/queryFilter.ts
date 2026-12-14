@@ -1,9 +1,14 @@
 import { matchesPathPrefix } from './text';
 import type {
   DecisionFilter,
+  GuardrailHealth,
+  KnowledgeGap,
   KnoxDecision,
   KnoxSession,
+  OwnershipCoverage,
   QueryActionsResult,
+  QueryLogEntry,
+  RosterMember,
   StatusReport,
 } from './types';
 
@@ -91,14 +96,19 @@ export function filterAndPaginateDecisions(
   };
 }
 
-/** Computes aggregate KPIs, distributions, and 7-day activity from project data. */
+/** Computes aggregate KPIs, distributions, 7-day activity, and observability panels from project data. */
 export function buildStatusReport(
   projectKey: string,
   decisions: KnoxDecision[],
   sessions: KnoxSession[],
-  rosterCount: number,
-  now = new Date(),
+  rosterOrCount: number | RosterMember[],
+  queryLogsOrNow: QueryLogEntry[] | Date = [],
+  nowArg = new Date(),
 ): StatusReport {
+  const roster = Array.isArray(rosterOrCount) ? rosterOrCount : [];
+  const rosterCount = Array.isArray(rosterOrCount) ? rosterOrCount.length : rosterOrCount;
+  const queryLogs = Array.isArray(queryLogsOrNow) ? queryLogsOrNow : [];
+  const now = queryLogsOrNow instanceof Date ? queryLogsOrNow : nowArg;
   const byActor: Record<string, number> = {};
   const byKind: Record<string, number> = {};
   const fileCounts = new Map<string, number>();
@@ -107,6 +117,8 @@ export function buildStatusReport(
   let openDoubts = 0;
   let resolvedDoubts = 0;
   let activeGuardrails = 0;
+  let waivedGuardrails = 0;
+  let totalGuardrails = 0;
   let supersededCount = 0;
 
   for (const d of decisions) {
@@ -118,7 +130,14 @@ export function buildStatusReport(
       if (d.isResolved) resolvedDoubts += 1;
       else openDoubts += 1;
     }
-    if (d.kind === 'guardrail' && d.isCurrent) activeGuardrails += 1;
+    if (d.kind === 'guardrail' && d.isCurrent) {
+      totalGuardrails += 1;
+      if (d.waivedBy || d.waivedIssueKey) {
+        waivedGuardrails += 1;
+      } else {
+        activeGuardrails += 1;
+      }
+    }
 
     for (const file of d.files) {
       fileCounts.set(file, (fileCounts.get(file) ?? 0) + 1);
@@ -143,6 +162,14 @@ export function buildStatusReport(
     .slice(0, 10)
     .map(([file, count]) => ({ file, count }));
 
+  const knowledgeGaps = aggregateKnowledgeGaps(queryLogs);
+  const guardrailHealth: GuardrailHealth = {
+    active: activeGuardrails,
+    waived: waivedGuardrails,
+    total: totalGuardrails,
+  };
+  const ownershipCoverage = computeOwnershipCoverage(decisions, roster);
+
   return {
     projectKey,
     totalDecisions: decisions.length,
@@ -161,6 +188,64 @@ export function buildStatusReport(
       count,
     })),
     topFiles,
+    knowledgeGaps,
+    guardrailHealth,
+    ownershipCoverage,
+  };
+}
+
+function aggregateKnowledgeGaps(queryLogs: QueryLogEntry[]): KnowledgeGap[] {
+  const grouped = new Map<string, KnowledgeGap>();
+
+  for (const log of queryLogs) {
+    if (log.emptyReason === null || log.emptyReason === '') continue;
+    const normalized = log.query.trim().toLowerCase();
+    if (!normalized) continue;
+
+    const existing = grouped.get(normalized);
+    if (!existing) {
+      grouped.set(normalized, {
+        query: normalized,
+        count: 1,
+        lastAskedAt: log.createdAt,
+        emptyReason: log.emptyReason,
+      });
+    } else {
+      existing.count += 1;
+      if (log.createdAt >= existing.lastAskedAt) {
+        existing.lastAskedAt = log.createdAt;
+        existing.emptyReason = log.emptyReason;
+      }
+    }
+  }
+
+  return Array.from(grouped.values())
+    .sort((a, b) => b.count - a.count || b.lastAskedAt.localeCompare(a.lastAskedAt))
+    .slice(0, 10);
+}
+
+function computeOwnershipCoverage(
+  decisions: KnoxDecision[],
+  roster: RosterMember[],
+): OwnershipCoverage {
+  const ownedPatterns = roster.flatMap((member) => member.ownedPaths);
+  const uniqueFiles = new Set<string>();
+
+  for (const d of decisions) {
+    if (!d.isCurrent) continue;
+    for (const file of d.files) {
+      const normalized = file.trim();
+      if (normalized) uniqueFiles.add(normalized);
+    }
+  }
+
+  const unownedFiles = Array.from(uniqueFiles)
+    .filter((file) => !ownedPatterns.some((pattern) => matchesPathPrefix(file, pattern)))
+    .sort((a, b) => a.localeCompare(b));
+
+  return {
+    unownedFiles,
+    ownerCount: roster.length,
   };
 }
 

@@ -6,6 +6,8 @@ import type {
   CreateJiraIssueInput,
   DecisionFilter,
   DecisionRelation,
+  JiraIndexedIssue,
+  JiraPermissions,
   JiraPort,
   JiraProjectSummary,
   JiraUserSummary,
@@ -71,6 +73,8 @@ export class InMemoryStorageAdapter implements StoragePort {
         input.contextSummary !== undefined ? input.contextSummary : existing.contextSummary,
       significance:
         input.significance !== undefined ? input.significance : existing.significance,
+      isCurrent:
+        input.isCurrent !== undefined ? input.isCurrent : existing.isCurrent,
       isResolved:
         input.isResolved !== undefined ? input.isResolved : existing.isResolved,
       resolutionNote:
@@ -80,6 +84,9 @@ export class InMemoryStorageAdapter implements StoragePort {
         input.waiveReason !== undefined ? input.waiveReason : existing.waiveReason,
       waivedIssueKey:
         input.waivedIssueKey !== undefined ? input.waivedIssueKey : existing.waivedIssueKey,
+      repositorySlug:
+        input.repositorySlug !== undefined ? input.repositorySlug : existing.repositorySlug,
+      prNumber: input.prNumber !== undefined ? input.prNumber : existing.prNumber,
     };
     this.decisions.set(this.key(input.projectKey, input.id), updated);
     return { ...updated };
@@ -100,8 +107,11 @@ export class InMemoryStorageAdapter implements StoragePort {
     const projectSessions = Array.from(this.sessions.values()).filter(
       (s) => s.projectKey === projectKey,
     );
-    const rosterCount = (await this.listRosterMembers(projectKey)).length;
-    return buildStatusReport(projectKey, projectDecisions, projectSessions, rosterCount);
+    const [roster, queryLogs] = await Promise.all([
+      this.listRosterMembers(projectKey),
+      this.listQueryLogs(projectKey, 200),
+    ]);
+    return buildStatusReport(projectKey, projectDecisions, projectSessions, roster, queryLogs);
   }
 
   async findDedupeCandidate(
@@ -258,7 +268,14 @@ export class FakeJiraAdapter implements JiraPort {
   public browseByProject = new Map<string, boolean>();
   public adminByProject = new Map<string, boolean>();
   public createdIssues: Array<{ input: CreateJiraIssueInput; result: CreatedJiraIssue }> = [];
+  public reassignedIssues: Array<{ issueKey: string; assigneeAccountId: string }> = [];
   public comments: Array<{ issueKey: string; bodyText: string; asApp?: boolean }> = [];
+  public indexedIssues: JiraIndexedIssue[] = [];
+  public permissions: JiraPermissions = {
+    administerProjects: true,
+    createIssues: true,
+    assignIssues: true,
+  };
   private nextIssueNum = 101;
 
   async searchAssignableUsers(
@@ -291,6 +308,14 @@ export class FakeJiraAdapter implements JiraPort {
     return { ...this.currentUser };
   }
 
+  async getMyPermissions(projectKey: string): Promise<JiraPermissions> {
+    return {
+      ...this.permissions,
+      administerProjects:
+        this.adminByProject.get(projectKey) ?? this.permissions.administerProjects,
+    };
+  }
+
   async getProjectPermissions(
     projectKey: string,
   ): Promise<{ browse: boolean; administer: boolean }> {
@@ -319,6 +344,10 @@ export class FakeJiraAdapter implements JiraPort {
     return result;
   }
 
+  async reassignIssue(issueKey: string, assigneeAccountId: string): Promise<void> {
+    this.reassignedIssues.push({ issueKey, assigneeAccountId });
+  }
+
   async addIssueComment(
     issueKey: string,
     bodyText: string,
@@ -336,6 +365,14 @@ export class FakeJiraAdapter implements JiraPort {
       (c) => c.issueKey === issueKey && c.bodyText.includes(needle),
     );
   }
+
+  async searchIssues(jql: string, limit = 25): Promise<JiraIndexedIssue[]> {
+    const matchKey = jql.match(/key\s*=\s*["']?([A-Z0-9]+-\d+)["']?/i)?.[1];
+    const items = matchKey
+      ? this.indexedIssues.filter((i) => i.key.toUpperCase() === matchKey.toUpperCase())
+      : this.indexedIssues;
+    return items.slice(0, limit);
+  }
 }
 
 /**
@@ -350,5 +387,11 @@ export class FakeConfluenceAdapter implements ConfluencePort {
       throw new Error(`Confluence page ${pageId} not found`);
     }
     return page;
+  }
+
+  async listSpacePages(spaceKeyOrId: string, limit = 25): Promise<ConfluencePageSummary[]> {
+    return Array.from(this.pages.values())
+      .filter((p) => !spaceKeyOrId || p.spaceId === spaceKeyOrId)
+      .slice(0, limit);
   }
 }

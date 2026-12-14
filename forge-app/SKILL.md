@@ -9,7 +9,7 @@ Knox exposes its full decision-intelligence graph as an Atlassian Forge **`rovo:
 
 **Forge MCP URL:** `https://mcp.atlassian.com/forge/ad3c5fa9-3353-4115-94fb-33c85b36f461`
 
-## 1. Available MCP Tools (13 Actions)
+## 1. Available MCP Tools (16 Actions)
 
 ### Core Coding Session & Memory Workflow
 | Tool Key | Verb | Purpose |
@@ -20,6 +20,9 @@ Knox exposes its full decision-intelligence graph as an Atlassian Forge **`rovo:
 | `knox-check-diff` | `GET` | Evaluate a unified `git diff` (plus optional `commitSha` and `issueKey`) against guardrails and owner waivers. |
 | `knox-waive-guardrail` | `UPDATE` | Record an audit-trailed owner waiver on a guardrail (optionally scoped to a Jira `issueKey`) without deleting it. |
 | `knox-record-decision` | `CREATE` | Persist a `decide`, `doubt`, `guardrail`, or `note` with rationale, rejected alternatives, touched files, and optional Jira issue link. |
+| `knox-resolve-doubt` | `UPDATE` | Mark an open `doubt` as resolved with an explanation `resolutionNote`. |
+| `knox-update-decision` | `UPDATE` | Update mutable fields (`summary`, `rationale`, `files`, `tags`, `symbols`, `isCurrent`) on an existing decision node. |
+| `knox-delete-decision` | `DELETE` | Permanently delete a decision node and its incident relations (project admin only). |
 | `knox-trace` | `GET` | Walk causal ancestors and descendants around a decision ID (`supersedes`, `depends_on`, `implements`, `resolves`, `contradicts`). |
 | `knox-ask` | `GET` | Ask a grounded architectural question answered with ranked decision citations. |
 | `knox-handoff` | `UPDATE` | Close an active session and emit a compact handoff digest with captured decisions and open doubts. |

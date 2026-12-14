@@ -10,7 +10,7 @@ import {
   Sparkles,
   UploadCloud,
 } from 'lucide-react';
-import type { DecisionKind, KnoxDecision } from '../../../../src/domain/types';
+import type { CapabilitySet, DecisionKind, KnoxDecision } from '../../../../src/domain/types';
 import { KIND_BADGE_STYLES } from '../../lib/kindStyles';
 import { parseConfluencePageId } from '../../../../src/domain/confluenceUrl';
 import type { IngestPreviewPayload, KnoxUiPort } from '../../services/port';
@@ -27,7 +27,7 @@ export const INGEST_TOOL_HINTS = [
 ] as const;
 
 export type IngestToolHint = (typeof INGEST_TOOL_HINTS)[number];
-export type IngestTab = 'transcript' | 'confluence' | 'bundle';
+export type IngestTab = 'transcript' | 'jira' | 'confluence' | 'bundle';
 
 const SAMPLE_TRANSCRIPT = `[antigravity] DECIDE: Use Forge SQL for decision storage (src/adapters/forgeSqlStorage.ts)
 [antigravity] DOUBT: Should bulk ingest batch Forge SQL statements? (src/domain/ingestEngine.ts)
@@ -36,6 +36,7 @@ const SAMPLE_TRANSCRIPT = `[antigravity] DECIDE: Use Forge SQL for decision stor
 export interface IngestViewProps {
   port: KnoxUiPort;
   projectKey: string;
+  capabilities?: CapabilitySet;
   onIngested?: () => void;
   onSelectDecision?: (decisionId: string) => void;
   onToast?: (message: string, variant?: ToastVariant) => void;
@@ -103,10 +104,12 @@ export async function importBundleAction(
 export const IngestView: React.FC<IngestViewProps> = ({
   port,
   projectKey,
+  capabilities,
   onIngested,
   onSelectDecision,
   onToast,
 }) => {
+  const canMutate = capabilities?.canMutateDecisions ?? true;
   const [activeTab, setActiveTab] = useState<IngestTab>('transcript');
 
   // Transcript / Git-log state
@@ -121,8 +124,26 @@ export const IngestView: React.FC<IngestViewProps> = ({
 
   // Confluence ADR state
   const [pageId, setPageId] = useState('');
+  const [spaceKey, setSpaceKey] = useState('');
   const [isImportingAdr, setIsImportingAdr] = useState(false);
   const [importedAdr, setImportedAdr] = useState<KnoxDecision | null>(null);
+  const [confluenceReport, setConfluenceReport] = useState<{
+    scannedCount: number;
+    storedCount: number;
+    dryRun: boolean;
+    summaries: string[];
+  } | null>(null);
+
+  // Jira Issues / JQL Indexer state
+  const [jiraIssueKey, setJiraIssueKey] = useState('');
+  const [jiraJql, setJiraJql] = useState('');
+  const [isIndexingJira, setIsIndexingJira] = useState(false);
+  const [jiraReport, setJiraReport] = useState<{
+    scannedCount: number;
+    storedCount: number;
+    dryRun: boolean;
+    summaries: string[];
+  } | null>(null);
 
   // JSON Bundle state
   const [bundleJson, setBundleJson] = useState('');
@@ -201,6 +222,33 @@ export const IngestView: React.FC<IngestViewProps> = ({
     }
   };
 
+  const handleIndexJira = async (dryRun: boolean) => {
+    setIsIndexingJira(true);
+    setError(null);
+    setJiraReport(null);
+    try {
+      const report = await port.indexJiraIssues({
+        projectKey,
+        issueKey: jiraIssueKey.trim() || undefined,
+        jql: jiraJql.trim() || undefined,
+        dryRun,
+      });
+      setJiraReport(report);
+      if (!dryRun) {
+        onToast?.(`Indexed ${report.storedCount} decisions from ${report.scannedCount} Jira issues`, 'success');
+        onIngested?.();
+      } else {
+        onToast?.(`Found ${report.scannedCount} matching Jira issues`, 'info');
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Jira indexing failed';
+      setError(msg);
+      onToast?.(msg, 'error');
+    } finally {
+      setIsIndexingJira(false);
+    }
+  };
+
   const handleExportBundle = async () => {
     setIsExporting(true);
     setError(null);
@@ -264,7 +312,8 @@ export const IngestView: React.FC<IngestViewProps> = ({
           {(
             [
               { id: 'transcript', label: 'Transcript / Git Log' },
-              { id: 'confluence', label: 'Confluence ADR' },
+              { id: 'jira', label: 'Jira Issues / JQL' },
+              { id: 'confluence', label: 'Confluence ADRs' },
               { id: 'bundle', label: 'JSON Bundle' },
             ] as const
           ).map((tab) => (
@@ -406,8 +455,8 @@ export const IngestView: React.FC<IngestViewProps> = ({
             <button
               type="button"
               onClick={() => void handleCommit()}
-              disabled={isCommitting || isPreviewing}
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-[var(--primary)] px-3.5 py-2 text-xs font-medium text-white hover:opacity-90 disabled:opacity-50"
+              disabled={isCommitting || isPreviewing || !canMutate}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-[var(--primary)] px-3.5 py-2 text-xs font-medium text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <CheckCircle2 className="size-3.5" aria-hidden />
               <span>{isCommitting ? 'Committing…' : 'Commit Ingest'}</span>
@@ -416,14 +465,22 @@ export const IngestView: React.FC<IngestViewProps> = ({
         </div>
 
         {commitCount !== null && (
-          <div className="flex items-center gap-2 rounded-lg border border-[#44a282]/40 bg-[rgba(68,162,130,0.12)] px-4 py-3 text-xs text-[#56d364]">
+          <div
+            role="status"
+            aria-live="polite"
+            className="flex items-center gap-2 rounded-lg border border-[#44a282]/40 bg-[rgba(68,162,130,0.12)] px-4 py-3 text-xs text-[#56d364]"
+          >
             <CheckCircle2 className="size-4 shrink-0" aria-hidden />
             <span>Committed {commitCount} new decisions into {projectKey}.</span>
           </div>
         )}
 
         {preview && (
-          <div className="rounded-lg border border-[var(--border)] bg-[var(--card)] p-5 space-y-4">
+          <div
+            role="status"
+            aria-live="polite"
+            className="rounded-lg border border-[var(--border)] bg-[var(--card)] p-5 space-y-4"
+          >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <div className="text-overline">Dry-Run Staging Preview</div>
@@ -487,41 +544,163 @@ export const IngestView: React.FC<IngestViewProps> = ({
         )}
       </section>
 
+      {/* Jira Issues / JQL Indexer */}
+      <section
+        aria-label="Jira Issues Indexer"
+        className={activeTab === 'jira' ? 'space-y-4' : 'hidden'}
+      >
+        <div className="rounded-lg border border-[var(--border)] bg-[var(--card)] p-5 space-y-4">
+          <div className="flex items-center gap-2 text-xs font-semibold text-[var(--foreground)]">
+            <FileInput className="size-4 text-[var(--primary)]" aria-hidden />
+            <span>Index Verified Jira Issues &amp; Comments</span>
+          </div>
+          <p className="text-xs text-[var(--muted-foreground)]">
+            Extract decisions, open doubts, and GitHub PR/commit links directly from Jira issues in{' '}
+            <span className="font-mono text-[var(--foreground)]">{projectKey}</span> (Zero-Egress).
+          </p>
+          <div className="grid gap-2 sm:grid-cols-2">
+            <input
+              type="text"
+              aria-label="Jira Issue Key"
+              value={jiraIssueKey}
+              onChange={(e) => setJiraIssueKey(e.target.value)}
+              placeholder="Issue Key (e.g. KNOX-12)"
+              className="h-9 rounded-md border border-[var(--border)] bg-[var(--background)] px-3 font-mono text-xs text-[var(--foreground)] placeholder:text-[var(--muted-foreground)] focus:border-[var(--primary)] focus:outline-none"
+            />
+            <input
+              type="text"
+              aria-label="JQL Query"
+              value={jiraJql}
+              onChange={(e) => setJiraJql(e.target.value)}
+              placeholder={`Optional JQL (default: project = ${projectKey || 'KNOX'})`}
+              className="h-9 rounded-md border border-[var(--border)] bg-[var(--background)] px-3 font-mono text-xs text-[var(--foreground)] placeholder:text-[var(--muted-foreground)] focus:border-[var(--primary)] focus:outline-none"
+            />
+          </div>
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => void handleIndexJira(true)}
+              disabled={isIndexingJira}
+              className="cursor-pointer rounded-md border border-[var(--border)] bg-[var(--background)] px-3 py-1.5 text-xs font-medium text-[var(--foreground)] hover:border-[var(--primary)] disabled:opacity-50"
+            >
+              Dry-Run Preview
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleIndexJira(false)}
+              disabled={isIndexingJira || !canMutate}
+              className="cursor-pointer rounded-md bg-[var(--primary)] px-4 py-1.5 text-xs font-medium text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {isIndexingJira ? 'Indexing…' : 'Index Jira Issues'}
+            </button>
+          </div>
+        </div>
+
+        {jiraReport && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="rounded-lg border border-[var(--border)] bg-[var(--card)] p-4 space-y-2"
+          >
+            <div className="text-xs font-semibold text-[var(--foreground)]">
+              Scanned {jiraReport.scannedCount} Jira issue(s) · Stored {jiraReport.storedCount}
+              {jiraReport.dryRun ? ' (dry-run)' : ''}
+            </div>
+            <ul className="space-y-1 font-mono text-[11px] text-[var(--muted-foreground)]">
+              {jiraReport.summaries.slice(0, 8).map((s, idx) => (
+                <li key={idx}>• {s}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </section>
+
       {/* Confluence ADR Mode */}
       <section
         aria-label="Confluence ADR Import"
         className={activeTab === 'confluence' ? 'space-y-4' : 'hidden'}
       >
         <form
-          onSubmit={(e) => void handleImportAdr(e)}
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (spaceKey.trim() && !pageId.trim()) {
+              setIsImportingAdr(true);
+              setError(null);
+              void port
+                .indexConfluenceSource({ projectKey, spaceKey: spaceKey.trim(), dryRun: false })
+                .then((report) => {
+                  setConfluenceReport(report);
+                  onToast?.(
+                    `Indexed ${report.storedCount} Confluence pages from space ${spaceKey.trim()}`,
+                    'success',
+                  );
+                  onIngested?.();
+                })
+                .catch((err) => {
+                  const msg = err instanceof Error ? err.message : 'Confluence space index failed';
+                  setError(msg);
+                  onToast?.(msg, 'error');
+                })
+                .finally(() => setIsImportingAdr(false));
+            } else {
+              void handleImportAdr(e);
+            }
+          }}
           className="rounded-lg border border-[var(--border)] bg-[var(--card)] p-5 space-y-4"
         >
           <div className="flex items-center gap-2 text-xs font-semibold text-[var(--foreground)]">
             <BookOpen className="size-4 text-[var(--primary)]" aria-hidden />
-            <span>Import Confluence Architecture Decision Record (ADR)</span>
+            <span>Import Confluence Architecture Decision Records (Page or Space)</span>
           </div>
           <p className="text-xs text-[var(--muted-foreground)]">
-            Fetch a Confluence page via Forge Confluence API and store it as a linked Knox decision node.
+            Fetch a Confluence page (ID or URL) or batch-index an entire Confluence space via Forge Confluence API.
           </p>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="grid gap-2 sm:grid-cols-2">
             <input
               type="text"
               aria-label="Confluence Page ID"
               value={pageId}
               onChange={(e) => setPageId(e.target.value)}
-              placeholder="Confluence Page ID (e.g. 123456789)"
-              className="h-9 min-w-[260px] flex-1 rounded-md border border-[var(--border)] bg-[var(--background)] px-3 font-mono text-xs text-[var(--foreground)] placeholder:text-[var(--muted-foreground)] focus:border-[var(--primary)] focus:outline-none"
+              placeholder="Confluence Page ID or URL (e.g. 123456)"
+              className="h-9 rounded-md border border-[var(--border)] bg-[var(--background)] px-3 font-mono text-xs text-[var(--foreground)] placeholder:text-[var(--muted-foreground)] focus:border-[var(--primary)] focus:outline-none"
             />
+            <input
+              type="text"
+              aria-label="Confluence Space Key"
+              value={spaceKey}
+              onChange={(e) => setSpaceKey(e.target.value)}
+              placeholder="Or Space Key (e.g. ENG) to batch-index"
+              className="h-9 rounded-md border border-[var(--border)] bg-[var(--background)] px-3 font-mono text-xs text-[var(--foreground)] placeholder:text-[var(--muted-foreground)] focus:border-[var(--primary)] focus:outline-none"
+            />
+          </div>
+          <div className="flex justify-end">
             <button
               type="submit"
-              disabled={isImportingAdr}
-              className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md bg-[var(--primary)] px-4 text-xs font-medium text-white hover:opacity-90 disabled:opacity-50"
+              disabled={isImportingAdr || !canMutate}
+              className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md bg-[var(--primary)] px-4 text-xs font-medium text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <BookOpen className="size-3.5" aria-hidden />
               <span>{isImportingAdr ? 'Importing…' : 'Import Confluence ADR'}</span>
             </button>
           </div>
         </form>
+
+        {confluenceReport && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="rounded-lg border border-[var(--border)] bg-[var(--card)] p-4 space-y-2"
+          >
+            <div className="text-xs font-semibold text-[#56d364]">
+              Scanned {confluenceReport.scannedCount} Confluence page(s) · Stored {confluenceReport.storedCount}
+            </div>
+            <ul className="space-y-1 font-mono text-[11px] text-[var(--muted-foreground)]">
+              {confluenceReport.summaries.slice(0, 8).map((s, idx) => (
+                <li key={idx}>• {s}</li>
+              ))}
+            </ul>
+          </div>
+        )}
 
         {importedAdr && (
           <div className="flex items-center justify-between gap-3 rounded-lg border border-[#44a282]/40 bg-[rgba(68,162,130,0.12)] p-4">
@@ -602,8 +781,8 @@ export const IngestView: React.FC<IngestViewProps> = ({
             <button
               type="button"
               onClick={() => void handleImportBundle()}
-              disabled={isImportingBundle}
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-[var(--primary)] px-3.5 py-2 text-xs font-medium text-white hover:opacity-90 disabled:opacity-50"
+              disabled={isImportingBundle || !canMutate}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-[var(--primary)] px-3.5 py-2 text-xs font-medium text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <UploadCloud className="size-3.5" aria-hidden />
               <span>{isImportingBundle ? 'Importing…' : 'Import Bundle'}</span>

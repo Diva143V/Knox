@@ -2,6 +2,7 @@ import { invoke, view } from '@forge/bridge';
 import type { KnoxCapabilities } from '../../../src/domain/authPolicy';
 import type {
   AskResult,
+  CapabilitySet,
   CreatedJiraIssue,
   DecisionFilter,
   GuardrailCheckResult,
@@ -15,7 +16,15 @@ import type {
   TraceResult,
   UpdateDecisionInput,
 } from '../../../src/domain/types';
-import type { IngestPreviewPayload, KnoxUiPort, ProjectGraphPayload } from './port';
+import type {
+  CheckDiffInput,
+  CheckDiffResult,
+  IngestPreviewPayload,
+  KnoxUiPort,
+  MultiSourceIndexPayload,
+  ProjectGraphPayload,
+  WebhookInfoPayload,
+} from './port';
 
 async function callResolver<T>(
   name: string,
@@ -31,10 +40,6 @@ export class ForgeBridgeAdapter implements KnoxUiPort {
       platformContext?: { projectKey?: string };
     };
     return ctx.extension?.project?.key ?? ctx.platformContext?.projectKey ?? 'KNOX';
-  }
-
-  getCurrentCapabilities(projectKey: string) {
-    return callResolver<KnoxCapabilities>('getCurrentCapabilities', { projectKey });
   }
 
   loadProjectGraph(projectKey: string) {
@@ -134,5 +139,39 @@ export class ForgeBridgeAdapter implements KnoxUiPort {
   }
   importBundle(projectKey: string, bundle: Record<string, unknown>) {
     return callResolver<{ importedDecisions: number }>('importBundle', { projectKey, bundle });
+  }
+  getCurrentCapabilities(projectKey: string) {
+    return callResolver<CapabilitySet>('getCurrentCapabilities', { projectKey });
+  }
+  reassignIssue(projectKey: string, issueKey: string, assigneeAccountId: string) {
+    return callResolver<{ ok: true }>('reassignIssue', {
+      projectKey,
+      issueKey,
+      assigneeAccountId,
+    });
+  }
+  checkDiff(input: CheckDiffInput) {
+    return callResolver<CheckDiffResult>('checkDiff', { ...input });
+  }
+  getWebhookInfo() {
+    return callResolver<WebhookInfoPayload>('getWebhookInfo', {});
+  }
+  indexJiraIssues(input: {
+    projectKey: string;
+    issueKey?: string;
+    jql?: string;
+    limit?: number;
+    dryRun?: boolean;
+  }) {
+    return callResolver<MultiSourceIndexPayload>('indexJiraIssues', { ...input });
+  }
+  indexConfluenceSource(input: {
+    projectKey: string;
+    pageIdOrUrl?: string;
+    spaceKey?: string;
+    limit?: number;
+    dryRun?: boolean;
+  }) {
+    return callResolver<MultiSourceIndexPayload>('indexConfluenceSource', { ...input });
   }
 }

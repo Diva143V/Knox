@@ -2,14 +2,17 @@ import React from 'react';
 import {
   BarChart2,
   Command,
+  Compass,
   FileInput,
   LayoutDashboard,
   Network,
   PlugZap,
   RefreshCw,
   Search,
+  Settings,
   Users,
 } from 'lucide-react';
+import { KnoxLogo } from '../ui/KnoxLogo';
 import { VIEW_ITEMS, type ViewId } from './shellState';
 
 const ICONS: Record<ViewId, React.ReactNode> = {
@@ -27,6 +30,8 @@ export interface SidebarProps {
   onSelectView: (view: ViewId) => void;
   onRefresh: () => void;
   onOpenPalette: () => void;
+  onOpenSettings?: () => void;
+  onOpenTour?: () => void;
   isLoading: boolean;
 }
 
@@ -35,6 +40,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onSelectView,
   onRefresh,
   onOpenPalette,
+  onOpenSettings,
+  onOpenTour,
   isLoading,
 }) => {
   const exploreItems = VIEW_ITEMS.filter((v) => v.group === 'explore');
@@ -48,10 +55,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
     >
       <div className="hidden h-11 items-center justify-center border-b border-[var(--border)] md:flex">
         <span
-          className="flex size-7 items-center justify-center rounded-md border border-[var(--border)] bg-[var(--card)] font-mono text-xs font-bold text-[var(--primary)]"
+          className="flex size-8 items-center justify-center rounded-md border border-[var(--border)] bg-[#07070D]"
           title="Knox Decision Intelligence"
         >
-          K
+          <KnoxLogo size={22} variant="mark" />
         </span>
       </div>
 
@@ -117,6 +124,24 @@ export const Sidebar: React.FC<SidebarProps> = ({
           className="flex size-8 cursor-pointer items-center justify-center rounded-md text-[var(--muted-foreground)] transition-colors hover:bg-white/[0.04] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
         >
           <Command className="size-3.5" />
+        </button>
+        <button
+          type="button"
+          onClick={() => onOpenTour?.()}
+          title="Onboarding Tour"
+          aria-label="Open onboarding tour"
+          className="flex size-8 cursor-pointer items-center justify-center rounded-md text-[var(--muted-foreground)] transition-colors hover:bg-white/[0.04] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+        >
+          <Compass className="size-3.5" />
+        </button>
+        <button
+          type="button"
+          onClick={() => onOpenSettings?.()}
+          title="Cloud Settings"
+          aria-label="Open settings"
+          className="flex size-8 cursor-pointer items-center justify-center rounded-md text-[var(--muted-foreground)] transition-colors hover:bg-white/[0.04] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+        >
+          <Settings className="size-3.5" />
         </button>
         <button
           type="button"

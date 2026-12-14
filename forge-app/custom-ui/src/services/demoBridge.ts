@@ -1,6 +1,7 @@
 import type { KnoxCapabilities } from '../../../src/domain/authPolicy';
 import type {
   AskResult,
+  CapabilitySet,
   DecisionFilter,
   DecisionRelation,
   GuardrailCheckResult,
@@ -14,7 +15,13 @@ import type {
   TraceResult,
   UpdateDecisionInput,
 } from '../../../src/domain/types';
-import type { IngestPreviewPayload, KnoxUiPort } from './port';
+import type {
+  CheckDiffInput,
+  CheckDiffResult,
+  IngestPreviewPayload,
+  KnoxUiPort,
+  WebhookInfoPayload,
+} from './port';
 
 /** In-memory Demo adapter for local `vite dev` preview and Vitest unit tests. */
 export class DemoBridgeAdapter implements KnoxUiPort {
@@ -96,21 +103,6 @@ export class DemoBridgeAdapter implements KnoxUiPort {
     return 'DEMO';
   }
 
-  async getCurrentCapabilities(projectKey: string): Promise<KnoxCapabilities> {
-    return {
-      canRead: true,
-      canMutateDecisions: true,
-      canResolveDoubts: true,
-      canWaiveGuardrails: true,
-      canDeleteDecisions: true,
-      canManageRoster: true,
-      canImportExport: true,
-      canBootstrapRoster: true,
-      role: 'project_admin',
-      accountId: 'demo-user-1',
-      projectKey,
-    };
-  }
   async loadProjectGraph() {
     return { decisions: [...this.decisions], relations: [...this.relations], roster: [...this.roster] };
   }
@@ -134,6 +126,16 @@ export class DemoBridgeAdapter implements KnoxUiPort {
       byKind: { decide: 1, guardrail: 1, doubt: 1 },
       recentActivityByDay: [],
       topFiles: [{ file: 'src/adapters/forgeJiraAdapter.ts', count: 2 }],
+      knowledgeGaps: [],
+      guardrailHealth: {
+        active: this.decisions.filter((d) => d.kind === 'guardrail' && !d.waivedBy).length,
+        waived: this.decisions.filter((d) => d.kind === 'guardrail' && Boolean(d.waivedBy)).length,
+        total: this.decisions.filter((d) => d.kind === 'guardrail').length,
+      },
+      ownershipCoverage: {
+        unownedFiles: ['src/adapters/forgeSqlStorage.ts'],
+        ownerCount: this.roster.length,
+      },
     };
   }
   async seedDemoData() {
@@ -151,6 +153,9 @@ export class DemoBridgeAdapter implements KnoxUiPort {
       rejectedAlternatives: input.rejectedAlternatives ?? [],
       files: input.files ?? [],
       tags: input.tags ?? [],
+      commitSha: input.commitSha ?? null,
+      repositorySlug: input.repositorySlug ?? null,
+      prNumber: input.prNumber ?? null,
       isCurrent: true,
       isResolved: input.kind !== 'doubt',
       resolutionNote: null,
@@ -240,5 +245,110 @@ export class DemoBridgeAdapter implements KnoxUiPort {
   }
   async importBundle() {
     return { importedDecisions: 0 };
+  }
+  async getCurrentCapabilities(_projectKey: string): Promise<CapabilitySet> {
+    return {
+      role: 'admin',
+      canManageRoster: true,
+      canWaiveGuardrail: true,
+      canDeleteDecision: true,
+      canMutateDecisions: true,
+      canCreateTicket: true,
+    };
+  }
+  async reassignIssue(_projectKey: string, _issueKey: string, _assigneeAccountId: string) {
+    return { ok: true as const };
+  }
+  async checkDiff(input: CheckDiffInput): Promise<CheckDiffResult> {
+    const parsedFromDiff = (input.diff ?? '')
+      .split('\n')
+      .filter((line) => line.startsWith('+++ b/'))
+      .map((line) => line.slice('+++ b/'.length).trim())
+      .filter(Boolean);
+    const parsedFiles = [...new Set([...parsedFromDiff, ...(input.files ?? [])])];
+
+    const findings = this.decisions
+      .filter((d) => d.kind === 'guardrail' && d.isCurrent)
+      .filter((d) =>
+        d.files.some((pattern) =>
+          parsedFiles.some((f) => f === pattern || f.startsWith(pattern.replace(/\*$/, ''))),
+        ),
+      )
+      .map((decision) => ({
+        decision,
+        reason: `Demo guardrail match: ${decision.summary}`,
+        matchedFiles: parsedFiles,
+        matchedRejectedAlternatives: [],
+        severity: 'blocker' as const,
+        waived: false,
+      }));
+
+    return {
+      passed: findings.length === 0,
+      findings,
+      parsedFiles,
+      commitSha: input.commitSha ?? null,
+      repositorySlug: input.repositorySlug ?? null,
+      prNumber: input.prNumber ?? null,
+    };
+  }
+  async getWebhookInfo(): Promise<WebhookInfoPayload> {
+    return { url: null, configured: false };
+  }
+  async indexJiraIssues(input: {
+    projectKey: string;
+    issueKey?: string;
+    jql?: string;
+    limit?: number;
+    dryRun?: boolean;
+  }) {
+    const label = input.issueKey || input.jql || `project = ${input.projectKey}`;
+    const summary = `${input.issueKey || `${input.projectKey}-101`}: Demo indexed Jira context (${label})`;
+    if (!input.dryRun) {
+      await this.recordDecision({
+        projectKey: input.projectKey,
+        issueKey: input.issueKey || `${input.projectKey}-101`,
+        actor: 'jira',
+        kind: 'note',
+        summary,
+        tags: ['ingested', 'source:jira'],
+      });
+    }
+    return {
+      source: 'jira' as const,
+      scannedCount: 1,
+      storedCount: input.dryRun ? 0 : 1,
+      dryRun: Boolean(input.dryRun),
+      createdIds: input.dryRun ? [] : ['demo-jira-idx'],
+      summaries: [summary],
+    };
+  }
+  async indexConfluenceSource(input: {
+    projectKey: string;
+    pageIdOrUrl?: string;
+    spaceKey?: string;
+    limit?: number;
+    dryRun?: boolean;
+  }) {
+    const label = input.pageIdOrUrl || input.spaceKey || 'ENG';
+    const summary = `Confluence ADR (${label})`;
+    if (!input.dryRun) {
+      await this.recordDecision({
+        projectKey: input.projectKey,
+        actor: 'confluence',
+        kind: 'decide',
+        summary,
+        confluencePageId: input.pageIdOrUrl || '12345',
+        tags: ['ingested', 'source:confluence'],
+      });
+    }
+    return {
+      source: 'confluence' as const,
+      scannedCount: 1,
+      storedCount: input.dryRun ? 0 : 1,
+      dryRun: Boolean(input.dryRun),
+      createdIds: input.dryRun ? [] : ['demo-conf-idx'],
+      summaries: [summary],
+    };
   }
 }

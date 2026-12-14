@@ -230,7 +230,6 @@ describe('projectPageResolver handlers', () => {
       avatarUrl: null,
       role: 'contributor',
       ownedPaths: [],
-      addedAt: new Date().toISOString(),
     });
 
     await decisions.recordDecision({

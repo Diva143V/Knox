@@ -3,17 +3,21 @@ import {
   AlertTriangle,
   CheckCircle2,
   ExternalLink,
+  GitPullRequest,
   Layers,
+  Lock,
   Search,
   ShieldAlert,
   ShieldCheck,
   ShieldOff,
   Ticket,
   Trash2,
+  UserCheck,
   UserPlus,
   Users,
 } from 'lucide-react';
 import type {
+  CapabilitySet,
   CreatedJiraIssue,
   GuardrailCheckResult,
   JiraUserSummary,
@@ -21,8 +25,97 @@ import type {
   RosterMember,
   RosterRole,
 } from '../../../../src/domain/types';
-import type { KnoxUiPort } from '../../services/port';
+import type { CheckDiffResult, KnoxUiPort } from '../../services/port';
 import type { ToastVariant } from '../layout/shellState';
+
+import { DEFAULT_PERMISSIVE_CAPABILITIES } from '../../lib/capabilities';
+
+export interface AssigneeOption {
+  accountId: string;
+  displayName: string;
+  roleLabel: string;
+  isRosterOwner: boolean;
+  openIssues?: number;
+}
+
+export function buildAssigneeOptions(
+  roster: RosterMember[],
+  assignableUsers: JiraUserSummary[],
+  workloadByAccountId: Record<string, number> = {},
+): AssigneeOption[] {
+  const seen = new Set<string>();
+  const options: AssigneeOption[] = [];
+
+  for (const m of roster) {
+    if (!m.accountId || seen.has(m.accountId)) continue;
+    seen.add(m.accountId);
+    options.push({
+      accountId: m.accountId,
+      displayName: m.displayName,
+      roleLabel: m.role,
+      isRosterOwner: true,
+      openIssues: workloadByAccountId[m.accountId],
+    });
+  }
+
+  for (const u of assignableUsers) {
+    if (!u.accountId || seen.has(u.accountId)) continue;
+    seen.add(u.accountId);
+    options.push({
+      accountId: u.accountId,
+      displayName: u.displayName,
+      roleLabel: 'Jira user',
+      isRosterOwner: false,
+      openIssues: workloadByAccountId[u.accountId],
+    });
+  }
+
+  return options;
+}
+
+export interface CheckDiffFormInput {
+  projectKey: string;
+  diff: string;
+  repositorySlug?: string;
+  prNumber?: string;
+  commitSha?: string;
+}
+
+export async function checkDiffAction(
+  port: KnoxUiPort,
+  input: CheckDiffFormInput,
+): Promise<CheckDiffResult> {
+  if (!input.diff.trim()) {
+    throw new Error('Paste a unified git diff to evaluate.');
+  }
+  const parsedPr =
+    input.prNumber && input.prNumber.trim() !== ''
+      ? Number.parseInt(input.prNumber.trim(), 10)
+      : undefined;
+  return port.checkDiff({
+    projectKey: input.projectKey,
+    diff: input.diff,
+    repositorySlug: input.repositorySlug?.trim() || undefined,
+    prNumber: Number.isFinite(parsedPr) ? parsedPr : undefined,
+    commitSha: input.commitSha?.trim() || undefined,
+  });
+}
+
+export async function reassignIssueAction(
+  port: KnoxUiPort,
+  projectKey: string,
+  issueKey: string,
+  assigneeAccountId: string,
+): Promise<{ ok: true }> {
+  const trimmedKey = issueKey.trim();
+  if (!trimmedKey) {
+    throw new Error('Enter a Jira issue key to reassign.');
+  }
+  if (!assigneeAccountId) {
+    throw new Error('Select an assignee.');
+  }
+  return port.reassignIssue(projectKey, trimmedKey, assigneeAccountId);
+}
 
 export const ROSTER_ROLE_OPTIONS: ReadonlyArray<{ value: RosterRole; label: string }> = [
   { value: 'guardrail_owner', label: 'Guardrail owner' },
@@ -90,6 +183,7 @@ export interface RosterViewProps {
   projectKey: string;
   decisions: KnoxDecision[];
   roster: RosterMember[];
+  capabilities?: CapabilitySet;
   onRefresh?: () => void;
   onSelectDecision?: (decisionId: string) => void;
   onToast?: (message: string, variant?: ToastVariant) => void;
@@ -100,19 +194,23 @@ export const RosterView: React.FC<RosterViewProps> = ({
   projectKey,
   decisions,
   roster,
+  capabilities,
   onRefresh,
   onSelectDecision,
   onToast,
 }) => {
+  const caps = capabilities ?? DEFAULT_PERMISSIVE_CAPABILITIES;
+
   // Roster state
   const [userQuery, setUserQuery] = useState('');
   const [searchResults, setSearchResults] = useState<JiraUserSummary[]>([]);
+  const [assignableUsers, setAssignableUsers] = useState<JiraUserSummary[]>([]);
   const [selectedUser, setSelectedUser] = useState<JiraUserSummary | null>(null);
   const [role, setRole] = useState<RosterRole>('guardrail_owner');
   const [ownedPaths, setOwnedPaths] = useState('src/*');
   const [rosterBusy, setRosterBusy] = useState(false);
 
-  // Ticket Creator state
+  // Ticket Creator & Reassign state
   const [issueTypes, setIssueTypes] = useState<string[]>(['Task']);
   const [selectedDecisionId, setSelectedDecisionId] = useState<string>(decisions[0]?.id ?? '');
   const [issueType, setIssueType] = useState('Task');
@@ -121,6 +219,17 @@ export const RosterView: React.FC<RosterViewProps> = ({
   const [summaryOverride, setSummaryOverride] = useState('');
   const [createdTicket, setCreatedTicket] = useState<CreatedJiraIssue | null>(null);
   const [ticketBusy, setTicketBusy] = useState(false);
+
+  const linkedIssueKeys = useMemo(
+    () =>
+      Array.from(
+        new Set(decisions.map((d) => d.issueKey).filter((k): k is string => Boolean(k))),
+      ),
+    [decisions],
+  );
+  const [reassignIssueKey, setReassignIssueKey] = useState<string>(linkedIssueKeys[0] ?? '');
+  const [reassignAccountId, setReassignAccountId] = useState<string>(roster[0]?.accountId ?? '');
+  const [reassignBusy, setReassignBusy] = useState(false);
 
   // Guardrails & Packs state
   const [checkFilesInput, setCheckFilesInput] = useState('src/adapters/forgeJiraAdapter.ts');
@@ -131,7 +240,20 @@ export const RosterView: React.FC<RosterViewProps> = ({
   const [waiveReason, setWaiveReason] = useState('');
   const [guardrailBusy, setGuardrailBusy] = useState(false);
 
+  // PR / Diff Evaluator state
+  const [repositorySlug, setRepositorySlug] = useState('');
+  const [prNumberInput, setPrNumberInput] = useState('');
+  const [commitShaInput, setCommitShaInput] = useState('');
+  const [diffInput, setDiffInput] = useState('');
+  const [diffResult, setDiffResult] = useState<CheckDiffResult | null>(null);
+  const [diffBusy, setDiffBusy] = useState(false);
+
   const [error, setError] = useState<string | null>(null);
+
+  const assigneeOptions = useMemo(
+    () => buildAssigneeOptions(roster, assignableUsers),
+    [roster, assignableUsers],
+  );
 
   const activeGuardrails = useMemo(
     () => decisions.filter((d) => d.kind === 'guardrail' && d.isCurrent),
@@ -159,6 +281,14 @@ export const RosterView: React.FC<RosterViewProps> = ({
         if (!cancelled && res.issueTypes.length > 0) {
           setIssueTypes(res.issueTypes);
           setIssueType(res.issueTypes[0]!);
+        }
+      })
+      .catch(() => undefined);
+    void port
+      .searchAssignableUsers(projectKey, '')
+      .then((users) => {
+        if (!cancelled) {
+          setAssignableUsers(users);
         }
       })
       .catch(() => undefined);
@@ -294,6 +424,7 @@ export const RosterView: React.FC<RosterViewProps> = ({
 
   const handleWaiveGuardrail = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!caps.canWaiveGuardrail) return;
     if (!waiveDecisionId || !waiveReason.trim()) {
       setError('Select a guardrail and enter a waive reason.');
       return;
@@ -316,10 +447,56 @@ export const RosterView: React.FC<RosterViewProps> = ({
     }
   };
 
+  const handleReassignIssue = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!caps.canCreateTicket) return;
+    setReassignBusy(true);
+    setError(null);
+    try {
+      await reassignIssueAction(port, projectKey, reassignIssueKey, reassignAccountId);
+      onToast?.(`Reassigned ${reassignIssueKey.trim()}`, 'success');
+      onRefresh?.();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to reassign Jira issue');
+    } finally {
+      setReassignBusy(false);
+    }
+  };
+
+  const handleCheckDiff = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setDiffBusy(true);
+    setError(null);
+    try {
+      const res = await checkDiffAction(port, {
+        projectKey,
+        diff: diffInput,
+        repositorySlug,
+        prNumber: prNumberInput,
+        commitSha: commitShaInput,
+      });
+      setDiffResult(res);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'PR / Diff guardrail evaluation failed');
+    } finally {
+      setDiffBusy(false);
+    }
+  };
+
+  const isReadOnly = !caps.canManageRoster && !caps.canCreateTicket && !caps.canWaiveGuardrail;
+
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-5 p-6">
       <header className="rounded-lg border border-[var(--border)] bg-[var(--card)] p-5">
-        <div className="text-overline">Team Ownership &amp; Governance</div>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="text-overline">Team Ownership &amp; Governance</div>
+          {isReadOnly && (
+            <span className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--background)] px-2.5 py-0.5 font-mono text-[11px] text-[var(--muted-foreground)]">
+              <Lock className="size-3" aria-hidden />
+              Read-only ({caps.role})
+            </span>
+          )}
+        </div>
         <h1 className="mt-1 flex items-center gap-2 text-lg font-semibold text-[var(--foreground)]">
           <Users className="size-4 text-[var(--primary)]" aria-hidden />
           <span>Knox Roster, Jira Ticket Creator &amp; Guardrails</span>
@@ -361,7 +538,7 @@ export const RosterView: React.FC<RosterViewProps> = ({
             />
             <button
               type="submit"
-              disabled={rosterBusy}
+              disabled={rosterBusy || !caps.canManageRoster}
               className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--background)] px-3 text-xs font-medium text-[var(--foreground)] hover:border-[var(--primary)] disabled:opacity-50"
             >
               <Search className="size-3.5" aria-hidden />
@@ -415,8 +592,8 @@ export const RosterView: React.FC<RosterViewProps> = ({
                   <button
                     type="button"
                     onClick={() => void handleAddMember()}
-                    disabled={rosterBusy}
-                    className="sm:col-span-2 inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-md bg-[var(--primary)] px-3 text-xs font-medium text-white hover:opacity-90 disabled:opacity-50"
+                    disabled={rosterBusy || !caps.canManageRoster}
+                    className="sm:col-span-2 inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-md bg-[var(--primary)] px-3 text-xs font-medium text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     <UserPlus className="size-3.5" aria-hidden />
                     <span>Add {selectedUser.displayName} to Roster</span>
@@ -454,8 +631,8 @@ export const RosterView: React.FC<RosterViewProps> = ({
                     type="button"
                     aria-label={`Remove ${member.displayName}`}
                     onClick={() => void handleRemoveMember(member)}
-                    disabled={rosterBusy}
-                    className="cursor-pointer rounded p-1.5 text-[var(--muted-foreground)] hover:bg-[var(--card)] hover:text-[#f47067]"
+                    disabled={rosterBusy || !caps.canManageRoster}
+                    className="cursor-pointer rounded p-1.5 text-[var(--muted-foreground)] hover:bg-[var(--card)] hover:text-[#f47067] disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     <Trash2 className="size-3.5" aria-hidden />
                   </button>
@@ -534,9 +711,11 @@ export const RosterView: React.FC<RosterViewProps> = ({
                   className="h-9 w-full rounded-md border border-[var(--border)] bg-[var(--background)] px-2.5 text-xs text-[var(--foreground)]"
                 >
                   <option value="">Unassigned</option>
-                  {roster.map((m) => (
-                    <option key={m.accountId} value={m.accountId}>
-                      {m.displayName} ({m.role})
+                  {assigneeOptions.map((opt) => (
+                    <option key={opt.accountId} value={opt.accountId}>
+                      {opt.isRosterOwner ? '★ ' : ''}
+                      {opt.displayName} ({opt.roleLabel}
+                      {typeof opt.openIssues === 'number' ? ` · ${opt.openIssues} open` : ''})
                     </option>
                   ))}
                 </select>
@@ -562,11 +741,59 @@ export const RosterView: React.FC<RosterViewProps> = ({
 
             <button
               type="submit"
-              disabled={ticketBusy || !selectedDecisionId}
+              disabled={ticketBusy || !selectedDecisionId || !caps.canCreateTicket}
               className="inline-flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-md bg-[var(--primary)] px-4 text-xs font-medium text-white hover:opacity-90 disabled:opacity-50"
             >
               <Ticket className="size-3.5" aria-hidden />
               <span>{ticketBusy ? 'Creating Jira Ticket…' : 'Create & Assign Ticket'}</span>
+            </button>
+          </form>
+
+          <form
+            onSubmit={(e) => void handleReassignIssue(e)}
+            className="space-y-3 border-t border-[var(--border)] pt-4"
+          >
+            <h3 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[var(--foreground)]">
+              <UserCheck className="size-3.5 text-[var(--primary)]" aria-hidden />
+              <span>Reassign Linked Issue</span>
+            </h3>
+            <div className="grid gap-2 sm:grid-cols-2">
+              <input
+                type="text"
+                aria-label="Issue key to reassign"
+                value={reassignIssueKey}
+                onChange={(e) => setReassignIssueKey(e.target.value)}
+                placeholder="Issue key (e.g. KNOX-12)"
+                list="knox-linked-issues"
+                className="h-9 rounded-md border border-[var(--border)] bg-[var(--background)] px-2.5 font-mono text-xs text-[var(--foreground)]"
+              />
+              <datalist id="knox-linked-issues">
+                {linkedIssueKeys.map((k) => (
+                  <option key={k} value={k} />
+                ))}
+              </datalist>
+              <select
+                aria-label="Reassign to"
+                value={reassignAccountId}
+                onChange={(e) => setReassignAccountId(e.target.value)}
+                className="h-9 rounded-md border border-[var(--border)] bg-[var(--background)] px-2.5 text-xs text-[var(--foreground)]"
+              >
+                <option value="">Select assignee…</option>
+                {assigneeOptions.map((opt) => (
+                  <option key={opt.accountId} value={opt.accountId}>
+                    {opt.isRosterOwner ? '★ ' : ''}
+                    {opt.displayName} ({opt.roleLabel})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <button
+              type="submit"
+              disabled={reassignBusy || !caps.canCreateTicket}
+              className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--background)] px-3 text-xs font-medium text-[var(--foreground)] hover:border-[var(--primary)] disabled:opacity-50"
+            >
+              <UserCheck className="size-3.5" aria-hidden />
+              <span>{reassignBusy ? 'Reassigning…' : 'Reassign Issue'}</span>
             </button>
           </form>
 
@@ -685,8 +912,8 @@ export const RosterView: React.FC<RosterViewProps> = ({
               <button
                 type="button"
                 onClick={() => void handleApplyPack()}
-                disabled={guardrailBusy}
-                className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--background)] px-3.5 text-xs font-medium text-[var(--foreground)] hover:border-[var(--primary)] disabled:opacity-50"
+                disabled={guardrailBusy || !caps.canMutateDecisions}
+                className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--background)] px-3.5 text-xs font-medium text-[var(--foreground)] hover:border-[var(--primary)] disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Layers className="size-3.5" aria-hidden />
                 <span>Apply Pack</span>
@@ -725,7 +952,7 @@ export const RosterView: React.FC<RosterViewProps> = ({
             />
             <button
               type="submit"
-              disabled={guardrailBusy || !waiveDecisionId}
+              disabled={guardrailBusy || !waiveDecisionId || !caps.canWaiveGuardrail}
               className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md border border-[#d9a441]/40 bg-[rgba(217,164,65,0.14)] px-3.5 text-xs font-medium text-[#e3b341] hover:opacity-90 disabled:opacity-50"
             >
               <ShieldOff className="size-3.5" aria-hidden />
@@ -733,6 +960,109 @@ export const RosterView: React.FC<RosterViewProps> = ({
             </button>
           </form>
         </div>
+      </section>
+
+      {/* Panel 4: PR / Diff Guardrail Evaluator */}
+      <section className="rounded-lg border border-[var(--border)] bg-[var(--card)] p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[var(--foreground)]">
+            <GitPullRequest className="size-4 text-[var(--primary)]" aria-hidden />
+            <span>PR / Diff Guardrail Evaluator</span>
+          </h2>
+          <span className="font-mono text-[11px] text-[var(--muted-foreground)]">
+            Evaluates unified git diff against active guardrails
+          </span>
+        </div>
+
+        <form onSubmit={(e) => void handleCheckDiff(e)} className="space-y-3">
+          <div className="grid gap-3 sm:grid-cols-3">
+            <input
+              type="text"
+              aria-label="Repository slug"
+              value={repositorySlug}
+              onChange={(e) => setRepositorySlug(e.target.value)}
+              placeholder="Repository slug (owner/repo)"
+              className="h-9 rounded-md border border-[var(--border)] bg-[var(--background)] px-3 font-mono text-xs text-[var(--foreground)]"
+            />
+            <input
+              type="text"
+              aria-label="PR number"
+              value={prNumberInput}
+              onChange={(e) => setPrNumberInput(e.target.value)}
+              placeholder="PR number (optional)"
+              className="h-9 rounded-md border border-[var(--border)] bg-[var(--background)] px-3 font-mono text-xs text-[var(--foreground)]"
+            />
+            <input
+              type="text"
+              aria-label="Commit SHA"
+              value={commitShaInput}
+              onChange={(e) => setCommitShaInput(e.target.value)}
+              placeholder="Commit SHA (optional)"
+              className="h-9 rounded-md border border-[var(--border)] bg-[var(--background)] px-3 font-mono text-xs text-[var(--foreground)]"
+            />
+          </div>
+
+          <textarea
+            rows={5}
+            aria-label="Unified git diff"
+            value={diffInput}
+            onChange={(e) => setDiffInput(e.target.value)}
+            placeholder="Paste unified git diff (e.g. +++ b/src/adapters/forgeJiraAdapter.ts)…"
+            className="w-full rounded-md border border-[var(--border)] bg-[var(--background)] p-3 font-mono text-xs text-[var(--foreground)]"
+          />
+
+          <button
+            type="submit"
+            disabled={diffBusy}
+            className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md bg-[var(--primary)] px-4 text-xs font-medium text-white hover:opacity-90 disabled:opacity-50"
+          >
+            <GitPullRequest className="size-3.5" aria-hidden />
+            <span>{diffBusy ? 'Evaluating Diff…' : 'Evaluate PR / Diff'}</span>
+          </button>
+        </form>
+
+        {diffResult && (
+          <div className="space-y-2.5">
+            <div
+              className={`flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2 text-xs ${
+                diffResult.passed
+                  ? 'border-[#44a282]/40 bg-[rgba(68,162,130,0.12)] text-[#56d364]'
+                  : 'border-[#e5566f]/40 bg-[rgba(229,86,111,0.12)] text-[#f47067]'
+              }`}
+            >
+              <span>
+                {diffResult.passed
+                  ? `Passed (${diffResult.findings.length} advisories)`
+                  : `Blocked (${diffResult.findings.length} findings)`}
+              </span>
+              <span className="font-mono text-[11px]">
+                {diffResult.parsedFiles.length} parsed file{diffResult.parsedFiles.length === 1 ? '' : 's'}
+              </span>
+            </div>
+            {diffResult.findings.map((f) => (
+              <div
+                key={f.decision.id}
+                className="flex items-start justify-between gap-2 rounded-md border border-[var(--border)] bg-[var(--background)] p-2.5 text-xs"
+              >
+                <div>
+                  <div className="font-medium text-[var(--foreground)]">
+                    [{f.severity}] {f.decision.summary}
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-[var(--muted-foreground)]">{f.reason}</div>
+                </div>
+                {onSelectDecision && (
+                  <button
+                    type="button"
+                    onClick={() => onSelectDecision(f.decision.id)}
+                    className="shrink-0 cursor-pointer text-[11px] text-[var(--primary)] underline"
+                  >
+                    Inspect
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
       </section>
     </div>
   );

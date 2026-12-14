@@ -10,18 +10,24 @@ import {
   GitCommit,
   HelpCircle,
   Link2,
+  Lock,
   ShieldOff,
   Tag,
   Ticket,
   Trash2,
+  UserCheck,
 } from 'lucide-react';
 import type {
+  CapabilitySet,
   CreatedJiraIssue,
   DecisionRelation,
+  JiraUserSummary,
   KnoxDecision,
 } from '../../../../src/domain/types';
 import type { KnoxUiPort } from '../../services/port';
 import type { ToastVariant } from '../layout/shellState';
+
+import { DEFAULT_PERMISSIVE_CAPABILITIES } from '../../lib/capabilities';
 
 export interface ActionDetailProps {
   decision: KnoxDecision;
@@ -29,6 +35,7 @@ export interface ActionDetailProps {
   relations: DecisionRelation[];
   projectKey: string;
   bridge: KnoxUiPort;
+  capabilities?: CapabilitySet;
   onSelectDecision: (decisionId: string) => void;
   onOpenEdit: (decision: KnoxDecision) => void;
   onUpdated: (decision: KnoxDecision) => void;
@@ -82,12 +89,25 @@ export async function createAndAssignTicket(
   });
 }
 
+export async function reassignLinkedIssueAction(
+  bridge: KnoxUiPort,
+  projectKey: string,
+  issueKey: string,
+  assigneeAccountId: string,
+): Promise<{ ok: true }> {
+  if (!assigneeAccountId.trim()) {
+    throw new Error('Select an assignee to reassign this issue.');
+  }
+  return bridge.reassignIssue(projectKey, issueKey, assigneeAccountId.trim());
+}
+
 export const ActionDetail: React.FC<ActionDetailProps> = ({
   decision,
   allDecisions,
   relations,
   projectKey,
   bridge,
+  capabilities,
   onSelectDecision,
   onOpenEdit,
   onUpdated,
@@ -95,12 +115,16 @@ export const ActionDetail: React.FC<ActionDetailProps> = ({
   onTicketCreated,
   onToast,
 }) => {
+  const caps = capabilities ?? DEFAULT_PERMISSIVE_CAPABILITIES;
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [isResolving, setIsResolving] = useState(false);
   const [resolutionNote, setResolutionNote] = useState('');
   const [isWaiving, setIsWaiving] = useState(false);
   const [waiveReason, setWaiveReason] = useState('');
   const [waiveIssueKey, setWaiveIssueKey] = useState('');
+  const [isReassigning, setIsReassigning] = useState(false);
+  const [assignableUsers, setAssignableUsers] = useState<JiraUserSummary[]>([]);
+  const [reassignAccountId, setReassignAccountId] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
 
@@ -223,20 +247,79 @@ export const ActionDetail: React.FC<ActionDetailProps> = ({
     }
   };
 
+  const handleToggleReassign = async () => {
+    const next = !isReassigning;
+    setIsReassigning(next);
+    if (next && assignableUsers.length === 0) {
+      try {
+        const users = await bridge.searchAssignableUsers(projectKey, '');
+        setAssignableUsers(users);
+        if (users[0] && !reassignAccountId) {
+          setReassignAccountId(users[0].accountId);
+        }
+      } catch {
+        // Best-effort user list load
+      }
+    }
+  };
+
+  const handleReassignSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!decision.issueKey || !reassignAccountId.trim()) return;
+    setBusyAction('reassign');
+    try {
+      await reassignLinkedIssueAction(bridge, projectKey, decision.issueKey, reassignAccountId);
+      setIsReassigning(false);
+      onToast?.(`Reassigned ${decision.issueKey}`, 'success');
+    } catch (err) {
+      onToast?.(err instanceof Error ? err.message : 'Failed to reassign Jira issue', 'error');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const isReadOnly =
+    !caps.canMutateDecisions &&
+    !caps.canWaiveGuardrail &&
+    !caps.canDeleteDecision &&
+    !caps.canCreateTicket;
+
   return (
     <div className="space-y-4 text-xs">
       {/* Quick Action Bar */}
-      <div className="flex flex-wrap gap-1.5 border-y border-[var(--border)] py-2.5">
-        <button
-          type="button"
-          onClick={() => onOpenEdit(decision)}
-          className="flex cursor-pointer items-center gap-1 rounded border border-[var(--border)] bg-[var(--card)] px-2.5 py-1 font-medium text-[var(--foreground)] hover:bg-[var(--muted)]"
-        >
-          <Edit3 className="size-3.5 text-[var(--primary)]" aria-hidden />
-          Edit / Supersede
-        </button>
+      <div className="flex flex-wrap items-center gap-1.5 border-y border-[var(--border)] py-2.5">
+        {(decision.confluencePageId ||
+          decision.repositorySlug ||
+          decision.tags.includes('source:jira') ||
+          decision.tags.includes('source:github')) && (
+          <span className="inline-flex items-center gap-1 rounded border border-[#44a282]/40 bg-[rgba(68,162,130,0.12)] px-2 py-0.5 font-mono text-[10px] text-[#56d364]">
+            Verified:{' '}
+            {decision.confluencePageId
+              ? 'Confluence'
+              : decision.repositorySlug || decision.tags.includes('source:github')
+                ? 'GitHub'
+                : 'Jira'}
+          </span>
+        )}
+        {isReadOnly && (
+          <span className="inline-flex items-center gap-1 rounded border border-[var(--border)] bg-[var(--background)] px-2 py-0.5 font-mono text-[11px] text-[var(--muted-foreground)]">
+            <Lock className="size-3" aria-hidden />
+            Read-only ({caps.role})
+          </span>
+        )}
 
-        {!decision.issueKey && (
+        {caps.canMutateDecisions && (
+          <button
+            type="button"
+            onClick={() => onOpenEdit(decision)}
+            className="flex cursor-pointer items-center gap-1 rounded border border-[var(--border)] bg-[var(--card)] px-2.5 py-1 font-medium text-[var(--foreground)] hover:bg-[var(--muted)]"
+          >
+            <Edit3 className="size-3.5 text-[var(--primary)]" aria-hidden />
+            Edit / Supersede
+          </button>
+        )}
+
+        {!decision.issueKey && caps.canCreateTicket && (
           <button
             type="button"
             disabled={busyAction !== null || Boolean(decision.issueKey)}
@@ -248,7 +331,19 @@ export const ActionDetail: React.FC<ActionDetailProps> = ({
           </button>
         )}
 
-        {decision.kind === 'doubt' && !decision.isResolved && (
+        {decision.issueKey && caps.canCreateTicket && (
+          <button
+            type="button"
+            disabled={busyAction !== null}
+            onClick={() => void handleToggleReassign()}
+            className="flex cursor-pointer items-center gap-1 rounded border border-[var(--border)] bg-[var(--card)] px-2.5 py-1 font-medium text-[var(--foreground)] hover:bg-[var(--muted)] disabled:opacity-50"
+          >
+            <UserCheck className="size-3.5 text-[var(--primary)]" aria-hidden />
+            Reassign Linked Issue
+          </button>
+        )}
+
+        {decision.kind === 'doubt' && !decision.isResolved && caps.canMutateDecisions && (
           <button
             type="button"
             onClick={() => setIsResolving((v) => !v)}
@@ -259,7 +354,7 @@ export const ActionDetail: React.FC<ActionDetailProps> = ({
           </button>
         )}
 
-        {decision.kind === 'guardrail' && !decision.waivedBy && (
+        {decision.kind === 'guardrail' && !decision.waivedBy && caps.canWaiveGuardrail && (
           <button
             type="button"
             onClick={() => setIsWaiving((v) => !v)}
@@ -270,7 +365,7 @@ export const ActionDetail: React.FC<ActionDetailProps> = ({
           </button>
         )}
 
-        {!confirmDelete ? (
+        {caps.canDeleteDecision && (!confirmDelete ? (
           <button
             type="button"
             onClick={() => setConfirmDelete(true)}
@@ -297,8 +392,57 @@ export const ActionDetail: React.FC<ActionDetailProps> = ({
               Cancel
             </button>
           </div>
-        )}
+        ))}
       </div>
+
+      {/* Inline Reassign Linked Issue Form */}
+      {isReassigning && decision.issueKey && (
+        <form
+          onSubmit={handleReassignSubmit}
+          className="space-y-2 rounded-md border border-[var(--border)] bg-[var(--card)] p-3"
+        >
+          <div className="text-overline">Reassign {decision.issueKey}</div>
+          {assignableUsers.length > 0 ? (
+            <select
+              aria-label="Select Jira assignee"
+              value={reassignAccountId}
+              onChange={(e) => setReassignAccountId(e.target.value)}
+              className="h-7 w-full rounded border border-[var(--border)] bg-[var(--background)] px-2 text-xs text-[var(--foreground)]"
+            >
+              {assignableUsers.map((u) => (
+                <option key={u.accountId} value={u.accountId}>
+                  {u.displayName}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <input
+              type="text"
+              aria-label="Assignee account ID"
+              value={reassignAccountId}
+              onChange={(e) => setReassignAccountId(e.target.value)}
+              placeholder="Jira accountId…"
+              className="h-7 w-full rounded border border-[var(--border)] bg-[var(--background)] px-2 font-mono text-xs text-[var(--foreground)]"
+            />
+          )}
+          <div className="flex justify-end gap-1.5">
+            <button
+              type="button"
+              onClick={() => setIsReassigning(false)}
+              className="cursor-pointer rounded border border-[var(--border)] px-2.5 py-1 text-[var(--muted-foreground)]"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={!reassignAccountId.trim() || busyAction !== null}
+              className="cursor-pointer rounded bg-[var(--primary)] px-2.5 py-1 font-medium text-[var(--primary-foreground)] disabled:opacity-50"
+            >
+              {busyAction === 'reassign' ? 'Reassigning…' : 'Confirm Reassign'}
+            </button>
+          </div>
+        </form>
+      )}
 
       {/* Inline Resolve Doubt Form */}
       {isResolving && (
@@ -563,7 +707,31 @@ export const ActionDetail: React.FC<ActionDetailProps> = ({
             <span className="flex items-center gap-1">
               <GitCommit className="size-3" aria-hidden /> Commit
             </span>
-            <span className="text-[var(--foreground)]">{decision.commitSha.slice(0, 8)}</span>
+            {decision.repositorySlug ? (
+              <a
+                href={`https://github.com/${decision.repositorySlug}/commit/${decision.commitSha}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-[var(--primary)] underline hover:opacity-80"
+              >
+                {decision.commitSha.slice(0, 8)}
+              </a>
+            ) : (
+              <span className="text-[var(--foreground)]">{decision.commitSha.slice(0, 8)}</span>
+            )}
+          </div>
+        )}
+        {decision.repositorySlug && typeof decision.prNumber === 'number' && (
+          <div className="flex items-center justify-between">
+            <span>Pull Request</span>
+            <a
+              href={`https://github.com/${decision.repositorySlug}/pull/${decision.prNumber}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-[var(--primary)] underline hover:opacity-80"
+            >
+              {decision.repositorySlug}#{decision.prNumber}
+            </a>
           </div>
         )}
         {decision.sessionId && (

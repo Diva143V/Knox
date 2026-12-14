@@ -1,6 +1,9 @@
 import type { DecisionEngine } from './decisionEngine';
 import type {
+  ConfluencePageSummary,
+  ConfluencePort,
   DecisionKind,
+  JiraPort,
   KnoxDecision,
   RecordDecisionInput,
   StoragePort,
@@ -24,8 +27,19 @@ export interface ParsedIngestEntry {
   files: string[];
   tags: string[];
   commitSha: string | null;
+  repositorySlug?: string | null;
+  prNumber?: number | null;
   confidence: number;
   ruleId: string;
+}
+
+export interface MultiSourceIndexReport {
+  source: 'jira' | 'confluence';
+  scannedCount: number;
+  storedCount: number;
+  dryRun: boolean;
+  createdIds: string[];
+  summaries: string[];
 }
 
 export interface IngestPreviewReport {
@@ -104,6 +118,15 @@ export class IngestEngine {
         item.commitSha,
       );
       if (classified) {
+        const vcs = extractGitHubVcsLinks(item.text);
+        if (vcs.repositorySlug) {
+          classified.repositorySlug = vcs.repositorySlug;
+          classified.prNumber = vcs.prNumber;
+          classified.commitSha = classified.commitSha ?? vcs.commitSha;
+          if (!classified.tags.includes('source:github')) {
+            classified.tags = [...classified.tags, 'source:github'];
+          }
+        }
         rawEntries.push(classified);
       }
     }
@@ -169,6 +192,8 @@ export class IngestEngine {
         files: entry.files,
         tags: [...entry.tags, preview.detectedFormat],
         commitSha: entry.commitSha,
+        repositorySlug: entry.repositorySlug ?? null,
+        prNumber: entry.prNumber ?? null,
         confidence: entry.confidence,
       };
       const saved: KnoxDecision = await this.decisions.recordDecision(input);
@@ -183,6 +208,152 @@ export class IngestEngine {
       createdIds,
     };
   }
+
+  /**
+   * Indexes Jira issues (by issueKey, JQL, or project default) into Knox decisions/doubts.
+   */
+  async indexJiraIssues(
+    projectKey: string,
+    options: { issueKey?: string; jql?: string; limit?: number },
+    jira: JiraPort,
+    dryRun = false,
+  ): Promise<MultiSourceIndexReport> {
+    await this.storage.ensureReady();
+    const safeProject = projectKey.trim();
+    const jql = options.jql?.trim()
+      ? options.jql.trim()
+      : options.issueKey?.trim()
+        ? `key = "${options.issueKey.trim()}"`
+        : `project = "${safeProject}" ORDER BY updated DESC`;
+
+    const issues = await jira.searchIssues(jql, options.limit ?? 20);
+    const createdIds: string[] = [];
+    const summaries: string[] = [];
+
+    for (const issue of issues) {
+      const combined = [issue.summary, issue.descriptionText, issue.commentsText]
+        .filter(Boolean)
+        .join('\n');
+      const parsed = classifyByRules(combined, issue.reporterName || 'jira', undefined, undefined);
+      const kind: DecisionKind = parsed?.kind ?? 'note';
+      const vcs = extractGitHubVcsLinks(combined);
+      const summary = `${issue.key}: ${issue.summary}`.slice(0, 500);
+      summaries.push(summary);
+
+      if (dryRun) continue;
+
+      const saved = await this.decisions.recordDecision({
+        projectKey: safeProject,
+        issueKey: issue.key,
+        actor: issue.reporterName || 'jira',
+        kind,
+        summary,
+        rationale: issue.descriptionText ? issue.descriptionText.slice(0, 4000) : null,
+        rejectedAlternatives: parsed?.rejectedAlternatives ?? [],
+        files: parsed?.files ?? [],
+        tags: Array.from(
+          new Set([
+            'ingested',
+            'source:jira',
+            ...(vcs.repositorySlug ? ['source:github'] : []),
+          ]),
+        ),
+        commitSha: vcs.commitSha ?? null,
+        repositorySlug: vcs.repositorySlug ?? null,
+        prNumber: vcs.prNumber ?? null,
+        confidence: parsed?.confidence ?? 0.75,
+      });
+      if ((saved.seenCount ?? 1) === 1) {
+        createdIds.push(saved.id);
+      }
+    }
+
+    return {
+      source: 'jira',
+      scannedCount: issues.length,
+      storedCount: createdIds.length,
+      dryRun,
+      createdIds,
+      summaries,
+    };
+  }
+
+  /**
+   * Indexes a Confluence Page (ID or URL) or Space (by key/ID) into Knox decisions.
+   */
+  async indexConfluenceSource(
+    projectKey: string,
+    options: { pageIdOrUrl?: string; spaceKey?: string; limit?: number },
+    confluence: ConfluencePort,
+    dryRun = false,
+  ): Promise<MultiSourceIndexReport> {
+    await this.storage.ensureReady();
+    const safeProject = projectKey.trim();
+    const pages: ConfluencePageSummary[] = [];
+
+    const pageId = options.pageIdOrUrl ? parseConfluencePageId(options.pageIdOrUrl) : null;
+    if (pageId) {
+      pages.push(await confluence.getPage(pageId));
+    } else if (options.spaceKey?.trim()) {
+      const spacePages = await confluence.listSpacePages(
+        options.spaceKey.trim(),
+        options.limit ?? 20,
+      );
+      pages.push(...spacePages);
+    } else {
+      throw new Error('Provide a Confluence Page ID/URL or Space Key.');
+    }
+
+    const createdIds: string[] = [];
+    const summaries: string[] = [];
+
+    for (const page of pages) {
+      summaries.push(page.title);
+      if (dryRun) continue;
+      const saved = await this.decisions.importConfluenceAdr(
+        safeProject,
+        page.id,
+        'confluence',
+        confluence,
+      );
+      if ((saved.seenCount ?? 1) === 1) {
+        createdIds.push(saved.id);
+      }
+    }
+
+    return {
+      source: 'confluence',
+      scannedCount: pages.length,
+      storedCount: createdIds.length,
+      dryRun,
+      createdIds,
+      summaries,
+    };
+  }
+}
+
+export function parseConfluencePageId(input: string): string | null {
+  const trimmed = input.trim();
+  if (!trimmed) return null;
+  if (/^\d+$/.test(trimmed)) return trimmed;
+  const urlMatch = trimmed.match(/\/pages\/(\d+)/i) ?? trimmed.match(/pageId=(\d+)/i);
+  return urlMatch?.[1] ?? null;
+}
+
+export function extractGitHubVcsLinks(text: string): {
+  repositorySlug: string | null;
+  prNumber: number | null;
+  commitSha: string | null;
+} {
+  const prMatch = text.match(/https:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/pull\/(\d+)/i);
+  const commitMatch = text.match(
+    /https:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/commit\/([0-9a-f]{7,40})/i,
+  );
+  return {
+    repositorySlug: prMatch?.[1] ?? commitMatch?.[1] ?? null,
+    prNumber: prMatch?.[2] ? Number(prMatch[2]) : null,
+    commitSha: commitMatch?.[2] ?? null,
+  };
 }
 
 function classifyByRules(
@@ -353,7 +524,7 @@ export function groupRelatedEntries(entries: ParsedIngestEntry[]): ParsedIngestE
   return grouped;
 }
 
-function extractFilePaths(text: string): string[] {
+export function extractFilePaths(text: string): string[] {
   const matches = text.match(/(?:[a-zA-Z0-9_.-]+\/)+[a-zA-Z0-9_.-]+\.[a-zA-Z0-9]+/g) ?? [];
   return Array.from(new Set(matches.slice(0, 10)));
 }

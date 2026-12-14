@@ -1,8 +1,11 @@
 import api, { route, type Route } from '@forge/api';
 import { browseUrlForIssue } from '../domain/jiraBrowseUrl';
+import { fetchWithRetry } from './httpRetry';
 import type {
   CreatedJiraIssue,
   CreateJiraIssueInput,
+  JiraIndexedIssue,
+  JiraPermissions,
   JiraPort,
   JiraProjectSummary,
   JiraUserSummary,
@@ -58,12 +61,18 @@ export class ForgeJiraAdapter implements JiraPort {
       headers['Content-Type'] = 'application/json';
     }
 
+    const method = init?.method ?? 'GET';
     const client = init?.asApp ? api.asApp() : api.asUser();
-    const response = await client.requestJira(targetRoute, {
-      method: init?.method ?? 'GET',
-      headers,
-      body: init?.body !== undefined ? JSON.stringify(init.body) : undefined,
-    });
+    const response = await fetchWithRetry(
+      (signal) =>
+        client.requestJira(targetRoute, {
+          method,
+          headers,
+          body: init?.body !== undefined ? JSON.stringify(init.body) : undefined,
+          ...(signal ? { signal } : {}),
+        }),
+      { method },
+    );
 
     if (!response.ok) {
       const detail = await response.text().catch(() => response.statusText);
@@ -118,6 +127,21 @@ export class ForgeJiraAdapter implements JiraPort {
       displayName: data.displayName,
       avatarUrl: data.avatarUrls?.['48x48'] ?? data.avatarUrls?.['24x24'] ?? null,
       active: data.active ?? true,
+    };
+  }
+
+  async getMyPermissions(projectKey: string): Promise<JiraPermissions> {
+    const data = await this.requestJiraJson<{
+      permissions?: Record<string, { havePermission?: boolean }>;
+    }>(
+      'Jira permission lookup failed',
+      route`/rest/api/3/mypermissions?projectKey=${projectKey}&permissions=ADMINISTER_PROJECTS,CREATE_ISSUES,ASSIGN_ISSUES`,
+    );
+
+    return {
+      administerProjects: Boolean(data.permissions?.ADMINISTER_PROJECTS?.havePermission),
+      createIssues: Boolean(data.permissions?.CREATE_ISSUES?.havePermission),
+      assignIssues: Boolean(data.permissions?.ASSIGN_ISSUES?.havePermission),
     };
   }
 
@@ -184,6 +208,14 @@ export class ForgeJiraAdapter implements JiraPort {
     };
   }
 
+  async reassignIssue(issueKey: string, assigneeAccountId: string): Promise<void> {
+    await this.requestJiraJson<unknown>(
+      'Jira issue reassignment failed',
+      route`/rest/api/3/issue/${issueKey}/assignee`,
+      { method: 'PUT', body: { accountId: assigneeAccountId } },
+    );
+  }
+
   async addIssueComment(
     issueKey: string,
     bodyText: string,
@@ -230,6 +262,51 @@ export class ForgeJiraAdapter implements JiraPort {
       commentTextIncludes(comment.body, needle),
     );
   }
+
+  async searchIssues(jql: string, limit = 25): Promise<JiraIndexedIssue[]> {
+    const safeLimit = Math.floor(Math.max(1, Math.min(50, limit)));
+    const data = await this.requestJiraJson<{
+      issues?: Array<{
+        key: string;
+        fields?: {
+          summary?: string;
+          description?: unknown;
+          updated?: string;
+          reporter?: { displayName?: string };
+          comment?: { comments?: Array<{ body?: unknown }> };
+        };
+      }>;
+    }>(
+      'Jira issue search failed',
+      route`/rest/api/3/search/jql?jql=${jql}&maxResults=${safeLimit}&fields=summary,description,comment,reporter,updated`,
+    );
+
+    return (data.issues ?? []).map((issue) => ({
+      key: issue.key,
+      summary: issue.fields?.summary ?? issue.key,
+      descriptionText: extractAdfText(issue.fields?.description),
+      commentsText: (issue.fields?.comment?.comments ?? [])
+        .map((c) => extractAdfText(c.body))
+        .filter(Boolean)
+        .join('\n'),
+      reporterName: issue.fields?.reporter?.displayName ?? null,
+      updatedAt: issue.fields?.updated ?? null,
+    }));
+  }
+}
+
+function extractAdfText(node: unknown): string {
+  if (typeof node === 'string') return node;
+  if (!node || typeof node !== 'object') return '';
+  if (Array.isArray(node)) return node.map(extractAdfText).filter(Boolean).join(' ');
+  const obj = node as Record<string, unknown>;
+  const parts: string[] = [];
+  if (typeof obj.text === 'string') parts.push(obj.text);
+  if (Array.isArray(obj.content)) {
+    const child = extractAdfText(obj.content);
+    if (child) parts.push(child);
+  }
+  return parts.join(' ');
 }
 
 function commentTextIncludes(

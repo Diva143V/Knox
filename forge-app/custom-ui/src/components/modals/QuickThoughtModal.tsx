@@ -3,12 +3,14 @@ import {
   FileCode2,
   GitCommit,
   HelpCircle,
+  Lock,
   MessageSquare,
   Plus,
   Sparkles,
   X,
 } from 'lucide-react';
 import type {
+  CapabilitySet,
   DecisionKind,
   DecisionSignificance,
   KnoxDecision,
@@ -27,6 +29,8 @@ export interface QuickThoughtModalProps {
   isOpen: boolean;
   projectKey: string;
   bridge: KnoxUiPort;
+  initialSummary?: string;
+  capabilities?: CapabilitySet;
   onClose: () => void;
   onSaved: (decision: KnoxDecision) => void;
   onToast?: (message: string, variant?: ToastVariant) => void;
@@ -118,12 +122,15 @@ export const QuickThoughtModal: React.FC<QuickThoughtModalProps> = ({
   isOpen,
   projectKey,
   bridge,
+  initialSummary,
+  capabilities,
   onClose,
   onSaved,
   onToast,
 }) => {
+  const canMutate = capabilities?.canMutateDecisions ?? true;
   const [category, setCategory] = useState<ThoughtCategory>('doubt');
-  const [summary, setSummary] = useState('');
+  const [summary, setSummary] = useState(initialSummary ?? '');
   const [contextSummary, setContextSummary] = useState('');
   const [filesInput, setFilesInput] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -131,6 +138,9 @@ export const QuickThoughtModal: React.FC<QuickThoughtModalProps> = ({
 
   useEffect(() => {
     if (isOpen) {
+      if (initialSummary) {
+        setSummary(initialSummary);
+      }
       const t = setTimeout(() => textareaRef.current?.focus(), 40);
       return () => clearTimeout(t);
     }
@@ -139,13 +149,13 @@ export const QuickThoughtModal: React.FC<QuickThoughtModalProps> = ({
     setContextSummary('');
     setFilesInput('');
     return undefined;
-  }, [isOpen]);
+  }, [isOpen, initialSummary]);
 
   if (!isOpen) return null;
 
   const handleSubmit = async (e?: React.FormEvent) => {
     e?.preventDefault();
-    if (!summary.trim()) return;
+    if (!canMutate || !summary.trim()) return;
     setIsSubmitting(true);
     try {
       const created = await submitQuickThought(bridge, {
@@ -206,6 +216,12 @@ export const QuickThoughtModal: React.FC<QuickThoughtModalProps> = ({
         </div>
 
         <div className="space-y-4 p-5 text-xs">
+          {!canMutate && (
+            <div className="flex items-center gap-2 rounded-md border border-[#d9a441]/40 bg-[rgba(217,164,65,0.12)] px-3 py-2 text-[11px] text-[#e3b341]">
+              <Lock className="size-3.5 shrink-0" aria-hidden />
+              <span>Read-only ({capabilities?.role ?? 'viewer'}): recording thoughts or doubts is disabled.</span>
+            </div>
+          )}
           <div className="grid grid-cols-2 gap-2">
             {CATEGORIES.map((cat) => {
               const Icon = cat.Icon;
@@ -286,8 +302,8 @@ export const QuickThoughtModal: React.FC<QuickThoughtModalProps> = ({
             </button>
             <button
               type="submit"
-              disabled={isSubmitting || !summary.trim()}
-              className="cursor-pointer rounded bg-[var(--primary)] px-3.5 py-1.5 font-medium text-[var(--primary-foreground)] hover:bg-[var(--primary-hover)] disabled:opacity-50"
+              disabled={isSubmitting || !summary.trim() || !canMutate}
+              className="cursor-pointer rounded bg-[var(--primary)] px-3.5 py-1.5 font-medium text-[var(--primary-foreground)] hover:bg-[var(--primary-hover)] disabled:cursor-not-allowed disabled:opacity-50"
             >
               {isSubmitting ? 'Recording…' : 'Record'}
             </button>

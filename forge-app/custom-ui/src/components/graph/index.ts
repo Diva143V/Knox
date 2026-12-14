@@ -6,6 +6,10 @@ export { ProjectRootNode, type ProjectRootNodeData } from './ProjectRootNode';
 export { CircleNode, type CircleNodeData } from './CircleNode';
 export { CausalEdge } from './CausalEdge';
 export { GraphToolbars, type GraphToolbarsProps } from './GraphToolbars';
+export {
+  GraphPhysicsControls,
+  type GraphPhysicsControlsProps,
+} from './GraphPhysicsControls';
 export { GraphLegend, type GraphLegendProps } from './GraphLegend';
 export { GraphMiniMap } from './GraphMiniMap';
 export {

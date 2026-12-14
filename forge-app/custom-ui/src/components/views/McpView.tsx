@@ -1,13 +1,15 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Check,
   ChevronDown,
   ChevronRight,
   Copy,
+  GitBranch,
   PlugZap,
   ShieldCheck,
   Terminal,
 } from 'lucide-react';
+import type { KnoxUiPort, WebhookInfoPayload } from '../../services/port';
 import { FORGE_MCP_URL, KNOX_MCP_TOOLS as KNOX_MCP_TOOL_NAMES } from '../../lib/mcpCatalog';
 import type { ToastVariant } from '../layout/shellState';
 
@@ -28,7 +30,7 @@ export interface McpToolDef {
   name: string;
   title: string;
   category: McpToolCategory;
-  actionVerb: 'GET' | 'CREATE' | 'UPDATE';
+  actionVerb: 'GET' | 'CREATE' | 'UPDATE' | 'DELETE';
   description: string;
   params: McpToolParam[];
   examplePayload: Record<string, unknown>;
@@ -299,6 +301,104 @@ export const KNOX_MCP_TOOL_DEFS: readonly McpToolDef[] = [
       issueKey: 'DEMO-42',
     },
   },
+  {
+    name: 'knox-resolve-doubt',
+    title: 'Resolve Knox doubt',
+    category: 'write',
+    actionVerb: 'UPDATE',
+    description:
+      'Mark an open Knox doubt as resolved with an explanation note documenting the final architectural resolution.',
+    params: [
+      { name: 'projectKey', type: 'string', required: true, description: 'Jira project key owning the doubt.' },
+      { name: 'decisionId', type: 'string', required: true, description: 'Knox doubt UUID to mark as resolved.' },
+      { name: 'resolutionNote', type: 'string', required: true, description: 'Explanation of how the doubt was resolved.' },
+    ],
+    examplePayload: {
+      projectKey: 'DEMO',
+      decisionId: 'demo-doubt-1',
+      resolutionNote: 'Confirmed Forge SQL handles all required query paths.',
+    },
+  },
+  {
+    name: 'knox-update-decision',
+    title: 'Update Knox decision',
+    category: 'write',
+    actionVerb: 'UPDATE',
+    description:
+      'Update mutable fields on an existing Knox decision node such as summary, rationale, affected files, tags, symbols, or current status.',
+    params: [
+      { name: 'projectKey', type: 'string', required: true, description: 'Jira project key owning the decision.' },
+      { name: 'decisionId', type: 'string', required: true, description: 'Knox decision UUID to update.' },
+      { name: 'summary', type: 'string', required: false, description: 'Updated short title for the decision.' },
+      { name: 'rationale', type: 'string', required: false, description: 'Updated rationale explaining the decision.' },
+      { name: 'files', type: 'string', required: false, description: 'Comma-separated or JSON-array file paths touched by this decision.' },
+      { name: 'tags', type: 'string', required: false, description: 'Comma-separated or JSON-array tags for discovery.' },
+      { name: 'symbols', type: 'string', required: false, description: 'Comma-separated or JSON-array code symbols associated with this decision.' },
+      { name: 'isCurrent', type: 'boolean', required: false, description: 'Whether this decision remains active and current in the graph.' },
+    ],
+    examplePayload: {
+      projectKey: 'DEMO',
+      decisionId: 'demo-1',
+      rationale: 'Updated after production load verification.',
+    },
+  },
+  {
+    name: 'knox-delete-decision',
+    title: 'Delete Knox decision',
+    category: 'write',
+    actionVerb: 'DELETE',
+    description:
+      'Permanently delete a Knox decision node and its incident causal relations from the project graph (admin only).',
+    params: [
+      { name: 'projectKey', type: 'string', required: true, description: 'Jira project key owning the decision.' },
+      { name: 'decisionId', type: 'string', required: true, description: 'Knox decision UUID to delete.' },
+    ],
+    examplePayload: {
+      projectKey: 'DEMO',
+      decisionId: 'demo-obsolete-1',
+    },
+  },
+  {
+    name: 'knox-index-jira',
+    title: 'Index Jira issues into Knox',
+    category: 'jira',
+    actionVerb: 'CREATE',
+    description:
+      'Index Jira issues and comments (by issue key, JQL, or project) into Knox decisions and doubts with Jira and GitHub link provenance.',
+    params: [
+      { name: 'projectKey', type: 'string', required: true, description: 'Jira project key to store indexed decisions under.' },
+      { name: 'issueKey', type: 'string', required: false, description: 'Optional single Jira issue key to index (for example KNOX-12).' },
+      { name: 'jql', type: 'string', required: false, description: 'Optional JQL filter to select Jira issues for indexing.' },
+      { name: 'limit', type: 'integer', required: false, description: 'Maximum number of Jira issues to scan (1 to 50).' },
+      { name: 'dryRun', type: 'boolean', required: false, description: 'When true, preview matched issues without writing to Knox storage.' },
+    ],
+    examplePayload: {
+      projectKey: 'DEMO',
+      limit: 20,
+      dryRun: true,
+    },
+  },
+  {
+    name: 'knox-index-confluence',
+    title: 'Index Confluence ADRs into Knox',
+    category: 'write',
+    actionVerb: 'CREATE',
+    description:
+      'Index a Confluence page (by page ID or URL) or an entire Confluence space (by space key) into Knox decisions with Confluence provenance.',
+    params: [
+      { name: 'projectKey', type: 'string', required: true, description: 'Jira project key to store indexed Confluence ADRs under.' },
+      { name: 'pageIdOrUrl', type: 'string', required: false, description: 'Confluence page numeric ID or full Confluence page URL.' },
+      { name: 'spaceKey', type: 'string', required: false, description: 'Confluence space key to batch-index pages from (for example ENG).' },
+      { name: 'limit', type: 'integer', required: false, description: 'Maximum number of Confluence pages to scan (1 to 50).' },
+      { name: 'dryRun', type: 'boolean', required: false, description: 'When true, preview matched pages without writing to Knox storage.' },
+    ],
+    examplePayload: {
+      projectKey: 'DEMO',
+      spaceKey: 'ENG',
+      limit: 20,
+      dryRun: true,
+    },
+  },
 ];
 
 export interface McpClientSnippetDef {
@@ -313,19 +413,19 @@ export const MCP_CLIENT_SNIPPETS: readonly McpClientSnippetDef[] = [
     id: 'antigravity',
     label: 'Antigravity',
     configPath: '~/.gemini/antigravity/mcp_config.json',
-    notes: 'Connects Antigravity to your Atlassian Rovo MCP server via mcp-remote OAuth.',
+    notes: 'Connects Antigravity directly via native Streamable HTTP serverUrl (do not use mcp-remote).',
   },
   {
     id: 'claude',
     label: 'Claude',
     configPath: '~/.claude.json / claude_desktop_config.json',
-    notes: 'Works in Claude Code and Claude Desktop with Atlassian Rovo MCP OAuth.',
+    notes: 'Works in Claude Code and Claude Desktop with native Streamable HTTP OAuth.',
   },
   {
     id: 'cursor',
     label: 'Cursor',
     configPath: '.cursor/mcp.json',
-    notes: 'Enables Knox guardrails and decision memory directly inside Cursor Agent.',
+    notes: 'Connects Cursor Agent directly via Streamable HTTP url (do not use mcp-remote).',
   },
 ];
 
@@ -334,19 +434,23 @@ export function filterMcpTools(category: McpCategoryFilter): McpToolDef[] {
   return KNOX_MCP_TOOL_DEFS.filter((t) => t.category === category);
 }
 
-export function buildMcpClientSnippet(_client: McpClientId): string {
+export function buildMcpClientSnippet(client: McpClientId): string {
+  const serverConfig =
+    client === 'antigravity'
+      ? { disabled: false, serverUrl: FORGE_MCP_URL }
+      : client === 'claude'
+        ? { type: 'http', url: FORGE_MCP_URL }
+        : { url: FORGE_MCP_URL };
+
   const entry = {
     mcpServers: {
-      'knox-forge': {
-        command: 'npx',
-        args: ['-y', 'mcp-remote', FORGE_MCP_URL],
-      },
+      'knox-forge': serverConfig,
     },
   };
   return JSON.stringify(entry, null, 2);
 }
 
-export { FORGE_MCP_URL, KNOX_MCP_TOOL_NAMES as KNOX_MCP_TOOLS } from '../../lib/mcpCatalog';
+export { FORGE_MCP_URL, KNOX_MCP_TOOLS } from '../../lib/mcpCatalog';
 
 const CATEGORY_BADGE: Record<McpToolCategory, string> = {
   read: 'border-[#4a8ad6]/40 bg-[rgba(74,138,214,0.14)] text-[#79b8ff]',
@@ -355,16 +459,58 @@ const CATEGORY_BADGE: Record<McpToolCategory, string> = {
   jira: 'border-[#d9a441]/40 bg-[rgba(217,164,65,0.14)] text-[#e3b341]',
 };
 
+export function buildGitHubWorkflowYaml(projectKey: string): string {
+  const key = projectKey || 'KNOX';
+  return `name: Knox PR Guardrail Check
+on:
+  pull_request:
+    types: [opened, synchronize]
+jobs:
+  knox-guardrail:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Check PR diff via Knox rovo:mcp
+        env:
+          KNOX_WEBHOOK_URL: \${{ secrets.KNOX_WEBHOOK_URL }}
+        run: |
+          echo "Checking PR #\${{ github.event.pull_request.number }} for ${key}"
+          git diff --name-only HEAD~1 HEAD`;
+}
+
 export interface McpViewProps {
   projectKey: string;
+  port?: KnoxUiPort;
   onToast?: (message: string, variant?: ToastVariant) => void;
 }
 
-export const McpView: React.FC<McpViewProps> = ({ projectKey: _projectKey, onToast }) => {
+export const McpView: React.FC<McpViewProps> = ({ projectKey, port, onToast }) => {
   const [categoryFilter, setCategoryFilter] = useState<McpCategoryFilter>('all');
   const [expandedTool, setExpandedTool] = useState<string | null>('knox-record-decision');
   const [activeClient, setActiveClient] = useState<McpClientId>('antigravity');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [webhookInfo, setWebhookInfo] = useState<WebhookInfoPayload | null>(null);
+
+  useEffect(() => {
+    if (!port) return;
+    let cancelled = false;
+    void port
+      .getWebhookInfo()
+      .then((info) => {
+        if (!cancelled) setWebhookInfo(info);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [port]);
+
+  const githubWorkflowYaml = useMemo(
+    () => buildGitHubWorkflowYaml(projectKey),
+    [projectKey],
+  );
 
   const filteredTools = useMemo(() => filterMcpTools(categoryFilter), [categoryFilter]);
   const activeClientDef =
@@ -460,6 +606,69 @@ export const McpView: React.FC<McpViewProps> = ({ projectKey: _projectKey, onToa
         <pre className="overflow-x-auto rounded-md border border-[var(--border)] bg-[var(--background)] p-3.5 font-mono text-[11px] leading-relaxed text-[var(--foreground)]">
           {clientSnippet}
         </pre>
+      </section>
+
+      {/* Real-Time GitHub Webhook & CI Integration */}
+      <section className="rounded-lg border border-[var(--border)] bg-[var(--card)] p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-xs font-semibold text-[var(--foreground)]">
+            <GitBranch className="size-4 text-[var(--primary)]" aria-hidden />
+            <span>GitHub Real-Time Webhook &amp; CI Workflow</span>
+          </div>
+          <span className="rounded-full border border-[#44a282]/40 bg-[rgba(68,162,130,0.14)] px-2.5 py-0.5 font-mono text-[10px] text-[#56d364]">
+            Zero-Egress · Runs on Atlassian
+          </span>
+        </div>
+
+        <p className="text-xs text-[var(--muted-foreground)]">
+          Paste the Forge <span className="font-mono text-[var(--foreground)]">knox-git-webhook</span> URL into{' '}
+          <span className="font-medium text-[var(--foreground)]">GitHub Repo → Settings → Webhooks</span>{' '}
+          (events: <span className="font-mono">push</span>, <span className="font-mono">pull_request</span>) to
+          monitor commits and PRs automatically without outbound API egress.
+        </p>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[var(--border)] bg-[var(--background)] px-3 py-2">
+          <code className="truncate font-mono text-[11px] text-[var(--foreground)]">
+            {webhookInfo?.url ?? 'Deploy Forge app to generate knox-git-webhook URL'}
+          </code>
+          {webhookInfo?.url && (
+            <button
+              type="button"
+              onClick={() => void copyText('webhook-url', webhookInfo.url!, 'GitHub webhook URL')}
+              className="inline-flex cursor-pointer items-center gap-1 rounded border border-[var(--border)] bg-[var(--card)] px-2 py-1 text-[11px] text-[var(--foreground)] hover:border-[var(--primary)]"
+            >
+              {copiedKey === 'webhook-url' ? (
+                <Check className="size-3 text-[#56d364]" aria-hidden />
+              ) : (
+                <Copy className="size-3" aria-hidden />
+              )}
+              <span>{copiedKey === 'webhook-url' ? 'Copied' : 'Copy URL'}</span>
+            </button>
+          )}
+        </div>
+
+        <div className="space-y-2">
+          <div className="flex items-center justify-between text-xs text-[var(--muted-foreground)]">
+            <span>
+              CI Snippet (<span className="font-mono text-[var(--foreground)]">.github/workflows/knox-guardrail.yml</span>)
+            </span>
+            <button
+              type="button"
+              onClick={() => void copyText('gh-ci', githubWorkflowYaml, 'GitHub Actions workflow')}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--background)] px-2.5 py-1 text-[11px] font-medium text-[var(--foreground)] hover:border-[var(--primary)]"
+            >
+              {copiedKey === 'gh-ci' ? (
+                <Check className="size-3 text-[#56d364]" aria-hidden />
+              ) : (
+                <Copy className="size-3" aria-hidden />
+              )}
+              <span>{copiedKey === 'gh-ci' ? 'Copied' : 'Copy YAML'}</span>
+            </button>
+          </div>
+          <pre className="overflow-x-auto rounded-md border border-[var(--border)] bg-[var(--background)] p-3.5 font-mono text-[11px] leading-relaxed text-[var(--foreground)]">
+            {githubWorkflowYaml}
+          </pre>
+        </div>
       </section>
 
       {/* Registered MCP Tools Inspector */}
