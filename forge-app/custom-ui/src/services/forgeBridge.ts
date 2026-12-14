@@ -1,6 +1,7 @@
 import { invoke, view } from '@forge/bridge';
 import type {
   AskResult,
+  CapabilitySet,
   CreatedJiraIssue,
   DecisionFilter,
   GuardrailCheckResult,
@@ -14,7 +15,14 @@ import type {
   TraceResult,
   UpdateDecisionInput,
 } from '../../../src/domain/types';
-import type { IngestPreviewPayload, KnoxUiPort, ProjectGraphPayload } from './port';
+import type {
+  CheckDiffInput,
+  CheckDiffResult,
+  IngestPreviewPayload,
+  KnoxUiPort,
+  ProjectGraphPayload,
+  WebhookInfoPayload,
+} from './port';
 
 async function callResolver<T>(
   name: string,
@@ -129,5 +137,21 @@ export class ForgeBridgeAdapter implements KnoxUiPort {
   }
   importBundle(projectKey: string, bundle: Record<string, unknown>) {
     return callResolver<{ importedDecisions: number }>('importBundle', { projectKey, bundle });
+  }
+  getCurrentCapabilities(projectKey: string) {
+    return callResolver<CapabilitySet>('getCurrentCapabilities', { projectKey });
+  }
+  reassignIssue(projectKey: string, issueKey: string, assigneeAccountId: string) {
+    return callResolver<{ ok: true }>('reassignIssue', {
+      projectKey,
+      issueKey,
+      assigneeAccountId,
+    });
+  }
+  checkDiff(input: CheckDiffInput) {
+    return callResolver<CheckDiffResult>('checkDiff', { ...input });
+  }
+  getWebhookInfo() {
+    return callResolver<WebhookInfoPayload>('getWebhookInfo', {});
   }
 }

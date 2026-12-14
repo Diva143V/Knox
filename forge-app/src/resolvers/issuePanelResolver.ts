@@ -121,6 +121,13 @@ export function createIssuePanelHandlers(deps: IssuePanelDeps) {
         supersedesId,
       });
     },
+
+    reassignIssue: async (payload: ResolverPayload): Promise<{ ok: true }> => {
+      const issueKey = requireString(payload.issueKey, 'issueKey');
+      const assigneeAccountId = requireString(payload.assigneeAccountId, 'assigneeAccountId');
+      await deps.jira.reassignIssue(issueKey, assigneeAccountId);
+      return { ok: true };
+    },
   };
 }
 

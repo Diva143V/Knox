@@ -1,3 +1,4 @@
+import { webTrigger } from '@forge/api';
 import Resolver from '@forge/resolver';
 import {
   optionalString,
@@ -9,6 +10,11 @@ import {
 import { ForgeConfluenceAdapter } from '../adapters/forgeConfluenceAdapter';
 import { ForgeJiraAdapter } from '../adapters/forgeJiraAdapter';
 import { ForgeSqlStorageAdapter } from '../adapters/forgeSqlStorage';
+import {
+  assertCapability,
+  type CapabilityKey,
+  resolveCapabilities,
+} from '../domain/authPolicy';
 import { DecisionEngine, type SeedDemoResult } from '../domain/decisionEngine';
 import {
   type FrameworkPackName,
@@ -41,12 +47,44 @@ export interface ProjectPageDeps {
 }
 
 type ResolverPayload = Record<string, unknown>;
+export type ResolverContext = { accountId?: string };
 
 export function createProjectPageHandlers(deps: ProjectPageDeps) {
   const guardrails = deps.guardrails ?? new GuardrailMatcher(deps.storage);
   const ingest = deps.ingest ?? new IngestEngine(deps.storage, deps.decisions);
 
+  async function resolveProjectCapabilities(
+    projectKey: string,
+    accountId: string | null,
+  ) {
+    const [permissions, roster] = await Promise.all([
+      deps.jira.getMyPermissions(projectKey),
+      deps.storage.listRosterMembers(projectKey),
+    ]);
+    return resolveCapabilities({ accountId, permissions }, roster);
+  }
+
+  async function requireCapability(
+    projectKey: string,
+    required: CapabilityKey,
+    actionLabel: string,
+    context?: ResolverContext,
+  ): Promise<void> {
+    if (!context?.accountId) {
+      return;
+    }
+    const caps = await resolveProjectCapabilities(projectKey, context.accountId);
+    assertCapability(caps, required, actionLabel);
+  }
+
   return {
+    getCurrentCapabilities: async (
+      payload: ResolverPayload,
+      context?: ResolverContext,
+    ) => {
+      const projectKey = requireString(payload.projectKey, 'projectKey');
+      return resolveProjectCapabilities(projectKey, context?.accountId ?? null);
+    },
     listDecisions: async (payload: ResolverPayload): Promise<KnoxDecision[]> => {
       const projectKey = requireString(payload.projectKey, 'projectKey');
       return deps.decisions.listDecisions({ projectKey });
@@ -88,8 +126,12 @@ export function createProjectPageHandlers(deps: ProjectPageDeps) {
       return deps.jira.searchAssignableUsers(projectKey, query);
     },
 
-    addRosterMember: async (payload: ResolverPayload): Promise<RosterMember> => {
+    addRosterMember: async (
+      payload: ResolverPayload,
+      context?: ResolverContext,
+    ): Promise<RosterMember> => {
       const projectKey = requireString(payload.projectKey, 'projectKey');
+      await requireCapability(projectKey, 'canManageRoster', 'add roster member', context);
       const accountId = String(payload.accountId ?? '').trim();
       const displayName = String(payload.displayName ?? '').trim();
       const role = String(payload.role ?? '').trim() as RosterRole;
@@ -110,8 +152,12 @@ export function createProjectPageHandlers(deps: ProjectPageDeps) {
       });
     },
 
-    removeRosterMember: async (payload: ResolverPayload): Promise<{ ok: true }> => {
+    removeRosterMember: async (
+      payload: ResolverPayload,
+      context?: ResolverContext,
+    ): Promise<{ ok: true }> => {
       const projectKey = requireString(payload.projectKey, 'projectKey');
+      await requireCapability(projectKey, 'canManageRoster', 'remove roster member', context);
       const accountId = requireString(payload.accountId, 'accountId');
       await deps.roster.removeMember(projectKey, accountId);
       return { ok: true };
@@ -127,8 +173,10 @@ export function createProjectPageHandlers(deps: ProjectPageDeps) {
 
     createTicketFromDecision: async (
       payload: ResolverPayload,
+      context?: ResolverContext,
     ): Promise<CreatedJiraIssue> => {
       const projectKey = requireString(payload.projectKey, 'projectKey');
+      await requireCapability(projectKey, 'canCreateTicket', 'create Jira ticket', context);
       const decisionId = requireString(payload.decisionId, 'decisionId');
       const { created } = await createAndLinkTicket(
         { decisions: deps.decisions, roster: deps.roster },
@@ -142,6 +190,18 @@ export function createProjectPageHandlers(deps: ProjectPageDeps) {
         },
       );
       return created;
+    },
+
+    reassignIssue: async (
+      payload: ResolverPayload,
+      context?: ResolverContext,
+    ): Promise<{ ok: true }> => {
+      const projectKey = requireString(payload.projectKey, 'projectKey');
+      await requireCapability(projectKey, 'canCreateTicket', 'reassign Jira issue', context);
+      const issueKey = requireString(payload.issueKey, 'issueKey');
+      const assigneeAccountId = requireString(payload.assigneeAccountId, 'assigneeAccountId');
+      await deps.jira.reassignIssue(issueKey, assigneeAccountId);
+      return { ok: true };
     },
 
     getProjectIssueTypes: async (
@@ -189,8 +249,9 @@ export function createProjectPageHandlers(deps: ProjectPageDeps) {
       return deps.storage.getStatusReport(projectKey);
     },
 
-    recordDecision: async (payload: ResolverPayload) => {
+    recordDecision: async (payload: ResolverPayload, context?: ResolverContext) => {
       const projectKey = requireString(payload.projectKey, 'projectKey');
+      await requireCapability(projectKey, 'canMutateDecisions', 'record decision', context);
       return deps.decisions.recordDecision({
         projectKey,
         actor: optionalString(payload.actor) ?? 'forge-ui',
@@ -204,14 +265,21 @@ export function createProjectPageHandlers(deps: ProjectPageDeps) {
         symbols: parseCsvOrJsonArray(payload.symbols),
         contextSummary: optionalString(payload.contextSummary) ?? null,
         significance: payload.significance === 'minor' ? 'minor' : 'major',
+        commitSha: optionalString(payload.commitSha) ?? null,
+        repositorySlug: optionalString(payload.repositorySlug) ?? null,
+        prNumber:
+          typeof payload.prNumber === 'number' && Number.isFinite(payload.prNumber)
+            ? payload.prNumber
+            : null,
         supersedesId: optionalString(payload.supersedesId) ?? null,
         relatedToId: optionalString(payload.relatedToId) ?? null,
         relationType: parseRelationType(payload.relationType),
       });
     },
 
-    updateDecision: async (payload: ResolverPayload) => {
+    updateDecision: async (payload: ResolverPayload, context?: ResolverContext) => {
       const projectKey = requireString(payload.projectKey, 'projectKey');
+      await requireCapability(projectKey, 'canMutateDecisions', 'update decision', context);
       const id = requireString(payload.id, 'id');
       return deps.decisions.updateDecision({
         projectKey,
@@ -250,25 +318,38 @@ export function createProjectPageHandlers(deps: ProjectPageDeps) {
           payload.resolutionNote === null
             ? null
             : optionalString(payload.resolutionNote),
+        repositorySlug:
+          payload.repositorySlug === null
+            ? null
+            : optionalString(payload.repositorySlug),
+        prNumber:
+          payload.prNumber === null
+            ? null
+            : typeof payload.prNumber === 'number' && Number.isFinite(payload.prNumber)
+              ? payload.prNumber
+              : undefined,
       });
     },
 
-    resolveDoubt: async (payload: ResolverPayload) => {
+    resolveDoubt: async (payload: ResolverPayload, context?: ResolverContext) => {
       const projectKey = requireString(payload.projectKey, 'projectKey');
+      await requireCapability(projectKey, 'canMutateDecisions', 'resolve doubt', context);
       const decisionId = requireString(payload.decisionId, 'decisionId');
       const resolutionNote = requireString(payload.resolutionNote, 'resolutionNote');
       return deps.decisions.resolveDoubt(projectKey, decisionId, resolutionNote);
     },
 
-    deleteDecision: async (payload: ResolverPayload) => {
+    deleteDecision: async (payload: ResolverPayload, context?: ResolverContext) => {
       const projectKey = requireString(payload.projectKey, 'projectKey');
+      await requireCapability(projectKey, 'canDeleteDecision', 'delete decision', context);
       const id = requireString(payload.id, 'id');
       await deps.decisions.deleteDecision(projectKey, id);
       return { ok: true as const };
     },
 
-    waiveGuardrail: async (payload: ResolverPayload) => {
+    waiveGuardrail: async (payload: ResolverPayload, context?: ResolverContext) => {
       const projectKey = requireString(payload.projectKey, 'projectKey');
+      await requireCapability(projectKey, 'canWaiveGuardrail', 'waive guardrail', context);
       const decisionId = requireString(payload.decisionId, 'decisionId');
       const waivedBy = optionalString(payload.waivedBy) ?? 'forge-ui';
       const waiveReason = requireString(payload.waiveReason, 'waiveReason');
@@ -305,6 +386,53 @@ export function createProjectPageHandlers(deps: ProjectPageDeps) {
       );
     },
 
+    checkDiff: async (payload: ResolverPayload) => {
+      const projectKey = requireString(payload.projectKey, 'projectKey');
+      const diff = typeof payload.diff === 'string' ? payload.diff : '';
+      const explicitFiles = parseCsvOrJsonArray(payload.files) ?? [];
+      const commitSha = optionalString(payload.commitSha);
+      const issueKey = optionalString(payload.issueKey);
+      const repositorySlug = optionalString(payload.repositorySlug) ?? null;
+      const prNumber =
+        typeof payload.prNumber === 'number' && Number.isFinite(payload.prNumber)
+          ? payload.prNumber
+          : null;
+
+      if (diff.trim()) {
+        const result = await guardrails.checkDiff(projectKey, diff, commitSha, issueKey);
+        return {
+          ...result,
+          repositorySlug,
+          prNumber,
+        };
+      }
+
+      const result = await guardrails.checkFiles(
+        projectKey,
+        explicitFiles,
+        undefined,
+        issueKey,
+      );
+      return {
+        ...result,
+        parsedFiles: explicitFiles,
+        commitSha: commitSha ?? null,
+        repositorySlug,
+        prNumber,
+      };
+    },
+
+    getWebhookInfo: async (
+      _payload: ResolverPayload,
+    ): Promise<{ url: string | null; configured: boolean }> => {
+      try {
+        const url = await webTrigger.getUrl('knox-git-webhook');
+        return { url: url || null, configured: Boolean(url) };
+      } catch {
+        return { url: null, configured: false };
+      }
+    },
+
     previewIngest: async (payload: ResolverPayload) => {
       const projectKey = requireString(payload.projectKey, 'projectKey');
       const raw = requireString(payload.raw, 'raw');
@@ -317,8 +445,9 @@ export function createProjectPageHandlers(deps: ProjectPageDeps) {
       );
     },
 
-    commitIngest: async (payload: ResolverPayload) => {
+    commitIngest: async (payload: ResolverPayload, context?: ResolverContext) => {
       const projectKey = requireString(payload.projectKey, 'projectKey');
+      await requireCapability(projectKey, 'canMutateDecisions', 'commit ingest', context);
       const raw = requireString(payload.raw, 'raw');
       const toolHint = (optionalString(payload.toolHint) ?? 'auto') as IngestToolName;
       return ingest.commitIngest(
@@ -334,8 +463,9 @@ export function createProjectPageHandlers(deps: ProjectPageDeps) {
       return exportProjectBundle(projectKey, deps.storage);
     },
 
-    importBundle: async (payload: ResolverPayload) => {
+    importBundle: async (payload: ResolverPayload, context?: ResolverContext) => {
       const projectKey = requireString(payload.projectKey, 'projectKey');
+      await requireCapability(projectKey, 'canMutateDecisions', 'import bundle', context);
       const bundle = payload.bundle as Record<string, unknown>;
       return importProjectBundle(projectKey, bundle, deps.storage, deps.decisions);
     },
@@ -351,7 +481,11 @@ export function createProjectPageResolver(deps: ProjectPageDeps) {
   for (const [name, fn] of Object.entries(handlers) as Array<
     [keyof ProjectPageHandlers, ProjectPageHandlers[keyof ProjectPageHandlers]]
   >) {
-    resolver.define(name, async (req: { payload: ResolverPayload }) => fn(req.payload));
+    resolver.define(
+      name,
+      async (req: { payload: ResolverPayload; context?: ResolverContext }) =>
+        fn(req.payload, req.context),
+    );
   }
 
   return resolver.getDefinitions();

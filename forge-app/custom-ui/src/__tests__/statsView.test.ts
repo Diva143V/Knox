@@ -77,6 +77,9 @@ const sampleStatus: StatusReport = {
     { file: 'src/storage.ts', count: 2 },
     { file: 'src/auth.ts', count: 2 },
   ],
+  knowledgeGaps: [],
+  guardrailHealth: { active: 1, waived: 0, total: 1 },
+  ownershipCoverage: { unownedFiles: [], ownerCount: 2 },
 };
 
 describe('StatsView', () => {

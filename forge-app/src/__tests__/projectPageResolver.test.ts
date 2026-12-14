@@ -156,4 +156,126 @@ describe('projectPageResolver handlers', () => {
       relations.some((rel) => rel.relationType === 'resolves' && rel.targetId === doubt.id),
     ).toBe(true);
   });
+
+  it('resolves getCurrentCapabilities and enforces RBAC on mutations when context.accountId is provided', async () => {
+    const { jira, roster, handlers } = createTestHandlers();
+    jira.permissions = {
+      administerProjects: false,
+      createIssues: false,
+      assignIssues: false,
+    };
+
+    await roster.addMember({
+      projectKey: 'DEMO',
+      accountId: 'acc-owner',
+      displayName: 'Guardrail Owner',
+      role: 'guardrail_owner',
+      ownedPaths: ['src/*'],
+    });
+
+    // Viewer (not in roster, no Jira admin)
+    const viewerCaps = await handlers.getCurrentCapabilities(
+      { projectKey: 'DEMO' },
+      { accountId: 'acc-viewer' },
+    );
+    expect(viewerCaps.role).toBe('viewer');
+    expect(viewerCaps.canMutateDecisions).toBe(false);
+
+    await expect(
+      handlers.recordDecision(
+        {
+          projectKey: 'DEMO',
+          kind: 'decide',
+          summary: 'Should fail for viewer',
+        },
+        { accountId: 'acc-viewer' },
+      ),
+    ).rejects.toThrow(/Forbidden/);
+
+    // Guardrail owner can mutate decisions and waive guardrails, but cannot manage roster or delete
+    const ownerCaps = await handlers.getCurrentCapabilities(
+      { projectKey: 'DEMO' },
+      { accountId: 'acc-owner' },
+    );
+    expect(ownerCaps.role).toBe('guardrail_owner');
+    expect(ownerCaps.canWaiveGuardrail).toBe(true);
+    expect(ownerCaps.canManageRoster).toBe(false);
+
+    const created = await handlers.recordDecision(
+      {
+        projectKey: 'DEMO',
+        kind: 'guardrail',
+        summary: 'Allowed for guardrail_owner',
+        files: ['src/index.ts'],
+      },
+      { accountId: 'acc-owner' },
+    );
+    expect(created.summary).toBe('Allowed for guardrail_owner');
+
+    await expect(
+      handlers.addRosterMember(
+        {
+          projectKey: 'DEMO',
+          accountId: 'acc-2',
+          displayName: 'Bob',
+          role: 'reviewer',
+          ownedPaths: [],
+        },
+        { accountId: 'acc-owner' },
+      ),
+    ).rejects.toThrow(/Forbidden/);
+
+    await expect(
+      handlers.deleteDecision(
+        { projectKey: 'DEMO', id: created.id },
+        { accountId: 'acc-owner' },
+      ),
+    ).rejects.toThrow(/Forbidden/);
+  });
+
+  it('reassigns an issue, evaluates diffs via checkDiff, and returns safe getWebhookInfo fallback', async () => {
+    const { decisions, jira, handlers } = createTestHandlers();
+
+    await decisions.recordDecision({
+      projectKey: 'DEMO',
+      actor: 'architect',
+      kind: 'guardrail',
+      summary: 'Protect Forge SQL adapter',
+      files: ['src/adapters/forgeSqlStorage.ts'],
+    });
+
+    const reassigned = await handlers.reassignIssue({
+      projectKey: 'DEMO',
+      issueKey: 'DEMO-42',
+      assigneeAccountId: 'acc-9',
+    });
+    expect(reassigned).toEqual({ ok: true });
+    expect(jira.reassignedIssues).toEqual([
+      { issueKey: 'DEMO-42', assigneeAccountId: 'acc-9' },
+    ]);
+
+    const diff = [
+      'diff --git a/src/adapters/forgeSqlStorage.ts b/src/adapters/forgeSqlStorage.ts',
+      '--- a/src/adapters/forgeSqlStorage.ts',
+      '+++ b/src/adapters/forgeSqlStorage.ts',
+      '@@ -1 +1 @@',
+      '+// touched',
+    ].join('\n');
+
+    const diffResult = await handlers.checkDiff({
+      projectKey: 'DEMO',
+      diff,
+      commitSha: 'deadbeef',
+      repositorySlug: 'acme/knox',
+      prNumber: 12,
+    });
+    expect(diffResult.passed).toBe(false);
+    expect(diffResult.parsedFiles).toContain('src/adapters/forgeSqlStorage.ts');
+    expect(diffResult.commitSha).toBe('deadbeef');
+    expect(diffResult.repositorySlug).toBe('acme/knox');
+    expect(diffResult.prNumber).toBe(12);
+
+    const webhookInfo = await handlers.getWebhookInfo({});
+    expect(webhookInfo).toEqual({ url: null, configured: false });
+  });
 });

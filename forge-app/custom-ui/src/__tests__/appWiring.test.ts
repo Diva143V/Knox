@@ -7,8 +7,10 @@ vi.mock('@forge/bridge', () => ({
   view: { getContext: vi.fn() },
 }));
 
+import { invoke } from '@forge/bridge';
 import { App } from '../App';
 import { DemoBridgeAdapter } from '../services/demoBridge';
+import { ForgeBridgeAdapter } from '../services/forgeBridge';
 import type { ViewId } from '../components/layout/shellState';
 
 describe('App wiring (T-B10)', () => {
@@ -49,5 +51,65 @@ describe('App wiring (T-B10)', () => {
       React.createElement(App, { port, initialView: 'roster' }),
     );
     expect(rosterHtml).toContain('Create &amp; Assign');
+  });
+
+  it('exposes getCurrentCapabilities, reassignIssue, checkDiff, and getWebhookInfo on DemoBridgeAdapter and ForgeBridgeAdapter', async () => {
+    const demo = new DemoBridgeAdapter();
+    const caps = await demo.getCurrentCapabilities('DEMO');
+    expect(caps.canMutateDecisions).toBe(true);
+
+    const reassigned = await demo.reassignIssue('DEMO', 'DEMO-7', 'demo-user-1');
+    expect(reassigned).toEqual({ ok: true });
+
+    const diffCheck = await demo.checkDiff({
+      projectKey: 'DEMO',
+      diff: '+++ b/src/adapters/forgeJiraAdapter.ts\n+// change',
+      commitSha: 'abc123',
+      repositorySlug: 'acme/knox',
+      prNumber: 9,
+    });
+    expect(diffCheck.parsedFiles).toContain('src/adapters/forgeJiraAdapter.ts');
+    expect(diffCheck.passed).toBe(false);
+
+    const webhook = await demo.getWebhookInfo();
+    expect(webhook).toEqual({ url: null, configured: false });
+
+    const recorded = await demo.recordDecision({
+      projectKey: 'DEMO',
+      actor: 'dev',
+      kind: 'note',
+      summary: 'PR link test',
+      repositorySlug: 'acme/knox',
+      prNumber: 9,
+    });
+    expect(recorded.repositorySlug).toBe('acme/knox');
+    expect(recorded.prNumber).toBe(9);
+
+    const invokeMock = vi.mocked(invoke);
+    invokeMock.mockResolvedValueOnce({ role: 'viewer', canManageRoster: false, canWaiveGuardrail: false, canDeleteDecision: false, canMutateDecisions: false, canCreateTicket: false });
+    invokeMock.mockResolvedValueOnce({ ok: true });
+    invokeMock.mockResolvedValueOnce({ passed: true, findings: [], parsedFiles: [], commitSha: null, repositorySlug: null, prNumber: null });
+    invokeMock.mockResolvedValueOnce({ url: 'https://example.atlassian.net/x1/abc', configured: true });
+
+    const forge = new ForgeBridgeAdapter();
+    await forge.getCurrentCapabilities('KNOX');
+    expect(invokeMock).toHaveBeenCalledWith('getCurrentCapabilities', { projectKey: 'KNOX' });
+
+    await forge.reassignIssue('KNOX', 'KNOX-1', 'acc-1');
+    expect(invokeMock).toHaveBeenCalledWith('reassignIssue', {
+      projectKey: 'KNOX',
+      issueKey: 'KNOX-1',
+      assigneeAccountId: 'acc-1',
+    });
+
+    await forge.checkDiff({ projectKey: 'KNOX', diff: '+++ b/a.ts' });
+    expect(invokeMock).toHaveBeenCalledWith('checkDiff', {
+      projectKey: 'KNOX',
+      diff: '+++ b/a.ts',
+    });
+
+    const forgeWebhook = await forge.getWebhookInfo();
+    expect(invokeMock).toHaveBeenCalledWith('getWebhookInfo', {});
+    expect(forgeWebhook.configured).toBe(true);
   });
 });
