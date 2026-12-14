@@ -1,0 +1,118 @@
+/* ── Tailwind v4 Theme Tokens — Graphite Vault (Forge Custom UI, CSP-safe) ── */
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-popover: var(--popover);
+  --color-sidebar: var(--sidebar);
+  --color-border: var(--border);
+  --color-border-subtle: var(--border-subtle);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary-muted: var(--primary-muted);
+  --color-primary-hover: var(--primary-hover);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-danger: var(--danger);
+  --color-plan: var(--plan);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-focus-ring: var(--focus-ring);
+  --color-overlay: var(--overlay);
+  --color-surface: var(--surface);
+  --color-raised: var(--raised);
+  --color-rule: var(--rule);
+
+  --radius-sm: 3px;
+  --radius-md: 5px;
+  --radius-lg: 8px;
+  --radius-xl: 10px;
+  --radius-card: 6px;
+  --radius-control: 999px;
+
+  --shadow-sm: var(--shadow-sm-token);
+  --shadow-md: var(--shadow-md-token);
+
+  /* System font stacks only — zero external CDN fonts for strict Forge CSP */
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+    "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
+    "Liberation Mono", "Courier New", monospace;
+}
+
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  --background: #0d1117;
+  --sidebar: #131217;
+  --card: #161b22;
+  --popover: #1c1c1f;
+  --border: #30363d;
+  --border-subtle: #262b33;
+  --surface: #131217;
+  --raised: #1d222b;
+  --rule: #30363d;
+
+  --foreground: #e6edf3;
+  --muted: #21262d;
+  --muted-foreground: #8b949e;
+
+  --primary: #4a8ad6;
+  --primary-foreground: #ffffff;
+  --primary-hover: #3d78be;
+  --primary-muted: rgba(74, 138, 214, 0.16);
+  --focus-ring: rgba(74, 138, 214, 0.85);
+
+  --success: #44a282;
+  --warning: #d9a441;
+  --danger: #e5566f;
+  --plan: #4a8ad6;
+
+  --overlay: rgba(0, 0, 0, 0.65);
+  --shadow-sm-token: 0 0 0 transparent;
+  --shadow-md-token: 0 4px 16px rgba(0, 0, 0, 0.35);
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    background-color: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+  }
+
+  * {
+    border-color: var(--border);
+  }
+}
+
+.text-overline {
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  line-height: 1rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted-foreground);
+}
+
+/* Subtle dark scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--muted-foreground);
+}
