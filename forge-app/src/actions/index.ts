@@ -38,6 +38,7 @@ export interface ActionResponse {
 
 export interface KnoxActionDeps {
   storage: StoragePort;
+  /** Used to resolve accountId via /myself when Forge omits context on MCP calls. */
   jira?: JiraPort;
   decisions: DecisionEngine;
   guardrails: GuardrailMatcher;
@@ -46,8 +47,6 @@ export interface KnoxActionDeps {
   context: ContextEngine;
   ingest: IngestEngine;
   auth: AuthPolicy;
-  /** Used to resolve accountId via /myself when Forge omits context on MCP calls. */
-  jira?: JiraPort;
 }
 
 type RawActionEvent = Record<string, unknown> & {
@@ -713,7 +712,6 @@ const defaultDeps: KnoxActionDeps = {
   context: new ContextEngine(storage),
   ingest: new IngestEngine(storage, decisionsEngine),
   auth: new AuthPolicy(storage, defaultAccess),
-  jira: defaultJira,
 };
 
 const handlers = createKnoxActionHandlers(defaultDeps);

@@ -264,7 +264,7 @@ describe('issuePanelResolver handlers', () => {
         issueKey: 'DEMO-42',
         assigneeAccountId: 'acc-new-owner',
       },
-      { accountId: 'acc-1' },
+      TEST_CTX,
     );
     expect(res).toEqual({ ok: true });
     expect(jira.reassignedIssues).toEqual([
