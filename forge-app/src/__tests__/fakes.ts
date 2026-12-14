@@ -280,6 +280,17 @@ export class FakeJiraAdapter implements JiraPort {
     };
   }
 
+  public currentUser: JiraUserSummary = {
+    accountId: 'test-admin',
+    displayName: 'Test Admin',
+    avatarUrl: null,
+    active: true,
+  };
+
+  async getMyself(): Promise<JiraUserSummary> {
+    return { ...this.currentUser };
+  }
+
   async getProjectPermissions(
     projectKey: string,
   ): Promise<{ browse: boolean; administer: boolean }> {

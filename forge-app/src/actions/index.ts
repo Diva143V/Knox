@@ -13,7 +13,7 @@ import { IngestEngine } from '../domain/ingestEngine';
 import { createJiraProjectAccess } from '../domain/jiraProjectAccess';
 import { RosterEngine } from '../domain/rosterEngine';
 import { createAndLinkTicket } from '../domain/ticketLink';
-import type { ConfluencePort, StoragePort } from '../domain/types';
+import type { ConfluencePort, JiraPort, StoragePort } from '../domain/types';
 import {
   optionalString,
   parseContextView,
@@ -45,6 +45,8 @@ export interface KnoxActionDeps {
   context: ContextEngine;
   ingest: IngestEngine;
   auth: AuthPolicy;
+  /** Used to resolve accountId via /myself when Forge omits context on MCP calls. */
+  jira?: JiraPort;
 }
 
 type RawActionEvent = Record<string, unknown> & {
@@ -62,9 +64,53 @@ function unwrapPayload(event: unknown): Record<string, unknown> {
   return record;
 }
 
-function unwrapContext(event: unknown): ForgeActionContext {
+function readAccountId(value: unknown): string | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const record = value as Record<string, unknown>;
+  if (typeof record.accountId === 'string' && record.accountId.trim()) {
+    return record.accountId.trim();
+  }
+  const principal = record.principal;
+  if (principal && typeof principal === 'object') {
+    const id = (principal as { accountId?: unknown }).accountId;
+    if (typeof id === 'string' && id.trim()) return id.trim();
+  }
+  return undefined;
+}
+
+/**
+ * Forge Rovo/MCP may pass identity as:
+ * - second function arg `context` (Forge action signature)
+ * - `event.context.accountId`
+ * - `event.payload.context.accountId` (Rovo nested context)
+ */
+function unwrapContext(
+  event: unknown,
+  forgeContext?: unknown,
+): ForgeActionContext {
+  const fromForgeArg = readAccountId(forgeContext);
+  if (fromForgeArg) return { accountId: fromForgeArg };
+
   if (!event || typeof event !== 'object') return {};
-  const record = event as RawActionEvent & { context?: ForgeActionContext };
+  const record = event as RawActionEvent & {
+    context?: ForgeActionContext & { principal?: { accountId?: string } };
+  };
+
+  const topLevel = readAccountId(record.context);
+  if (topLevel) return { accountId: topLevel };
+
+  if (record.payload && typeof record.payload === 'object') {
+    const nested = readAccountId(
+      (record.payload as { context?: unknown }).context,
+    );
+    if (nested) return { accountId: nested };
+  }
+
+  // When the handler is invoked with the action inputs object directly,
+  // Rovo may embed context on that same object.
+  const embedded = readAccountId((record as { context?: unknown }).context);
+  if (embedded) return { accountId: embedded };
+
   return record.context ?? {};
 }
 
@@ -106,21 +152,36 @@ export function createKnoxActionHandlers(deps: KnoxActionDeps) {
     auth,
   } = deps;
 
+  async function resolveAccountId(context: ForgeActionContext): Promise<string> {
+    if (context.accountId?.trim()) {
+      return context.accountId.trim();
+    }
+    if (deps.jira) {
+      try {
+        const me = await deps.jira.getMyself();
+        if (me.accountId?.trim()) {
+          return me.accountId.trim();
+        }
+      } catch {
+        // Fall through to requireAccountId error.
+      }
+    }
+    return auth.requireAccountId(context.accountId);
+  }
+
   async function authorizeAction(
     projectKey: string,
     context: ForgeActionContext,
     capability: KnoxCapability,
   ): Promise<string> {
-    const accountId = auth.requireAccountId(context.accountId);
+    const accountId = await resolveAccountId(context);
     await auth.requireCapability(projectKey, accountId, capability);
     return accountId;
   }
 
-  async function knoxRecordDecision(
-    event: unknown,
-  ): Promise<ActionResponse> {
+  async function knoxRecordDecision(event: unknown, forgeContext?: unknown): Promise<ActionResponse> {
     const payload = unwrapPayload(event);
-    const context = unwrapContext(event);
+    const context = unwrapContext(event, forgeContext);
     const projectKey = requireString(payload.projectKey, 'projectKey');
     const actor = await authorizeAction(projectKey, context, 'mutateDecisions');
     const decision = await decisions.recordDecision({
@@ -149,9 +210,9 @@ export function createKnoxActionHandlers(deps: KnoxActionDeps) {
     ].filter(Boolean));
   }
 
-  async function knoxCheckGuardrails(event: unknown): Promise<ActionResponse> {
+  async function knoxCheckGuardrails(event: unknown, forgeContext?: unknown): Promise<ActionResponse> {
     const payload = unwrapPayload(event);
-    const context = unwrapContext(event);
+    const context = unwrapContext(event, forgeContext);
     const projectKey = requireString(payload.projectKey, 'projectKey');
     await authorizeAction(projectKey, context, 'read');
 
@@ -175,9 +236,9 @@ export function createKnoxActionHandlers(deps: KnoxActionDeps) {
     return formatMarkdown('Guardrail findings', formatGuardrailFindings(result.findings));
   }
 
-  async function knoxAsk(event: unknown): Promise<ActionResponse> {
+  async function knoxAsk(event: unknown, forgeContext?: unknown): Promise<ActionResponse> {
     const payload = unwrapPayload(event);
-    const context = unwrapContext(event);
+    const context = unwrapContext(event, forgeContext);
     const projectKey = requireString(payload.projectKey, 'projectKey');
     await authorizeAction(projectKey, context, 'read');
 
@@ -197,9 +258,9 @@ export function createKnoxActionHandlers(deps: KnoxActionDeps) {
     return formatMarkdown('Knox project memory', [answer.answer, '', '**Citations**', ...citationLines]);
   }
 
-  async function knoxTrace(event: unknown): Promise<ActionResponse> {
+  async function knoxTrace(event: unknown, forgeContext?: unknown): Promise<ActionResponse> {
     const payload = unwrapPayload(event);
-    const context = unwrapContext(event);
+    const context = unwrapContext(event, forgeContext);
     const projectKey = requireString(payload.projectKey, 'projectKey');
     await authorizeAction(projectKey, context, 'read');
 
@@ -233,11 +294,11 @@ export function createKnoxActionHandlers(deps: KnoxActionDeps) {
     ]);
   }
 
-  async function knoxAddRosterUser(event: unknown): Promise<ActionResponse> {
+  async function knoxAddRosterUser(event: unknown, forgeContext?: unknown): Promise<ActionResponse> {
     const payload = unwrapPayload(event);
-    const context = unwrapContext(event);
+    const context = unwrapContext(event, forgeContext);
     const projectKey = requireString(payload.projectKey, 'projectKey');
-    const accountId = auth.requireAccountId(context.accountId);
+    const accountId = await resolveAccountId(context);
     await auth.requireAddRosterMember(projectKey, accountId);
 
     const member = await roster.addMember({
@@ -259,9 +320,9 @@ export function createKnoxActionHandlers(deps: KnoxActionDeps) {
     ]);
   }
 
-  async function knoxCreateTicket(event: unknown): Promise<ActionResponse> {
+  async function knoxCreateTicket(event: unknown, forgeContext?: unknown): Promise<ActionResponse> {
     const payload = unwrapPayload(event);
-    const context = unwrapContext(event);
+    const context = unwrapContext(event, forgeContext);
     const projectKey = requireString(payload.projectKey, 'projectKey');
     const actor = await authorizeAction(projectKey, context, 'mutateDecisions');
     const decisionId = requireString(payload.decisionId, 'decisionId');
@@ -290,9 +351,9 @@ export function createKnoxActionHandlers(deps: KnoxActionDeps) {
     ].filter(Boolean));
   }
 
-  async function knoxImportConfluenceAdr(event: unknown): Promise<ActionResponse> {
+  async function knoxImportConfluenceAdr(event: unknown, forgeContext?: unknown): Promise<ActionResponse> {
     const payload = unwrapPayload(event);
-    const context = unwrapContext(event);
+    const context = unwrapContext(event, forgeContext);
     const projectKey = requireString(payload.projectKey, 'projectKey');
     const actor = await authorizeAction(projectKey, context, 'mutateDecisions');
     const imported = await decisions.importConfluenceAdr(
@@ -309,9 +370,9 @@ export function createKnoxActionHandlers(deps: KnoxActionDeps) {
     ]);
   }
 
-  async function knoxBegin(event: unknown): Promise<ActionResponse> {
+  async function knoxBegin(event: unknown, forgeContext?: unknown): Promise<ActionResponse> {
     const payload = unwrapPayload(event);
-    const actionContext = unwrapContext(event);
+    const actionContext = unwrapContext(event, forgeContext);
     const projectKey = requireString(payload.projectKey, 'projectKey');
     const actor = await authorizeAction(projectKey, actionContext, 'mutateDecisions');
     const result = await contextEngine.beginSession({
@@ -334,9 +395,9 @@ export function createKnoxActionHandlers(deps: KnoxActionDeps) {
     ].filter((line, idx, arr) => line !== '' || arr[idx - 1] !== ''));
   }
 
-  async function knoxContext(event: unknown): Promise<ActionResponse> {
+  async function knoxContext(event: unknown, forgeContext?: unknown): Promise<ActionResponse> {
     const payload = unwrapPayload(event);
-    const context = unwrapContext(event);
+    const context = unwrapContext(event, forgeContext);
     const projectKey = requireString(payload.projectKey, 'projectKey');
     await authorizeAction(projectKey, context, 'read');
     const view = parseContextView(payload.view);
@@ -387,9 +448,9 @@ export function createKnoxActionHandlers(deps: KnoxActionDeps) {
     ]);
   }
 
-  async function knoxHandoff(event: unknown): Promise<ActionResponse> {
+  async function knoxHandoff(event: unknown, forgeContext?: unknown): Promise<ActionResponse> {
     const payload = unwrapPayload(event);
-    const context = unwrapContext(event);
+    const context = unwrapContext(event, forgeContext);
     const projectKey = requireString(payload.projectKey, 'projectKey');
     await authorizeAction(projectKey, context, 'mutateDecisions');
     const result = await contextEngine.handoffSession(
@@ -411,9 +472,9 @@ export function createKnoxActionHandlers(deps: KnoxActionDeps) {
     ].filter((line, idx, arr) => line !== '' || arr[idx - 1] !== ''));
   }
 
-  async function knoxUpdate(event: unknown): Promise<ActionResponse> {
+  async function knoxUpdate(event: unknown, forgeContext?: unknown): Promise<ActionResponse> {
     const payload = unwrapPayload(event);
-    const actionContext = unwrapContext(event);
+    const actionContext = unwrapContext(event, forgeContext);
     const projectKey = requireString(payload.projectKey, 'projectKey');
     const raw = requireString(payload.raw, 'raw');
     const toolHint = parseIngestToolName(payload.toolHint);
@@ -450,9 +511,9 @@ export function createKnoxActionHandlers(deps: KnoxActionDeps) {
     ]);
   }
 
-  async function knoxCheckDiff(event: unknown): Promise<ActionResponse> {
+  async function knoxCheckDiff(event: unknown, forgeContext?: unknown): Promise<ActionResponse> {
     const payload = unwrapPayload(event);
-    const context = unwrapContext(event);
+    const context = unwrapContext(event, forgeContext);
     const projectKey = requireString(payload.projectKey, 'projectKey');
     await authorizeAction(projectKey, context, 'read');
     const diff = requireString(payload.diff, 'diff');
@@ -483,9 +544,9 @@ export function createKnoxActionHandlers(deps: KnoxActionDeps) {
     ]);
   }
 
-  async function knoxWaiveGuardrail(event: unknown): Promise<ActionResponse> {
+  async function knoxWaiveGuardrail(event: unknown, forgeContext?: unknown): Promise<ActionResponse> {
     const payload = unwrapPayload(event);
-    const actionContext = unwrapContext(event);
+    const actionContext = unwrapContext(event, forgeContext);
     const projectKey = requireString(payload.projectKey, 'projectKey');
     const waivedBy = await authorizeAction(projectKey, actionContext, 'waiveGuardrails');
     const decisionId = requireString(payload.decisionId, 'decisionId');
@@ -539,6 +600,7 @@ const defaultDeps: KnoxActionDeps = {
   context: new ContextEngine(storage),
   ingest: new IngestEngine(storage, decisionsEngine),
   auth: new AuthPolicy(storage, defaultAccess),
+  jira: defaultJira,
 };
 
 const handlers = createKnoxActionHandlers(defaultDeps);

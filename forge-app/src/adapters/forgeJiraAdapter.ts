@@ -108,6 +108,19 @@ export class ForgeJiraAdapter implements JiraPort {
     };
   }
 
+  async getMyself(): Promise<JiraUserSummary> {
+    const data = await this.requestJiraJson<JiraAssignableUserApiItem>(
+      'Jira myself lookup failed',
+      route`/rest/api/3/myself`,
+    );
+    return {
+      accountId: data.accountId,
+      displayName: data.displayName,
+      avatarUrl: data.avatarUrls?.['48x48'] ?? data.avatarUrls?.['24x24'] ?? null,
+      active: data.active ?? true,
+    };
+  }
+
   async getProjectPermissions(
     projectKey: string,
   ): Promise<{ browse: boolean; administer: boolean }> {

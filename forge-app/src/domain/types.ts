@@ -291,6 +291,8 @@ export interface StoragePort {
 export interface JiraPort {
   searchAssignableUsers(projectKey: string, query: string): Promise<JiraUserSummary[]>;
   getProjectDetails(projectKey: string): Promise<JiraProjectSummary>;
+  /** Current Atlassian account for the invoking user (api.asUser). */
+  getMyself(): Promise<JiraUserSummary>;
   countUserOpenIssues(projectKey: string, accountId: string): Promise<number>;
   createAndAssignIssue(input: CreateJiraIssueInput): Promise<CreatedJiraIssue>;
   addIssueComment(

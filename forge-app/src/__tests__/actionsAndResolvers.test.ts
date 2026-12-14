@@ -37,6 +37,7 @@ function createTestHandlers() {
     context,
     ingest,
     auth,
+    jira,
   });
 
   return { storage, jira, confluence, decisions, context, ingest, handlers };
@@ -61,6 +62,43 @@ describe('Knox Forge action handlers', () => {
     expect(response.body).toContain('Knox decision recorded');
     expect(response.body).toMatch(/Decision ID:\*\* `[0-9a-f-]{36}`/);
     expect(response.body).toContain('Store decisions in Forge SQL');
+  });
+
+  it('knox-record-decision resolves identity via Jira myself when MCP omits context', async () => {
+    const { handlers, jira } = createTestHandlers();
+    jira.adminByProject.set('KNOX', true);
+    jira.currentUser = {
+      accountId: 'test-admin',
+      displayName: 'MCP User',
+      avatarUrl: null,
+      active: true,
+    };
+
+    // Forge MCP often invokes with inputs only (no context.accountId).
+    const response = await handlers.knoxRecordDecision({
+      projectKey: 'KNOX',
+      kind: 'decide',
+      summary: 'TEST ROVO MCP CONNECT via myself fallback',
+      actor: 'ignored-when-authorized',
+    });
+
+    expect(response.body).toContain('Knox decision recorded');
+    expect(response.body).toContain('TEST ROVO MCP CONNECT via myself fallback');
+  });
+
+  it('knox-record-decision accepts Forge two-arg (payload, context) signature', async () => {
+    const { handlers } = createTestHandlers();
+
+    const response = await handlers.knoxRecordDecision(
+      {
+        projectKey: 'KNOX',
+        kind: 'note',
+        summary: 'Two-arg Forge context',
+      },
+      { accountId: 'test-admin' },
+    );
+
+    expect(response.body).toContain('Two-arg Forge context');
   });
 
   it('knox-check-guardrails surfaces blockers for overlapping guardrail files', async () => {
@@ -512,8 +550,9 @@ describe('Knox Forge action handlers', () => {
     expect(diffCheck.body).toContain('Waived by test-admin');
   });
 
-  it('knox-waive-guardrail rejects whitespace-only accountId when waivedBy is omitted', async () => {
-    const { handlers, decisions } = createTestHandlers();
+  it('knox-waive-guardrail falls back to Jira myself when context accountId is blank', async () => {
+    const { handlers, decisions, jira } = createTestHandlers();
+    jira.adminByProject.set('KNOX', true);
 
     const guardrail = await decisions.recordDecision({
       projectKey: 'KNOX',
@@ -523,17 +562,18 @@ describe('Knox Forge action handlers', () => {
       files: ['src/adapters/forgeSqlStorage.ts'],
     });
 
-    await expect(
-      handlers.knoxWaiveGuardrail({
-        payload: {
-          projectKey: 'KNOX',
-          decisionId: guardrail.id,
-          reason: 'Testing blank accountId',
-        },
-        context: {
-          accountId: '   ',
-        },
-      }),
-    ).rejects.toThrow(/Authenticated accountId/i);
+    const response = await handlers.knoxWaiveGuardrail({
+      payload: {
+        projectKey: 'KNOX',
+        decisionId: guardrail.id,
+        reason: 'Testing blank accountId',
+      },
+      context: {
+        accountId: '   ',
+      },
+    });
+
+    expect(response.body).toContain('Guardrail waived');
+    expect(response.body).toContain('test-admin');
   });
 });
