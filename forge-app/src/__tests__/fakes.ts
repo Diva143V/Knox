@@ -1,4 +1,3 @@
-import { buildStatusReport, filterAndPaginateDecisions } from '../domain/queryFilter';
 import type {
   ConfluencePageSummary,
   ConfluencePort,
@@ -13,12 +12,9 @@ import type {
   JiraUserSummary,
   KnoxDecision,
   KnoxSession,
-  QueryActionsResult,
   QueryLogEntry,
   RosterMember,
-  StatusReport,
   StoragePort,
-  UpdateDecisionInput,
 } from '../domain/types';
 
 /**
@@ -54,64 +50,10 @@ export class InMemoryStorageAdapter implements StoragePort {
     return found ? { ...found } : null;
   }
 
-  async updateDecision(input: UpdateDecisionInput): Promise<KnoxDecision | null> {
-    const existing = this.decisions.get(this.key(input.projectKey, input.id));
-    if (!existing) return null;
-    const updated: KnoxDecision = {
-      ...existing,
-      summary: input.summary !== undefined ? input.summary : existing.summary,
-      kind: input.kind !== undefined ? input.kind : existing.kind,
-      rationale: input.rationale !== undefined ? input.rationale : existing.rationale,
-      rejectedAlternatives:
-        input.rejectedAlternatives !== undefined
-          ? [...input.rejectedAlternatives]
-          : existing.rejectedAlternatives,
-      files: input.files !== undefined ? [...input.files] : existing.files,
-      tags: input.tags !== undefined ? [...input.tags] : existing.tags,
-      symbols: input.symbols !== undefined ? [...input.symbols] : existing.symbols,
-      contextSummary:
-        input.contextSummary !== undefined ? input.contextSummary : existing.contextSummary,
-      significance:
-        input.significance !== undefined ? input.significance : existing.significance,
-      isCurrent:
-        input.isCurrent !== undefined ? input.isCurrent : existing.isCurrent,
-      isResolved:
-        input.isResolved !== undefined ? input.isResolved : existing.isResolved,
-      resolutionNote:
-        input.resolutionNote !== undefined ? input.resolutionNote : existing.resolutionNote,
-      waivedBy: input.waivedBy !== undefined ? input.waivedBy : existing.waivedBy,
-      waiveReason:
-        input.waiveReason !== undefined ? input.waiveReason : existing.waiveReason,
-      waivedIssueKey:
-        input.waivedIssueKey !== undefined ? input.waivedIssueKey : existing.waivedIssueKey,
-      repositorySlug:
-        input.repositorySlug !== undefined ? input.repositorySlug : existing.repositorySlug,
-      prNumber: input.prNumber !== undefined ? input.prNumber : existing.prNumber,
-    };
-    this.decisions.set(this.key(input.projectKey, input.id), updated);
-    return { ...updated };
-  }
-
   async listDecisions(filter: DecisionFilter): Promise<KnoxDecision[]> {
-    return filterAndPaginateDecisions(Array.from(this.decisions.values()), filter).items;
-  }
-
-  async queryActions(filter: DecisionFilter): Promise<QueryActionsResult> {
-    return filterAndPaginateDecisions(Array.from(this.decisions.values()), filter);
-  }
-
-  async getStatusReport(projectKey: string): Promise<StatusReport> {
-    const projectDecisions = Array.from(this.decisions.values()).filter(
-      (d) => d.projectKey === projectKey,
-    );
-    const projectSessions = Array.from(this.sessions.values()).filter(
-      (s) => s.projectKey === projectKey,
-    );
-    const [roster, queryLogs] = await Promise.all([
-      this.listRosterMembers(projectKey),
-      this.listQueryLogs(projectKey, 200),
-    ]);
-    return buildStatusReport(projectKey, projectDecisions, projectSessions, roster, queryLogs);
+    return Array.from(this.decisions.values())
+      .filter((d) => d.projectKey === filter.projectKey)
+      .map((d) => ({ ...d }));
   }
 
   async findDedupeCandidate(

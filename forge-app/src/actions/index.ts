@@ -405,7 +405,7 @@ export function createKnoxActionHandlers(deps: KnoxActionDeps) {
 
     if (view === 'audit') {
       const [report, packed] = await Promise.all([
-        storagePort.getStatusReport(projectKey),
+        decisions.getStatusReport(projectKey),
         contextEngine.buildBudgetedContext({
           projectKey,
           view: 'context',

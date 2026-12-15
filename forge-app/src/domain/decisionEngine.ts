@@ -1,4 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
+import {
+  fetchStatusReport,
+  filterAndPaginateDecisions,
+  updateDecisionInStorage,
+} from './decisionStore';
 import { normalizeList, normalizePaths, tokenize } from './text';
 import type {
   AskResult,
@@ -6,7 +11,9 @@ import type {
   DecisionFilter,
   DecisionRelation,
   KnoxDecision,
+  QueryActionsResult,
   RecordDecisionInput,
+  StatusReport,
   StoragePort,
   TraceResult,
   UpdateDecisionInput,
@@ -187,7 +194,7 @@ export class DecisionEngine {
   /** Updates mutable fields on an existing decision. */
   async updateDecision(input: UpdateDecisionInput): Promise<KnoxDecision> {
     await this.storage.ensureReady();
-    const updated = await this.storage.updateDecision({
+    const updated = await updateDecisionInStorage(this.storage, {
       ...input,
       files: input.files ? normalizePaths(input.files) : undefined,
       tags: input.tags ? normalizeList(input.tags) : undefined,
@@ -234,8 +241,20 @@ export class DecisionEngine {
 
   /** Lists decisions for a project or issue using typed filter parameters. */
   async listDecisions(filter: DecisionFilter): Promise<KnoxDecision[]> {
+    const result = await this.queryActions(filter);
+    return result.items;
+  }
+
+  /** Queries decisions with full filtering and cursor-based pagination. */
+  async queryActions(filter: DecisionFilter): Promise<QueryActionsResult> {
     await this.storage.ensureReady();
-    return this.storage.listDecisions(filter);
+    const rows = await this.storage.listDecisions(filter);
+    return filterAndPaginateDecisions(rows, filter);
+  }
+
+  /** Computes aggregate KPIs, distributions, and observability panels for a project. */
+  async getStatusReport(projectKey: string): Promise<StatusReport> {
+    return fetchStatusReport(this.storage, projectKey);
   }
 
   async listRelations(projectKey: string) {

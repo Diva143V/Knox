@@ -309,10 +309,7 @@ export interface StoragePort {
   ensureReady(): Promise<void>;
   saveDecision(decision: KnoxDecision): Promise<void>;
   getDecision(projectKey: string, id: string): Promise<KnoxDecision | null>;
-  updateDecision(input: UpdateDecisionInput): Promise<KnoxDecision | null>;
   listDecisions(filter: DecisionFilter): Promise<KnoxDecision[]>;
-  queryActions(filter: DecisionFilter): Promise<QueryActionsResult>;
-  getStatusReport(projectKey: string): Promise<StatusReport>;
   findDedupeCandidate(
     projectKey: string,
     dedupeKey: string,
