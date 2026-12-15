@@ -8,8 +8,8 @@ describe('Custom UI graphLayout & DemoBridgeAdapter (T-A10)', () => {
     const { decisions, relations } = await bridge.loadProjectGraph();
 
     const cards = buildDecisionGraphLayout(decisions, relations, {}, 'cards');
-    expect(cards.nodes).toHaveLength(3);
-    expect(cards.edges).toHaveLength(2);
+    expect(cards.nodes).toHaveLength(decisions.length);
+    expect(cards.edges).toHaveLength(relations.length);
 
     const byId = new Map(cards.nodes.map((n) => [n.id, n]));
     expect(byId.get('demo-2')!.position.y).toBeGreaterThan(
