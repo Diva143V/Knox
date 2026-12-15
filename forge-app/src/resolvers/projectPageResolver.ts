@@ -112,7 +112,40 @@ export function createProjectPageHandlers(deps: ProjectPageDeps) {
       ctx?: HandlerContext,
     ): Promise<SeedDemoResult> => {
       const { projectKey } = await authorize(payload, ctx, 'mutateDecisions', true);
-      return deps.decisions.seedDemoProject(projectKey);
+      const result = await deps.decisions.seedDemoProject(projectKey);
+      if (!result.alreadySeeded) {
+        // Team & Permissions showcase members (Policy Owner / Question Resolver / contributor)
+        const demoRoster = [
+          {
+            accountId: 'demo-alex',
+            displayName: 'Alex Chen',
+            role: 'guardrail_owner' as const,
+            ownedPaths: ['forge-app/src/adapters/*'],
+          },
+          {
+            accountId: 'demo-priya',
+            displayName: 'Priya Shah',
+            role: 'doubt_resolver' as const,
+            ownedPaths: ['forge-app/src/domain/*'],
+          },
+          {
+            accountId: 'demo-sam',
+            displayName: 'Sam Ortiz',
+            role: 'contributor' as const,
+            ownedPaths: ['forge-app/custom-ui/*'],
+          },
+        ];
+        for (const member of demoRoster) {
+          await deps.roster.addMember({
+            projectKey,
+            accountId: member.accountId,
+            displayName: member.displayName,
+            role: member.role,
+            ownedPaths: member.ownedPaths,
+          });
+        }
+      }
+      return result;
     },
 
     importConfluenceAdr: async (

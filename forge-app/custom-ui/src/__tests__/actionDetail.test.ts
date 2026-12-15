@@ -169,7 +169,7 @@ describe('ActionDetail Inspector & KnoxUiPort mutations (T-B8)', () => {
 
     const created = await createAndAssignTicket(bridge, 'DEMO', doubt.id);
     expect(created.key).toMatch(/^DEMO-\d+/);
-    expect(created.assigneeAccountId).toBe('demo-user-1');
+    expect(created.assigneeAccountId).toBe('demo-alex');
 
     const del = await deleteDecisionAction(bridge, 'DEMO', doubt.id);
     expect(del.ok).toBe(true);
