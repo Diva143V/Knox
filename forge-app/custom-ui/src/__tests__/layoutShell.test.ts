@@ -39,11 +39,11 @@ describe('Layout Shell components', () => {
 
     expect(html).toContain('Decision Graph');
     expect(html).toContain('Dashboard');
-    expect(html).toContain('Query &amp; Ask Knox');
+    expect(html).toContain('Search &amp; Ask');
     expect(html).toContain('Analytics &amp; Stats');
-    expect(html).toContain('Ingest &amp; ADRs');
-    expect(html).toContain('MCP &amp; Rovo');
-    expect(html).toContain('Roster &amp; Tickets');
+    expect(html).toContain('Import Knowledge');
+    expect(html).toContain('Connect AI Editors');
+    expect(html).toContain('Team &amp; Permissions');
     expect(html).toContain('aria-current="page"');
   });
 

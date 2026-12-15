@@ -150,7 +150,7 @@ describe('ActionDetail Inspector & KnoxUiPort mutations (T-B8)', () => {
       }),
     );
 
-    expect(html).toContain('Waive Guardrail');
+    expect(html).toContain('Approve Exception');
   });
 
   it('resolves doubts, waives guardrails, deletes decisions, and creates+assigns Jira tickets via KnoxUiPort', async () => {

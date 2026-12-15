@@ -28,34 +28,34 @@ export interface OnboardingStepDef {
 export const ONBOARDING_STEPS: readonly OnboardingStepDef[] = [
   {
     id: 'graph',
-    title: 'Decision Graph & Lineage',
-    badge: '@xyflow/react + ActionDetail',
+    title: 'Decision Graph & History',
+    badge: 'Interactive Graph + Inspector',
     description:
-      'Explore architectural decisions, doubts, and file impacts in Cards or Cosmos mode with causal lineage edges.',
+      'Explore architectural decisions, open questions, and file impacts in Cards or Cosmos mode with related history links.',
     highlights: [
       'Click any decision node to inspect rationale, rejected alternatives, and linked files.',
-      'Toggle Current Only to focus on active truths or view full historical supersession.',
+      'Toggle Current Only to focus on active decisions or view full replacement history.',
     ],
     targetView: 'graph',
   },
   {
     id: 'guardrails',
-    title: 'Guardrails & Issue-Scoped Waivers',
-    badge: 'jira:issuePanel + AuthorizationPolicy',
+    title: 'Architecture Rules & Exceptions',
+    badge: 'Jira Issue Panel + Role Permissions',
     description:
-      'Enforce architectural constraints directly on Jira issues and PRs with role-based waiver governance.',
+      'Enforce architectural rules directly on Jira issues and PRs with role-based exception approvals.',
     highlights: [
-      'View matching guardrails and open doubts inside every Jira Issue Panel.',
-      'Authorized guardrail owners and admins can issue audited, issue-scoped waivers.',
+      'View matching rules and open questions inside every Jira Issue Panel.',
+      'Authorized policy owners and admins can approve audited, issue-scoped exceptions.',
     ],
     targetView: 'stats',
   },
   {
     id: 'mcp',
-    title: 'Rovo Agent & rovo:mcp',
-    badge: '13 MCP Tools · Zero-Egress',
+    title: 'Rovo Agent & AI Editors',
+    badge: '18 MCP Tools · Runs on Atlassian',
     description:
-      'Connect Rovo, Antigravity, Claude Code, or Cursor to Knox memory using 13 native Forge MCP tools.',
+      'Connect Rovo, Antigravity, Claude Code, or Cursor to Knox using 18 native Forge MCP tools.',
     highlights: [
       'Share context packs before coding with knox-begin and knox-context.',
       'Zero outbound egress preserves 100% Runs on Atlassian eligibility.',
@@ -64,12 +64,12 @@ export const ONBOARDING_STEPS: readonly OnboardingStepDef[] = [
   },
   {
     id: 'roster',
-    title: 'Jira Roster & 1-Click Ticket Assignment',
+    title: 'Team Permissions & 1-Click Tickets',
     badge: 'Workload-Aware Routing + PR Diff Check',
     description:
-      'Map codebase globs to Jira owners, evaluate git diffs against guardrails, and create or reassign tickets in one click.',
+      'Map codebase areas to Jira owners, check git diffs against architecture rules, and create or reassign tickets in one click.',
     highlights: [
-      'Lowest-workload owner suggestions prioritize roster members with fewer open issues.',
+      'Lowest-workload owner suggestions prioritize team members with fewer open issues.',
       'Paste any unified git diff or connect GitHub webhooks for instant blocker detection.',
     ],
     targetView: 'roster',
@@ -219,7 +219,7 @@ export const OnboardingTourModal: React.FC<OnboardingTourModalProps> = ({
                   Empty project detected
                 </p>
                 <p className="text-[11px] text-[var(--muted-foreground)]">
-                  Load realistic decisions, guardrails, and roster owners in one click.
+                  Load sample decisions, architecture rules, and team owners in one click.
                 </p>
               </div>
               <button
@@ -229,7 +229,7 @@ export const OnboardingTourModal: React.FC<OnboardingTourModalProps> = ({
                 className="flex cursor-pointer items-center gap-1.5 rounded-md bg-[var(--primary)] px-3 py-1.5 font-semibold text-[var(--primary-foreground)] transition-colors hover:bg-[var(--primary-hover)] disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Database className="size-3.5" aria-hidden />
-                {seeding ? 'Seeding…' : 'Seed Demo Project'}
+                {seeding ? 'Loading…' : 'Load Sample Data'}
               </button>
             </div>
           )}

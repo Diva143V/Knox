@@ -121,8 +121,8 @@ describe('EditNodeModal & QuickThoughtModal (T-B8)', () => {
         onSaved: vi.fn(),
       }),
     );
-    expect(open).toContain('Open Doubt');
-    expect(open).toContain('Major ADR');
+    expect(open).toContain('Open Question');
+    expect(open).toContain('Major Decision');
 
     const bridge = new DemoBridgeAdapter();
     const created = await submitQuickThought(bridge, {

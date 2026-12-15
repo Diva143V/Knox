@@ -212,6 +212,6 @@ describe('CapabilitySet UI gating (T-P4)', () => {
         onClose: vi.fn(),
       }),
     );
-    expect(tourHtml).toMatch(/<button[^>]*disabled=""[^>]*>(?:(?!<\/button>).)*Seed Demo Project/s);
+    expect(tourHtml).toMatch(/<button[^>]*disabled=""[^>]*>(?:(?!<\/button>).)*Load Sample Data/s);
   });
 });

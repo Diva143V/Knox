@@ -124,23 +124,23 @@ export const ROSTER_ROLE_OPTIONS: ReadonlyArray<{
 }> = [
   {
     value: 'guardrail_owner',
-    label: 'Guardrail owner',
-    rights: 'Read, record/mutate decisions, and waive guardrails',
+    label: 'Policy owner',
+    rights: 'Read, record/update decisions, and approve rule exceptions',
   },
   {
     value: 'doubt_resolver',
-    label: 'Doubt resolver',
-    rights: 'Read, record/mutate decisions, and resolve doubts',
+    label: 'Question resolver',
+    rights: 'Read, record/update decisions, and mark open questions resolved',
   },
   {
     value: 'reviewer',
     label: 'Reviewer',
-    rights: 'Read-only access (blocks mutations and ticket edits)',
+    rights: 'Read-only access (blocks changes and ticket edits)',
   },
   {
     value: 'contributor',
     label: 'Contributor',
-    rights: 'Read and record/mutate decisions & create tickets',
+    rights: 'Read and record/update decisions & create tickets',
   },
 ];
 
@@ -544,10 +544,10 @@ export const RosterView: React.FC<RosterViewProps> = ({
         </div>
         <h1 className="mt-1 flex items-center gap-2 text-lg font-semibold text-[var(--foreground)]">
           <Users className="size-4 text-[var(--primary)]" aria-hidden />
-          <span>Knox Roster, Jira Ticket Creator &amp; Guardrails</span>
+          <span>Team Permissions, Jira Tickets &amp; Rules</span>
         </h1>
         <p className="mt-1 text-xs text-[var(--muted-foreground)]">
-          Map Jira users to owned file paths, route &amp; create Jira follow-up tickets, and enforce or waive guardrails in{' '}
+          Assign Jira teammates to codebase areas, route &amp; create follow-up tickets, and check or approve rule exceptions in{' '}
           <span className="font-mono text-[var(--foreground)]">{projectKey}</span>.
         </p>
       </header>
@@ -563,12 +563,12 @@ export const RosterView: React.FC<RosterViewProps> = ({
       )}
 
       <div className="grid gap-5 lg:grid-cols-2">
-        {/* Panel 1: Knox Roster */}
+        {/* Panel 1: Team & Permissions */}
         <section className="rounded-lg border border-[var(--border)] bg-[var(--card)] p-5 space-y-4">
           <div className="flex items-center justify-between">
             <h2 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[var(--foreground)]">
               <Users className="size-4 text-[var(--primary)]" aria-hidden />
-              <span>Knox Roster ({roster.length})</span>
+              <span>Team &amp; Permissions ({roster.length})</span>
             </h2>
           </div>
 
@@ -991,16 +991,16 @@ export const RosterView: React.FC<RosterViewProps> = ({
           <form onSubmit={(e) => void handleWaiveGuardrail(e)} className="space-y-3 border-t border-[var(--border)] pt-4">
             <h3 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[var(--foreground)]">
               <ShieldOff className="size-4 text-[#e3b341]" aria-hidden />
-              <span>Waive Active Guardrail</span>
+              <span>Approve Rule Exception</span>
             </h3>
             <select
-              aria-label="Guardrail to waive"
+              aria-label="Rule for exception"
               value={waiveDecisionId}
               onChange={(e) => setWaiveDecisionId(e.target.value)}
               className="h-9 w-full rounded-md border border-[var(--border)] bg-[var(--background)] px-2.5 text-xs text-[var(--foreground)]"
             >
               {activeGuardrails.length === 0 ? (
-                <option value="">No active guardrails</option>
+                <option value="">No active rules</option>
               ) : (
                 activeGuardrails.map((g) => (
                   <option key={g.id} value={g.id}>
@@ -1011,10 +1011,10 @@ export const RosterView: React.FC<RosterViewProps> = ({
             </select>
             <input
               type="text"
-              aria-label="Waive justification"
+              aria-label="Exception justification"
               value={waiveReason}
               onChange={(e) => setWaiveReason(e.target.value)}
-              placeholder="Justification for waiving this guardrail…"
+              placeholder="Justification for approving this exception…"
               className="h-9 w-full rounded-md border border-[var(--border)] bg-[var(--background)] px-3 text-xs text-[var(--foreground)]"
             />
             <button
@@ -1023,7 +1023,7 @@ export const RosterView: React.FC<RosterViewProps> = ({
               className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md border border-[#d9a441]/40 bg-[rgba(217,164,65,0.14)] px-3.5 text-xs font-medium text-[#e3b341] hover:opacity-90 disabled:opacity-50"
             >
               <ShieldOff className="size-3.5" aria-hidden />
-              <span>Waive Guardrail</span>
+              <span>Approve Exception</span>
             </button>
           </form>
         </div>

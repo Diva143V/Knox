@@ -90,8 +90,8 @@ const CATEGORIES: Array<{
 }> = [
   {
     id: 'doubt',
-    label: 'Open Doubt',
-    desc: 'Hypothesis or architectural question to verify',
+    label: 'Open Question',
+    desc: 'Unresolved technical question or blocker to verify',
     Icon: HelpCircle,
     accent: KIND_BADGE_STYLES.doubt,
   },
@@ -104,14 +104,14 @@ const CATEGORIES: Array<{
   },
   {
     id: 'major_decision',
-    label: 'Major ADR',
+    label: 'Major Decision',
     desc: 'System contract, dependency, or boundary decision',
     Icon: Sparkles,
     accent: KIND_BADGE_STYLES.decide,
   },
   {
     id: 'thought',
-    label: 'Project Note',
+    label: 'Context Note',
     desc: 'Rationale, prompt context, or exploration note',
     Icon: MessageSquare,
     accent: KIND_BADGE_STYLES.note,

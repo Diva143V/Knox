@@ -12,10 +12,10 @@ describe('OnboardingTourModal (T-B11)', () => {
   it('defines 4 Atlassian-tailored onboarding steps matching onboarding-loop.md', () => {
     expect(ONBOARDING_STEPS).toHaveLength(4);
     expect(ONBOARDING_STEPS.map((s) => s.title)).toEqual([
-      'Decision Graph & Lineage',
-      'Guardrails & Issue-Scoped Waivers',
-      'Rovo Agent & rovo:mcp',
-      'Jira Roster & 1-Click Ticket Assignment',
+      'Decision Graph & History',
+      'Architecture Rules & Exceptions',
+      'Rovo Agent & AI Editors',
+      'Team Permissions & 1-Click Tickets',
     ]);
   });
 
@@ -40,9 +40,9 @@ describe('OnboardingTourModal (T-B11)', () => {
         onClose: vi.fn(),
       }),
     );
-    expect(emptyOpen).toContain('Decision Graph &amp; Lineage');
+    expect(emptyOpen).toContain('Decision Graph &amp; History');
     expect(emptyOpen).toContain('Step 1 of 4');
-    expect(emptyOpen).toContain('Seed Demo Project');
+    expect(emptyOpen).toContain('Load Sample Data');
 
     const step3 = renderToStaticMarkup(
       React.createElement(OnboardingTourModal, {
@@ -54,9 +54,9 @@ describe('OnboardingTourModal (T-B11)', () => {
         onClose: vi.fn(),
       }),
     );
-    expect(step3).toContain('Rovo Agent &amp; rovo:mcp');
+    expect(step3).toContain('Rovo Agent &amp; AI Editors');
     expect(step3).toContain('Step 3 of 4');
-    expect(step3).not.toContain('Seed Demo Project');
+    expect(step3).not.toContain('Load Sample Data');
   });
 
   it('seeds demo data through KnoxUiPort via seedDemoProjectFromTour', async () => {

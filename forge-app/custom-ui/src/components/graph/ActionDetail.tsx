@@ -361,7 +361,7 @@ export const ActionDetail: React.FC<ActionDetailProps> = ({
             className="flex cursor-pointer items-center gap-1 rounded border border-[#e5566f]/50 bg-[rgba(229,86,111,0.12)] px-2.5 py-1 font-medium text-[#f47067] hover:bg-[rgba(229,86,111,0.2)]"
           >
             <ShieldOff className="size-3.5" aria-hidden />
-            Waive Guardrail
+            Approve Exception
           </button>
         )}
 
@@ -483,12 +483,12 @@ export const ActionDetail: React.FC<ActionDetailProps> = ({
           onSubmit={handleWaiveSubmit}
           className="space-y-2 rounded-md border border-[#e5566f]/40 bg-[rgba(229,86,111,0.08)] p-3"
         >
-          <div className="text-overline text-[#f47067]">Record Guardrail Waiver</div>
+          <div className="text-overline text-[#f47067]">Approve Rule Exception</div>
           <textarea
             rows={2}
             value={waiveReason}
             onChange={(e) => setWaiveReason(e.target.value)}
-            placeholder="Audit reason for waiving this guardrail…"
+            placeholder="Audit reason for approving this exception…"
             className="w-full rounded border border-[var(--border)] bg-[var(--background)] p-2 text-xs text-[var(--foreground)]"
           />
           <input
@@ -511,7 +511,7 @@ export const ActionDetail: React.FC<ActionDetailProps> = ({
               disabled={!waiveReason.trim() || busyAction !== null}
               className="cursor-pointer rounded bg-[var(--danger)] px-2.5 py-1 font-medium text-white disabled:opacity-50"
             >
-              {busyAction === 'waive' ? 'Saving…' : 'Record Waiver'}
+              {busyAction === 'waive' ? 'Saving…' : 'Approve Exception'}
             </button>
           </div>
         </form>
@@ -629,7 +629,7 @@ export const ActionDetail: React.FC<ActionDetailProps> = ({
         <section className="space-y-1.5">
           <div className="flex items-center gap-1.5 text-overline">
             <Link2 className="size-3" aria-hidden />
-            Causal Lineage ({causalLinks.length})
+            Related History ({causalLinks.length})
           </div>
           <ul className="space-y-1">
             {causalLinks.map((link) => (

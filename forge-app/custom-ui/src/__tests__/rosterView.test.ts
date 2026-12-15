@@ -31,7 +31,7 @@ describe('RosterView (T-B10)', () => {
       }),
     );
 
-    expect(html).toContain('Knox Roster');
+    expect(html).toContain('Team &amp; Permissions');
     expect(html).toContain('Diwakar Venkat');
     expect(html).toContain('Create &amp; Assign');
     expect(html).toContain('Guardrail Check');
