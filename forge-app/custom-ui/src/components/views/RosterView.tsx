@@ -388,6 +388,16 @@ export const RosterView: React.FC<RosterViewProps> = ({
         />
       </div>
 
+      <ArchitectureRulesPanel
+        port={portProp}
+        projectKey={projectKeyProp}
+        decisions={decisionsProp}
+        capabilities={capabilitiesProp}
+        onRefresh={onRefreshProp}
+        onSelectDecision={onSelectDecision}
+        onToast={onToastProp}
+        onError={setError}
+      />
     </div>
   );
 };
