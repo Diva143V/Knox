@@ -14,7 +14,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import type { CapabilitySet } from '../../../../src/domain/types';
+import type { KnoxCapabilities } from '../../../../src/domain/authPolicy';
 import {
   ACCENT_PRESETS,
   MAX_NODE_SPACING,
@@ -105,7 +105,7 @@ export interface SettingsModalProps {
   bridge: KnoxUiPort;
   preferences: ClientPreferences;
   onUpdatePreferences: (patch: Partial<ClientPreferences>) => void;
-  capabilities?: CapabilitySet | null;
+  capabilities?: KnoxCapabilities | null;
   webhookInfo?: WebhookInfoPayload | null;
   initialTab?: SettingsTabId;
   onClose: () => void;
@@ -188,8 +188,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const capabilityRows: Array<{ label: string; allowed: boolean }> = capabilities
     ? [
         { label: 'Manage Roster', allowed: capabilities.canManageRoster },
-        { label: 'Waive Guardrails', allowed: capabilities.canWaiveGuardrail },
-        { label: 'Delete Decisions', allowed: capabilities.canDeleteDecision },
+        { label: 'Waive Guardrails', allowed: capabilities.canWaiveGuardrails },
+        { label: 'Delete Decisions', allowed: capabilities.canDeleteDecisions },
         { label: 'Mutate Decisions', allowed: capabilities.canMutateDecisions },
         { label: 'Create & Assign Tickets', allowed: capabilities.canCreateTicket },
       ]

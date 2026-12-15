@@ -1,5 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useReducer, useState } from 'react';
-import type { CapabilitySet, KnoxDecision, StatusReport } from '../../src/domain/types';
+import type { KnoxCapabilities } from '../../src/domain/authPolicy';
+import type { KnoxDecision, StatusReport } from '../../src/domain/types';
 import {
   createKnoxBridge,
   type KnoxUiPort,
@@ -81,7 +82,7 @@ export function App({ port = defaultBridge, initialView = 'graph' }: AppProps) {
   const [projectKey, setProjectKey] = useState<string>('');
   const [graph, setGraph] = useState<ProjectGraphPayload | null>(null);
   const [status, setStatus] = useState<StatusReport | null>(null);
-  const [capabilities, setCapabilities] = useState<CapabilitySet | null>(null);
+  const [capabilities, setCapabilities] = useState<KnoxCapabilities | null>(null);
   const [webhookInfo, setWebhookInfo] = useState<WebhookInfoPayload | null>(null);
   const [preferences, setPreferences] = useState<ClientPreferences>(() => loadPreferences());
   const [isLoading, setIsLoading] = useState<boolean>(true);

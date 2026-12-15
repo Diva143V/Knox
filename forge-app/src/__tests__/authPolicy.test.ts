@@ -2,8 +2,9 @@ import { describe, expect, it } from 'vitest';
 import {
   AuthPolicy,
   AuthorizationError,
-  createProjectAccessFromMaps,
+  READ_ONLY_CAPABILITIES,
   validateRosterRole,
+  type AuthJiraPort,
 } from '../domain/authPolicy';
 import { InMemoryStorageAdapter } from './fakes';
 
@@ -11,19 +12,33 @@ function policyFor(opts: {
   admins?: string[];
   browseDeny?: string[];
   projects?: string[];
+  currentAccountId?: string;
 }) {
   const storage = new InMemoryStorageAdapter();
-  const access = createProjectAccessFromMaps({
-    existingProjects: new Set(opts.projects ?? ['KNOX', 'OTHER']),
-    administer: new Set((opts.admins ?? []).map((id) => `KNOX::${id}`)),
-    browse: async (projectKey, accountId) => {
-      if ((opts.browseDeny ?? []).includes(`${projectKey}::${accountId}`)) {
-        return false;
+  const projects = new Set(opts.projects ?? ['KNOX', 'OTHER']);
+  const admins = new Set(opts.admins ?? []);
+  const browseDeny = new Set(opts.browseDeny ?? []);
+
+  const jira: AuthJiraPort = {
+    async getProjectDetails(projectKey: string) {
+      if (!projects.has(projectKey) && !projects.has(projectKey.toUpperCase())) {
+        throw new Error(`Project ${projectKey} not found`);
       }
-      return true;
+      return {
+        key: projectKey,
+        name: `${projectKey} Project`,
+        issueTypes: ['Task'],
+      };
     },
-  });
-  return { storage, auth: new AuthPolicy(storage, access) };
+    async getProjectPermissions(projectKey: string) {
+      const id = opts.currentAccountId ?? 'user-1';
+      return {
+        browse: !browseDeny.has(`${projectKey}::${id}`),
+        administer: admins.has(id) || admins.has(`${projectKey}::${id}`),
+      };
+    },
+  };
+  return { storage, auth: new AuthPolicy(storage, jira) };
 }
 
 describe('AuthPolicy', () => {
@@ -38,6 +53,7 @@ describe('AuthPolicy', () => {
     expect(caps.canBootstrapRoster).toBe(false);
     expect(caps.canImportExport).toBe(false);
     expect(caps.canResolveDoubts).toBe(false);
+    expect(caps.canCreateTicket).toBe(true);
     expect(caps.role).toBe('contributor');
     await expect(
       auth.requireCapability('KNOX', 'user-1', 'deleteDecisions'),
@@ -45,10 +61,11 @@ describe('AuthPolicy', () => {
   });
 
   it('allows project admin to bootstrap empty roster', async () => {
-    const { auth } = policyFor({ admins: ['admin-1'] });
+    const { auth } = policyFor({ admins: ['admin-1'], currentAccountId: 'admin-1' });
     const caps = await auth.requireAddRosterMember('KNOX', 'admin-1');
     expect(caps.canBootstrapRoster).toBe(true);
     expect(caps.canManageRoster).toBe(true);
+    expect(caps.canCreateTicket).toBe(true);
   });
 
   it('gives reviewer read-only capabilities', async () => {
@@ -67,6 +84,24 @@ describe('AuthPolicy', () => {
     expect(caps.canMutateDecisions).toBe(false);
     expect(caps.canDeleteDecisions).toBe(false);
     expect(caps.canWaiveGuardrails).toBe(false);
+    expect(caps.canCreateTicket).toBe(false);
+  });
+
+  it('exposes READ_ONLY_CAPABILITIES with all permissions false', () => {
+    expect(READ_ONLY_CAPABILITIES).toEqual({
+      role: 'none',
+      accountId: '',
+      projectKey: '',
+      canRead: false,
+      canMutateDecisions: false,
+      canResolveDoubts: false,
+      canWaiveGuardrails: false,
+      canDeleteDecisions: false,
+      canManageRoster: false,
+      canImportExport: false,
+      canBootstrapRoster: false,
+      canCreateTicket: false,
+    });
   });
 
   it('gives contributor mutate but not delete or waive', async () => {
@@ -107,6 +142,7 @@ describe('AuthPolicy', () => {
   it('blocks browse denial as IDOR surface', async () => {
     const { auth } = policyFor({
       browseDeny: ['OTHER::user-a'],
+      currentAccountId: 'user-a',
     });
     await expect(auth.resolveCapabilities('OTHER', 'user-a')).rejects.toThrow(
       /No browse access/,

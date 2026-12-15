@@ -10,8 +10,8 @@ import {
   Tag,
   X,
 } from 'lucide-react';
+import type { KnoxCapabilities } from '../../../../src/domain/authPolicy';
 import type {
-  CapabilitySet,
   DecisionKind,
   DecisionSignificance,
   KnoxDecision,
@@ -24,7 +24,7 @@ export interface EditNodeModalProps {
   decision: KnoxDecision | null;
   projectKey: string;
   bridge: KnoxUiPort;
-  capabilities?: CapabilitySet;
+  capabilities?: KnoxCapabilities;
   onClose: () => void;
   onSaved: (decision: KnoxDecision) => void;
   onToast?: (message: string, variant?: ToastVariant) => void;

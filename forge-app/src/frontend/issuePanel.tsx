@@ -12,8 +12,11 @@ import ForgeReconciler, {
   useProductContext,
 } from '@forge/react';
 import React, { useCallback, useEffect, useState } from 'react';
+import {
+  READ_ONLY_CAPABILITIES,
+  type KnoxCapabilities,
+} from '../domain/authPolicy';
 import type {
-  CapabilitySet,
   CreatedJiraIssue,
   GuardrailCheckResult,
   KnoxDecision,
@@ -30,17 +33,8 @@ interface IssuePanelContext {
   decisions: KnoxDecision[];
   openDoubts: KnoxDecision[];
   guardrails: GuardrailCheckResult;
-  capabilities?: CapabilitySet;
+  capabilities?: KnoxCapabilities;
 }
-
-const READ_ONLY_CAPABILITIES: CapabilitySet = {
-  role: 'viewer',
-  canManageRoster: false,
-  canWaiveGuardrail: false,
-  canDeleteDecision: false,
-  canMutateDecisions: false,
-  canCreateTicket: false,
-};
 
 function useIssueKeys() {
   const ctx = useProductContext();
@@ -303,7 +297,7 @@ const App = () => {
                     <Button
                       appearance="warning"
                       onClick={() => void onWaiveGuardrail(finding.decision.id)}
-                      isDisabled={busyId === finding.decision.id || !caps.canWaiveGuardrail}
+                      isDisabled={busyId === finding.decision.id || !caps.canWaiveGuardrails}
                     >
                       Waive guardrail
                     </Button>

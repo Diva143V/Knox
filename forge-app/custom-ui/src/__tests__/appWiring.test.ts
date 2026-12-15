@@ -121,7 +121,20 @@ describe('App wiring (T-B10)', () => {
     expect(recorded.prNumber).toBe(9);
 
     const invokeMock = vi.mocked(invoke);
-    invokeMock.mockResolvedValueOnce({ role: 'viewer', canManageRoster: false, canWaiveGuardrail: false, canDeleteDecision: false, canMutateDecisions: false, canCreateTicket: false });
+    invokeMock.mockResolvedValueOnce({
+      role: 'none',
+      accountId: 'u-1',
+      projectKey: 'KNOX',
+      canRead: false,
+      canManageRoster: false,
+      canWaiveGuardrails: false,
+      canDeleteDecisions: false,
+      canMutateDecisions: false,
+      canResolveDoubts: false,
+      canImportExport: false,
+      canBootstrapRoster: false,
+      canCreateTicket: false,
+    });
     invokeMock.mockResolvedValueOnce({ ok: true });
     invokeMock.mockResolvedValueOnce({ passed: true, findings: [], parsedFiles: [], commitSha: null, repositorySlug: null, prNumber: null });
     invokeMock.mockResolvedValueOnce({ url: 'https://example.atlassian.net/x1/abc', configured: true });

@@ -1,7 +1,8 @@
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import type { CapabilitySet, KnoxDecision } from '../../../src/domain/types';
+import { READ_ONLY_CAPABILITIES } from '../lib/capabilities';
+import type { KnoxDecision } from '../../../src/domain/types';
 import { DemoBridgeAdapter } from '../services/demoBridge';
 import { EditNodeModal, submitEditNode } from '../components/modals/EditNodeModal';
 import {
@@ -140,14 +141,7 @@ describe('EditNodeModal & QuickThoughtModal (T-B8)', () => {
   });
 
   it('gates EditNodeModal save action when capabilities.canMutateDecisions is false', () => {
-    const viewerCaps: CapabilitySet = {
-      role: 'viewer',
-      canManageRoster: false,
-      canWaiveGuardrail: false,
-      canDeleteDecision: false,
-      canMutateDecisions: false,
-      canCreateTicket: false,
-    };
+    const viewerCaps = READ_ONLY_CAPABILITIES;
 
     const html = renderToStaticMarkup(
       React.createElement(EditNodeModal, {

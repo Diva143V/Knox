@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
   AuthPolicy,
   AuthorizationError,
-  createProjectAccessFromMaps,
 } from '../domain/authPolicy';
 import { DecisionEngine } from '../domain/decisionEngine';
 import { createProjectPageHandlers } from '../resolvers/projectPageResolver';
@@ -18,13 +17,13 @@ const TEST_CTX = { accountId: 'test-admin' };
 function createTestHandlers() {
   const storage = new InMemoryStorageAdapter();
   const jira = new FakeJiraAdapter();
+  jira.adminByProject.set('KNOX', true);
+  jira.adminByProject.set('DEMO', true);
+  jira.adminByProject.set('OTHER', true);
   const confluence = new FakeConfluenceAdapter();
   const decisions = new DecisionEngine(storage);
   const roster = new RosterEngine(storage, jira);
-  const access = createProjectAccessFromMaps({
-    administer: new Set(['test-admin', 'KNOX::test-admin', 'DEMO::test-admin', 'OTHER::test-admin']),
-  });
-  const auth = new AuthPolicy(storage, access);
+  const auth = new AuthPolicy(storage, jira);
   return {
     storage,
     jira,
@@ -208,12 +207,7 @@ describe('projectPageResolver handlers', () => {
     const roster = new RosterEngine(storage, jira);
     const contributorId = 'contrib-knox';
 
-    const access = createProjectAccessFromMaps({
-      administer: async (projectKey, accountId) =>
-        accountId === 'test-admin',
-      browse: async (_projectKey, _accountId) => true,
-    });
-    const auth = new AuthPolicy(storage, access);
+    const auth = new AuthPolicy(storage, jira);
     const handlers = createProjectPageHandlers({
       storage,
       jira,
