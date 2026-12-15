@@ -1,17 +1,12 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useReducer, useState } from 'react';
-import type { CapabilitySet, KnoxDecision, StatusReport } from '../../src/domain/types';
-import {
-  createKnoxBridge,
-  type KnoxUiPort,
-  type ProjectGraphPayload,
-  type WebhookInfoPayload,
-} from './services/bridge';
+import type { KnoxDecision } from '../../src/domain/types';
+import { createKnoxBridge, type KnoxUiPort } from './services/bridge';
+import { KnoxWorkspaceProvider, useKnoxWorkspace } from './context/KnoxWorkspace';
 import { AppShell } from './components/layout/AppShell';
 import { CapabilitiesErrorBanner } from './components/layout/CapabilitiesErrorBanner';
 import {
   createInitialShellState,
   shellReducer,
-  type ToastVariant,
   type ViewId,
 } from './components/layout/shellState';
 import { ActionDetail, KnoxGraphCanvas } from './components/graph';
@@ -22,7 +17,6 @@ import {
   updatePreferences,
   type ClientPreferences,
 } from './lib/preferences';
-import { READ_ONLY_CAPABILITIES } from './lib/capabilities';
 
 const DashboardView = lazy(() =>
   import('./components/views/DashboardView').then((m) => ({ default: m.DashboardView })),
@@ -72,97 +66,36 @@ export interface AppProps {
   initialView?: ViewId;
 }
 
-export function App({ port = defaultBridge, initialView = 'graph' }: AppProps) {
+function AppWorkspaceContent({ initialView }: { initialView: ViewId }) {
+  const {
+    projectKey,
+    decisions,
+    capabilities,
+    effectiveCapabilities,
+    isLoading,
+    capabilitiesLoading,
+    capabilitiesError,
+    toast,
+    dismissToast,
+    refresh,
+    retryCapabilities,
+  } = useKnoxWorkspace();
+
   const [state, dispatch] = useReducer(
     shellReducer,
     initialView,
     createInitialShellState,
   );
-  const [projectKey, setProjectKey] = useState<string>('');
-  const [graph, setGraph] = useState<ProjectGraphPayload | null>(null);
-  const [status, setStatus] = useState<StatusReport | null>(null);
-  const [capabilities, setCapabilities] = useState<CapabilitySet | null>(null);
-  const [webhookInfo, setWebhookInfo] = useState<WebhookInfoPayload | null>(null);
   const [preferences, setPreferences] = useState<ClientPreferences>(() => loadPreferences());
-  const [isLoading, setIsLoading] = useState<boolean>(true);
-  const [capabilitiesError, setCapabilitiesError] = useState<string | null>(null);
-  const [capabilitiesLoading, setCapabilitiesLoading] = useState<boolean>(true);
   const [editModalDecision, setEditModalDecision] = useState<KnoxDecision | null>(null);
   const [quickThoughtOpen, setQuickThoughtOpen] = useState<boolean>(false);
   const [quickThoughtInitialSummary, setQuickThoughtInitialSummary] = useState<string>('');
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
   const [tourOpen, setTourOpen] = useState<boolean>(() => !hasCompletedOnboarding());
 
-  const showToast = useCallback((message: string, variant?: ToastVariant) => {
-    dispatch({ type: 'SHOW_TOAST', message, variant });
-  }, []);
-
-  const loadCapabilities = useCallback(
-    async (key: string) => {
-      setCapabilitiesLoading(true);
-      setCapabilitiesError(null);
-      try {
-        const caps = await port.getCurrentCapabilities(key);
-        setCapabilities(caps);
-      } catch (err) {
-        setCapabilities(null);
-        const message =
-          err instanceof Error ? err.message : 'Failed to load your Knox permissions';
-        setCapabilitiesError(message);
-      } finally {
-        setCapabilitiesLoading(false);
-      }
-    },
-    [port],
-  );
-
-  const loadGraph = useCallback(async (): Promise<boolean> => {
-    setIsLoading(true);
-    try {
-      const key = projectKey || (await port.getProjectKey());
-      setProjectKey(key);
-      const [data, report, webhook] = await Promise.all([
-        port.loadProjectGraph(key),
-        port.getStatusReport(key).catch(() => null),
-        port.getWebhookInfo().catch(() => null),
-        loadCapabilities(key),
-      ]);
-      setGraph(data);
-      if (report) {
-        setStatus(report);
-      }
-      if (webhook) {
-        setWebhookInfo(webhook);
-      }
-      return true;
-    } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed to load project graph';
-      dispatch({ type: 'SHOW_TOAST', message, variant: 'error' });
-      return false;
-    } finally {
-      setIsLoading(false);
-    }
-  }, [port, projectKey, loadCapabilities]);
-
   useEffect(() => {
     applyThemePreferences(preferences);
   }, [preferences]);
-
-  useEffect(() => {
-    void loadGraph();
-  }, [loadGraph]);
-
-  useEffect(() => {
-    if (!state.toast) return;
-    const timer = setTimeout(() => dispatch({ type: 'CLEAR_TOAST' }), 3500);
-    return () => clearTimeout(timer);
-  }, [state.toast]);
-
-  const effectiveCapabilities = capabilities ?? READ_ONLY_CAPABILITIES;
-
-  const decisions = graph?.decisions ?? [];
-  const relations = graph?.relations ?? [];
-  const roster = graph?.roster ?? [];
 
   const selectedDecision = useMemo(
     () => decisions.find((d) => d.id === state.selectedDecisionId) ?? null,
@@ -200,12 +133,8 @@ export function App({ port = defaultBridge, initialView = 'graph' }: AppProps) {
       case 'graph':
         return (
           <KnoxGraphCanvas
-            projectKey={projectKey}
-            decisions={decisions}
-            relations={relations}
             selectedDecisionId={state.selectedDecisionId}
             currentOnly={state.currentOnly}
-            capabilities={effectiveCapabilities}
             onSelectDecision={handleSelectDecision}
             onToggleCurrentOnly={() => dispatch({ type: 'TOGGLE_CURRENT_ONLY' })}
             onOpenQuickThought={handleOpenQuickThought}
@@ -214,12 +143,6 @@ export function App({ port = defaultBridge, initialView = 'graph' }: AppProps) {
       case 'dashboard':
         return (
           <DashboardView
-            port={port}
-            projectKey={projectKey}
-            decisions={decisions}
-            status={status}
-            isLoading={isLoading}
-            capabilities={effectiveCapabilities}
             onSelectDecision={(id) => dispatch({ type: 'JUMP_TO_DECISION', decisionId: id })}
             onNavigate={handleNavigate}
             onPromoteGap={handlePromoteGap}
@@ -228,26 +151,14 @@ export function App({ port = defaultBridge, initialView = 'graph' }: AppProps) {
       case 'query':
         return (
           <QueryView
-            port={port}
-            projectKey={projectKey}
-            decisions={decisions}
-            status={status}
             selectedDecisionId={state.selectedDecisionId}
-            capabilities={effectiveCapabilities}
             onSelectDecision={(id) => dispatch({ type: 'SELECT_DECISION', decisionId: id })}
             onNavigate={handleNavigate}
-            onDecisionRecorded={() => void loadGraph()}
           />
         );
       case 'stats':
         return (
           <StatsView
-            port={port}
-            projectKey={projectKey}
-            decisions={decisions}
-            status={status}
-            isLoading={isLoading}
-            capabilities={effectiveCapabilities}
             onNavigate={handleNavigate}
             onPromoteGap={handlePromoteGap}
           />
@@ -255,36 +166,19 @@ export function App({ port = defaultBridge, initialView = 'graph' }: AppProps) {
       case 'ingest':
         return (
           <IngestView
-            port={port}
-            projectKey={projectKey}
-            capabilities={effectiveCapabilities}
-            onIngested={() => void loadGraph()}
             onSelectDecision={(id) => dispatch({ type: 'JUMP_TO_DECISION', decisionId: id })}
-            onToast={showToast}
           />
         );
       case 'mcp':
-        return <McpView projectKey={projectKey} port={port} onToast={showToast} />;
+        return <McpView />;
       case 'roster':
         return (
           <RosterView
-            port={port}
-            projectKey={projectKey}
-            decisions={decisions}
-            roster={roster}
-            capabilities={effectiveCapabilities}
-            onRefresh={() => void loadGraph()}
             onSelectDecision={(id) => dispatch({ type: 'JUMP_TO_DECISION', decisionId: id })}
-            onToast={showToast}
           />
         );
     }
   };
-
-  const retryCapabilities = useCallback(() => {
-    if (!projectKey) return;
-    void loadCapabilities(projectKey);
-  }, [loadCapabilities, projectKey]);
 
   return (
     <>
@@ -308,15 +202,11 @@ export function App({ port = defaultBridge, initialView = 'graph' }: AppProps) {
         decisions={decisions}
         selectedDecision={selectedDecision}
         paletteOpen={state.paletteOpen}
-        toast={state.toast}
+        toast={toast}
         onSelectView={handleNavigate}
         onToggleCurrentOnly={() => dispatch({ type: 'TOGGLE_CURRENT_ONLY' })}
         onRefresh={() => {
-          void loadGraph().then((ok) => {
-            if (ok) {
-              showToast('Knowledge graph refreshed', 'success');
-            }
-          });
+          void refresh({ notifyOnSuccess: true });
         }}
         onSelectDecision={(decisionId) => {
           if (decisionId) {
@@ -328,25 +218,14 @@ export function App({ port = defaultBridge, initialView = 'graph' }: AppProps) {
         onSetPaletteOpen={(open) => dispatch({ type: 'SET_PALETTE_OPEN', open })}
         onOpenSettings={() => setSettingsOpen(true)}
         onOpenTour={() => setTourOpen(true)}
-        onDismissToast={() => dispatch({ type: 'CLEAR_TOAST' })}
+        onDismissToast={dismissToast}
         inspectorExtra={
           selectedDecision ? (
             <ActionDetail
               decision={selectedDecision}
-              allDecisions={decisions}
-              relations={relations}
-              projectKey={projectKey}
-              bridge={port}
-              capabilities={effectiveCapabilities}
               onSelectDecision={(id) => dispatch({ type: 'SELECT_DECISION', decisionId: id })}
               onOpenEdit={(d) => setEditModalDecision(d)}
-              onUpdated={() => void loadGraph()}
-              onDeleted={() => {
-                dispatch({ type: 'SELECT_DECISION', decisionId: null });
-                void loadGraph();
-              }}
-              onTicketCreated={() => void loadGraph()}
-              onToast={showToast}
+              onDeleted={() => dispatch({ type: 'SELECT_DECISION', decisionId: null })}
             />
           ) : undefined
         }
@@ -356,65 +235,51 @@ export function App({ port = defaultBridge, initialView = 'graph' }: AppProps) {
 
       <Suspense fallback={null}>
         <EditNodeModal
-        isOpen={editModalDecision !== null}
-        decision={editModalDecision}
-        projectKey={projectKey}
-        bridge={port}
-        capabilities={effectiveCapabilities}
-        onClose={() => setEditModalDecision(null)}
-        onSaved={(saved) => {
-          dispatch({ type: 'SELECT_DECISION', decisionId: saved.id });
-          void loadGraph();
-        }}
-        onToast={showToast}
-      />
+          isOpen={editModalDecision !== null}
+          decision={editModalDecision}
+          onClose={() => setEditModalDecision(null)}
+          onSaved={(saved) => {
+            dispatch({ type: 'SELECT_DECISION', decisionId: saved.id });
+          }}
+        />
 
-      <QuickThoughtModal
-        isOpen={quickThoughtOpen}
-        projectKey={projectKey}
-        bridge={port}
-        initialSummary={quickThoughtInitialSummary}
-        capabilities={effectiveCapabilities}
-        onClose={() => {
-          setQuickThoughtOpen(false);
-          setQuickThoughtInitialSummary('');
-        }}
-        onSaved={(saved) => {
-          dispatch({ type: 'SELECT_DECISION', decisionId: saved.id });
-          void loadGraph();
-        }}
-        onToast={showToast}
-      />
+        <QuickThoughtModal
+          isOpen={quickThoughtOpen}
+          initialSummary={quickThoughtInitialSummary}
+          onClose={() => {
+            setQuickThoughtOpen(false);
+            setQuickThoughtInitialSummary('');
+          }}
+          onSaved={(saved) => {
+            dispatch({ type: 'SELECT_DECISION', decisionId: saved.id });
+          }}
+        />
 
-      <SettingsModal
-        isOpen={settingsOpen}
-        projectKey={projectKey}
-        bridge={port}
-        preferences={preferences}
-        onUpdatePreferences={handleUpdatePreferences}
-        capabilities={effectiveCapabilities}
-        webhookInfo={webhookInfo}
-        onClose={() => setSettingsOpen(false)}
-        onReplayTour={() => {
-          setSettingsOpen(false);
-          setTourOpen(true);
-        }}
-        onSeeded={() => void loadGraph()}
-        onToast={showToast}
-      />
+        <SettingsModal
+          isOpen={settingsOpen}
+          preferences={preferences}
+          onUpdatePreferences={handleUpdatePreferences}
+          onClose={() => setSettingsOpen(false)}
+          onReplayTour={() => {
+            setSettingsOpen(false);
+            setTourOpen(true);
+          }}
+        />
 
-      <OnboardingTourModal
-        isOpen={tourOpen}
-        projectKey={projectKey}
-        bridge={port}
-        isEmptyProject={decisions.length === 0}
-        capabilities={effectiveCapabilities}
-        onClose={() => setTourOpen(false)}
-        onSeeded={() => void loadGraph()}
-        onNavigateView={handleNavigate}
-        onToast={showToast}
-      />
+        <OnboardingTourModal
+          isOpen={tourOpen}
+          onClose={() => setTourOpen(false)}
+          onNavigateView={handleNavigate}
+        />
       </Suspense>
     </>
+  );
+}
+
+export function App({ port = defaultBridge, initialView = 'graph' }: AppProps) {
+  return (
+    <KnoxWorkspaceProvider port={port}>
+      <AppWorkspaceContent initialView={initialView} />
+    </KnoxWorkspaceProvider>
   );
 }

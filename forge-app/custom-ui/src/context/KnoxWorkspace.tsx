@@ -1,0 +1,249 @@
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from 'react';
+import type {
+  CapabilitySet,
+  DecisionRelation,
+  KnoxDecision,
+  RosterMember,
+  StatusReport,
+} from '../../../src/domain/types';
+import { READ_ONLY_CAPABILITIES } from '../lib/capabilities';
+import type { ToastState, ToastVariant } from '../components/layout/shellState';
+import type {
+  KnoxUiPort,
+  ProjectGraphPayload,
+  WebhookInfoPayload,
+} from '../services/port';
+
+export interface CapabilitiesSnapshot {
+  capabilities: CapabilitySet | null;
+  error: string | null;
+}
+
+export interface WorkspaceSnapshot {
+  projectKey: string;
+  graph: ProjectGraphPayload;
+  status: StatusReport | null;
+  webhookInfo: WebhookInfoPayload | null;
+  capabilities: CapabilitySet | null;
+  capabilitiesError: string | null;
+}
+
+export async function loadCapabilitiesSnapshot(
+  port: KnoxUiPort,
+  projectKey: string,
+): Promise<CapabilitiesSnapshot> {
+  try {
+    const capabilities = await port.getCurrentCapabilities(projectKey);
+    return { capabilities, error: null };
+  } catch (err) {
+    const error =
+      err instanceof Error ? err.message : 'Failed to load your Knox permissions';
+    return { capabilities: null, error };
+  }
+}
+
+export async function loadWorkspaceSnapshot(
+  port: KnoxUiPort,
+  existingProjectKey: string,
+): Promise<WorkspaceSnapshot> {
+  const projectKey = existingProjectKey || (await port.getProjectKey());
+  const [graph, status, webhookInfo, caps] = await Promise.all([
+    port.loadProjectGraph(projectKey),
+    port.getStatusReport(projectKey).catch(() => null),
+    port.getWebhookInfo().catch(() => null),
+    loadCapabilitiesSnapshot(port, projectKey),
+  ]);
+  return {
+    projectKey,
+    graph,
+    status,
+    webhookInfo,
+    capabilities: caps.capabilities,
+    capabilitiesError: caps.error,
+  };
+}
+
+export interface KnoxWorkspaceValue {
+  port: KnoxUiPort;
+  projectKey: string;
+  graph: ProjectGraphPayload | null;
+  decisions: KnoxDecision[];
+  relations: DecisionRelation[];
+  roster: RosterMember[];
+  status: StatusReport | null;
+  webhookInfo: WebhookInfoPayload | null;
+  capabilities: CapabilitySet | null;
+  effectiveCapabilities: CapabilitySet;
+  isLoading: boolean;
+  capabilitiesLoading: boolean;
+  capabilitiesError: string | null;
+  toast: ToastState | null;
+  showToast: (message: string, variant?: ToastVariant) => void;
+  dismissToast: () => void;
+  refresh: (options?: { notifyOnSuccess?: boolean }) => Promise<boolean>;
+  retryCapabilities: () => void;
+}
+
+const KnoxWorkspaceContext = createContext<KnoxWorkspaceValue | null>(null);
+
+export interface KnoxWorkspaceProviderProps {
+  port: KnoxUiPort;
+  children?: React.ReactNode;
+}
+
+export const KnoxWorkspaceProvider: React.FC<KnoxWorkspaceProviderProps> = ({
+  port,
+  children,
+}) => {
+  const [projectKey, setProjectKey] = useState<string>('');
+  const [graph, setGraph] = useState<ProjectGraphPayload | null>(null);
+  const [status, setStatus] = useState<StatusReport | null>(null);
+  const [capabilities, setCapabilities] = useState<CapabilitySet | null>(null);
+  const [webhookInfo, setWebhookInfo] = useState<WebhookInfoPayload | null>(null);
+  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [capabilitiesError, setCapabilitiesError] = useState<string | null>(null);
+  const [capabilitiesLoading, setCapabilitiesLoading] = useState<boolean>(true);
+  const [toast, setToast] = useState<ToastState | null>(null);
+
+  const showToast = useCallback((message: string, variant: ToastVariant = 'success') => {
+    setToast({ message, variant });
+  }, []);
+
+  const dismissToast = useCallback(() => {
+    setToast(null);
+  }, []);
+
+  const loadCapabilities = useCallback(
+    async (key: string) => {
+      setCapabilitiesLoading(true);
+      setCapabilitiesError(null);
+      const snapshot = await loadCapabilitiesSnapshot(port, key);
+      setCapabilities(snapshot.capabilities);
+      setCapabilitiesError(snapshot.error);
+      setCapabilitiesLoading(false);
+    },
+    [port],
+  );
+
+  const refresh = useCallback(
+    async (options?: { notifyOnSuccess?: boolean }): Promise<boolean> => {
+      setIsLoading(true);
+      setCapabilitiesLoading(true);
+      setCapabilitiesError(null);
+      try {
+        const snapshot = await loadWorkspaceSnapshot(port, projectKey);
+        setProjectKey(snapshot.projectKey);
+        setGraph(snapshot.graph);
+        if (snapshot.status) {
+          setStatus(snapshot.status);
+        }
+        if (snapshot.webhookInfo) {
+          setWebhookInfo(snapshot.webhookInfo);
+        }
+        setCapabilities(snapshot.capabilities);
+        setCapabilitiesError(snapshot.capabilitiesError);
+        if (options?.notifyOnSuccess) {
+          showToast('Knowledge graph refreshed', 'success');
+        }
+        return true;
+      } catch (err) {
+        const message =
+          err instanceof Error ? err.message : 'Failed to load project graph';
+        showToast(message, 'error');
+        return false;
+      } finally {
+        setIsLoading(false);
+        setCapabilitiesLoading(false);
+      }
+    },
+    [port, projectKey, showToast],
+  );
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(null), 3500);
+    return () => clearTimeout(timer);
+  }, [toast]);
+
+  const retryCapabilities = useCallback(() => {
+    if (!projectKey) return;
+    void loadCapabilities(projectKey);
+  }, [loadCapabilities, projectKey]);
+
+  const effectiveCapabilities = capabilities ?? READ_ONLY_CAPABILITIES;
+  const decisions = graph?.decisions ?? [];
+  const relations = graph?.relations ?? [];
+  const roster = graph?.roster ?? [];
+
+  const value = useMemo<KnoxWorkspaceValue>(
+    () => ({
+      port,
+      projectKey,
+      graph,
+      decisions,
+      relations,
+      roster,
+      status,
+      webhookInfo,
+      capabilities,
+      effectiveCapabilities,
+      isLoading,
+      capabilitiesLoading,
+      capabilitiesError,
+      toast,
+      showToast,
+      dismissToast,
+      refresh,
+      retryCapabilities,
+    }),
+    [
+      port,
+      projectKey,
+      graph,
+      decisions,
+      relations,
+      roster,
+      status,
+      webhookInfo,
+      capabilities,
+      effectiveCapabilities,
+      isLoading,
+      capabilitiesLoading,
+      capabilitiesError,
+      toast,
+      showToast,
+      dismissToast,
+      refresh,
+      retryCapabilities,
+    ],
+  );
+
+  return (
+    <KnoxWorkspaceContext.Provider value={value}>
+      {children}
+    </KnoxWorkspaceContext.Provider>
+  );
+};
+
+export function useKnoxWorkspace(): KnoxWorkspaceValue {
+  const ctx = useContext(KnoxWorkspaceContext);
+  if (!ctx) {
+    throw new Error('useKnoxWorkspace must be used within a KnoxWorkspaceProvider');
+  }
+  return ctx;
+}
+
+export function useOptionalKnoxWorkspace(): KnoxWorkspaceValue | null {
+  return useContext(KnoxWorkspaceContext);
+}

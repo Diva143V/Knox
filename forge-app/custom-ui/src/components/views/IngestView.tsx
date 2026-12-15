@@ -14,6 +14,7 @@ import type { CapabilitySet, DecisionKind, KnoxDecision } from '../../../../src/
 import { KIND_BADGE_STYLES } from '../../lib/kindStyles';
 import { parseConfluencePageId } from '../../../../src/domain/confluenceUrl';
 import type { IngestPreviewPayload, KnoxUiPort } from '../../services/port';
+import { useOptionalKnoxWorkspace } from '../../context/KnoxWorkspace';
 import type { ToastVariant } from '../layout/shellState';
 
 export const INGEST_TOOL_HINTS = [
@@ -34,8 +35,8 @@ const SAMPLE_TRANSCRIPT = `[antigravity] DECIDE: Use Forge SQL for decision stor
 [security-lead] GUARDRAIL: Never use api.asApp() for user-initiated Jira ticket creation (src/adapters/forgeJiraAdapter.ts)`;
 
 export interface IngestViewProps {
-  port: KnoxUiPort;
-  projectKey: string;
+  port?: KnoxUiPort;
+  projectKey?: string;
   capabilities?: CapabilitySet;
   onIngested?: () => void;
   onSelectDecision?: (decisionId: string) => void;
@@ -102,13 +103,23 @@ export async function importBundleAction(
 }
 
 export const IngestView: React.FC<IngestViewProps> = ({
-  port,
-  projectKey,
-  capabilities,
-  onIngested,
+  port: portProp,
+  projectKey: projectKeyProp,
+  capabilities: capabilitiesProp,
+  onIngested: onIngestedProp,
   onSelectDecision,
-  onToast,
+  onToast: onToastProp,
 }) => {
+  const workspace = useOptionalKnoxWorkspace();
+  const port = portProp ?? workspace?.port;
+  const projectKey = projectKeyProp ?? workspace?.projectKey ?? '';
+  const capabilities = capabilitiesProp ?? workspace?.effectiveCapabilities;
+  const onIngested =
+    onIngestedProp ?? (workspace ? () => void workspace.refresh() : undefined);
+  const onToast = onToastProp ?? workspace?.showToast;
+  if (!port) {
+    throw new Error('IngestView requires a KnoxWorkspaceProvider or port prop');
+  }
   const canMutate = capabilities?.canMutateDecisions ?? true;
   const [activeTab, setActiveTab] = useState<IngestTab>('transcript');
 

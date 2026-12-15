@@ -17,6 +17,7 @@ import type {
   KnoxDecision,
 } from '../../../../src/domain/types';
 import type { GraphDisplayMode } from '../../lib/graphLayout';
+import { useOptionalKnoxWorkspace } from '../../context/KnoxWorkspace';
 import { ActionNode } from './ActionNode';
 import { CausalEdge } from './CausalEdge';
 import { CircleNode } from './CircleNode';
@@ -39,9 +40,9 @@ const edgeTypes = {
 };
 
 export interface KnoxGraphCanvasProps {
-  projectKey: string;
-  decisions: KnoxDecision[];
-  relations: DecisionRelation[];
+  projectKey?: string;
+  decisions?: KnoxDecision[];
+  relations?: DecisionRelation[];
   selectedDecisionId: string | null;
   currentOnly: boolean;
   capabilities?: CapabilitySet;
@@ -51,16 +52,21 @@ export interface KnoxGraphCanvasProps {
 }
 
 export const KnoxGraphCanvas: React.FC<KnoxGraphCanvasProps> = ({
-  projectKey,
-  decisions,
-  relations,
+  projectKey: projectKeyProp,
+  decisions: decisionsProp,
+  relations: relationsProp,
   selectedDecisionId,
   currentOnly,
-  capabilities,
+  capabilities: capabilitiesProp,
   onSelectDecision,
   onToggleCurrentOnly,
   onOpenQuickThought,
 }) => {
+  const workspace = useOptionalKnoxWorkspace();
+  const projectKey = projectKeyProp ?? workspace?.projectKey ?? '';
+  const decisions = decisionsProp ?? workspace?.decisions ?? [];
+  const relations = relationsProp ?? workspace?.relations ?? [];
+  const capabilities = capabilitiesProp ?? workspace?.effectiveCapabilities;
   const canMutate = capabilities?.canMutateDecisions ?? true;
   const [viewMode, setViewMode] = useState<GraphDisplayMode>('cards');
   const [kindFilter, setKindFilter] = useState<DecisionKind | 'all'>('all');

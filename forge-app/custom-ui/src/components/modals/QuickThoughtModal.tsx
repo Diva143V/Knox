@@ -18,6 +18,7 @@ import type {
 import { KIND_BADGE_STYLES } from '../../lib/kindStyles';
 import type { KnoxUiPort } from '../../services/port';
 import type { ToastVariant } from '../layout/shellState';
+import { useOptionalKnoxWorkspace } from '../../context/KnoxWorkspace';
 
 export type ThoughtCategory =
   | 'doubt'
@@ -27,12 +28,12 @@ export type ThoughtCategory =
 
 export interface QuickThoughtModalProps {
   isOpen: boolean;
-  projectKey: string;
-  bridge: KnoxUiPort;
+  projectKey?: string;
+  bridge?: KnoxUiPort;
   initialSummary?: string;
   capabilities?: CapabilitySet;
   onClose: () => void;
-  onSaved: (decision: KnoxDecision) => void;
+  onSaved?: (decision: KnoxDecision) => void;
   onToast?: (message: string, variant?: ToastVariant) => void;
 }
 
@@ -120,14 +121,22 @@ const CATEGORIES: Array<{
 
 export const QuickThoughtModal: React.FC<QuickThoughtModalProps> = ({
   isOpen,
-  projectKey,
-  bridge,
+  projectKey: projectKeyProp,
+  bridge: bridgeProp,
   initialSummary,
-  capabilities,
+  capabilities: capabilitiesProp,
   onClose,
   onSaved,
-  onToast,
+  onToast: onToastProp,
 }) => {
+  const workspace = useOptionalKnoxWorkspace();
+  const projectKey = projectKeyProp ?? workspace?.projectKey ?? '';
+  const bridge = bridgeProp ?? workspace?.port;
+  if (!bridge) {
+    throw new Error('QuickThoughtModal requires a KnoxWorkspaceProvider or bridge prop');
+  }
+  const capabilities = capabilitiesProp ?? workspace?.effectiveCapabilities;
+  const onToast = onToastProp ?? workspace?.showToast;
   const canMutate = capabilities?.canMutateDecisions ?? true;
   const [category, setCategory] = useState<ThoughtCategory>('doubt');
   const [summary, setSummary] = useState(initialSummary ?? '');
@@ -165,7 +174,8 @@ export const QuickThoughtModal: React.FC<QuickThoughtModalProps> = ({
         contextSummary,
         filesInput,
       });
-      onSaved(created);
+      onSaved?.(created);
+      void workspace?.refresh();
       onToast?.(
         category === 'doubt'
           ? 'Open technical doubt recorded'

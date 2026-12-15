@@ -26,6 +26,7 @@ import {
 import { KnoxLogo } from '../ui/KnoxLogo';
 import type { KnoxUiPort, WebhookInfoPayload } from '../../services/port';
 import type { ToastVariant } from '../layout/shellState';
+import { useOptionalKnoxWorkspace } from '../../context/KnoxWorkspace';
 
 export type SettingsTabId =
   | 'appearance'
@@ -101,8 +102,8 @@ const SHORTCUT_ITEMS: Array<{ keys: string; description: string }> = [
 
 export interface SettingsModalProps {
   isOpen: boolean;
-  projectKey: string;
-  bridge: KnoxUiPort;
+  projectKey?: string;
+  bridge?: KnoxUiPort;
   preferences: ClientPreferences;
   onUpdatePreferences: (patch: Partial<ClientPreferences>) => void;
   capabilities?: CapabilitySet | null;
@@ -116,18 +117,30 @@ export interface SettingsModalProps {
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   isOpen,
-  projectKey,
-  bridge,
+  projectKey: projectKeyProp,
+  bridge: bridgeProp,
   preferences,
   onUpdatePreferences,
-  capabilities = null,
-  webhookInfo: initialWebhookInfo = null,
+  capabilities: capabilitiesProp,
+  webhookInfo: initialWebhookInfoProp,
   initialTab = 'appearance',
   onClose,
   onReplayTour,
-  onSeeded,
-  onToast,
+  onSeeded: onSeededProp,
+  onToast: onToastProp,
 }) => {
+  const workspace = useOptionalKnoxWorkspace();
+  const projectKey = projectKeyProp ?? workspace?.projectKey ?? '';
+  const bridge = bridgeProp ?? workspace?.port;
+  if (!bridge) {
+    throw new Error('SettingsModal requires a KnoxWorkspaceProvider or bridge prop');
+  }
+  const capabilities =
+    capabilitiesProp !== undefined ? capabilitiesProp : (workspace?.effectiveCapabilities ?? null);
+  const initialWebhookInfo =
+    initialWebhookInfoProp !== undefined ? initialWebhookInfoProp : (workspace?.webhookInfo ?? null);
+  const onSeeded = onSeededProp ?? (workspace ? () => void workspace.refresh() : undefined);
+  const onToast = onToastProp ?? workspace?.showToast;
   const [searchQuery, setSearchQuery] = useState('');
   const [activeTab, setActiveTab] = useState<SettingsTabId>(initialTab);
   const [seeding, setSeeding] = useState(false);
