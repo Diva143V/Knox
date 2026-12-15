@@ -52,7 +52,7 @@ describe('Confluence ADR import, demo seeder & Jira ADF builder', () => {
     expect(second).toEqual({ seededCount: 0, alreadySeeded: true });
 
     const all = await storage.listDecisions({ projectKey: 'KNOX' });
-    expect(all.length).toBe(6);
+    expect(all.length).toBe(9);
   });
 
   it('builds a valid Atlassian Document Format payload for created Jira issues', () => {
