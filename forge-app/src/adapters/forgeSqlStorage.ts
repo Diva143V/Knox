@@ -1,5 +1,4 @@
 import { migrationRunner, sql } from '@forge/sql';
-import { buildStatusReport, filterAndPaginateDecisions } from '../domain/queryFilter';
 import type {
   DecisionFilter,
   DecisionKind,
@@ -7,14 +6,11 @@ import type {
   DecisionSignificance,
   KnoxDecision,
   KnoxSession,
-  QueryActionsResult,
   QueryLogEntry,
   RelationType,
   RosterMember,
   RosterRole,
-  StatusReport,
   StoragePort,
-  UpdateDecisionInput,
 } from '../domain/types';
 
 interface DecisionRow {
@@ -195,52 +191,7 @@ export class ForgeSqlStorageAdapter implements StoragePort {
     return row ? mapDecisionRow(row) : null;
   }
 
-  async updateDecision(input: UpdateDecisionInput): Promise<KnoxDecision | null> {
-    const existing = await this.getDecision(input.projectKey, input.id);
-    if (!existing) return null;
-
-    const updated: KnoxDecision = {
-      ...existing,
-      summary: input.summary !== undefined ? input.summary : existing.summary,
-      kind: input.kind !== undefined ? input.kind : existing.kind,
-      rationale: input.rationale !== undefined ? input.rationale : existing.rationale,
-      rejectedAlternatives:
-        input.rejectedAlternatives !== undefined
-          ? input.rejectedAlternatives
-          : existing.rejectedAlternatives,
-      files: input.files !== undefined ? input.files : existing.files,
-      tags: input.tags !== undefined ? input.tags : existing.tags,
-      symbols: input.symbols !== undefined ? input.symbols : existing.symbols,
-      contextSummary:
-        input.contextSummary !== undefined ? input.contextSummary : existing.contextSummary,
-      significance:
-        input.significance !== undefined ? input.significance : existing.significance,
-      isCurrent:
-        input.isCurrent !== undefined ? input.isCurrent : existing.isCurrent,
-      isResolved:
-        input.isResolved !== undefined ? input.isResolved : existing.isResolved,
-      resolutionNote:
-        input.resolutionNote !== undefined ? input.resolutionNote : existing.resolutionNote,
-      waivedBy: input.waivedBy !== undefined ? input.waivedBy : existing.waivedBy,
-      waiveReason:
-        input.waiveReason !== undefined ? input.waiveReason : existing.waiveReason,
-      waivedIssueKey:
-        input.waivedIssueKey !== undefined ? input.waivedIssueKey : existing.waivedIssueKey,
-      repositorySlug:
-        input.repositorySlug !== undefined ? input.repositorySlug : existing.repositorySlug,
-      prNumber: input.prNumber !== undefined ? input.prNumber : existing.prNumber,
-    };
-
-    await this.saveDecision(updated);
-    return updated;
-  }
-
   async listDecisions(filter: DecisionFilter): Promise<KnoxDecision[]> {
-    const result = await this.queryActions(filter);
-    return result.items;
-  }
-
-  async queryActions(filter: DecisionFilter): Promise<QueryActionsResult> {
     await this.ensureReady();
     const clauses: string[] = ['project_key = ?'];
     const params: Array<string | number> = [filter.projectKey];
@@ -290,18 +241,7 @@ export class ForgeSqlStorageAdapter implements StoragePort {
       .bindParams(...params)
       .execute();
 
-    const mapped = result.rows.map(mapDecisionRow);
-    return filterAndPaginateDecisions(mapped, filter);
-  }
-
-  async getStatusReport(projectKey: string): Promise<StatusReport> {
-    const [decisions, sessions, roster, queryLogs] = await Promise.all([
-      this.listDecisions({ projectKey }),
-      this.listRecentSessions(projectKey, 100),
-      this.listRosterMembers(projectKey),
-      this.listQueryLogs(projectKey, 200),
-    ]);
-    return buildStatusReport(projectKey, decisions, sessions, roster, queryLogs);
+    return result.rows.map(mapDecisionRow);
   }
 
   async findDedupeCandidate(

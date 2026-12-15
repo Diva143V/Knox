@@ -62,14 +62,14 @@ describe('ForgeSqlStorageAdapter LIMIT bounds', () => {
     preparedStatement.execute.mockResolvedValue({ rows: [] });
   });
 
-  it('bounds queryActions to LIMIT 500 when limit is omitted or in-memory filtering is needed', async () => {
+  it('bounds listDecisions to LIMIT 500 when limit is omitted or in-memory filtering is needed', async () => {
     const storage = new ForgeSqlStorageAdapter();
 
-    await storage.queryActions({ projectKey: 'KNOX' });
+    await storage.listDecisions({ projectKey: 'KNOX' });
     expect(prepareMock).toHaveBeenCalledWith(expect.stringContaining('LIMIT 500'));
 
     prepareMock.mockClear();
-    await storage.queryActions({
+    await storage.listDecisions({
       projectKey: 'KNOX',
       text: 'oauth',
       limit: 10,
@@ -77,7 +77,7 @@ describe('ForgeSqlStorageAdapter LIMIT bounds', () => {
     expect(prepareMock).toHaveBeenCalledWith(expect.stringContaining('LIMIT 500'));
 
     prepareMock.mockClear();
-    await storage.queryActions({
+    await storage.listDecisions({
       projectKey: 'KNOX',
       limit: 25,
     });

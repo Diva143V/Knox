@@ -1,4 +1,5 @@
 import type { DecisionEngine } from './decisionEngine';
+import { updateDecisionInStorage } from './decisionStore';
 import { matchesPathPrefix, normalizePaths, tokenize } from './text';
 import type {
   GuardrailCheckResult,
@@ -176,7 +177,7 @@ export class GuardrailMatcher {
     issueKey?: string | null,
   ): Promise<KnoxDecision> {
     await this.storage.ensureReady();
-    const updated = await this.storage.updateDecision({
+    const updated = await updateDecisionInStorage(this.storage, {
       projectKey,
       id: decisionId,
       waivedBy: waivedBy.trim(),

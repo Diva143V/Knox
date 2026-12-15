@@ -29,7 +29,7 @@ describe('Storage V2/V3 query, sessions, and status report (T-A6)', () => {
       significance: 'minor',
     });
 
-    const page1 = await storage.queryActions({
+    const page1 = await engine.queryActions({
       projectKey: 'KNOX',
       limit: 1,
     });
@@ -38,7 +38,7 @@ describe('Storage V2/V3 query, sessions, and status report (T-A6)', () => {
     expect(page1.hasMore).toBe(true);
     expect(page1.nextCursor).toBeTruthy();
 
-    const page2 = await storage.queryActions({
+    const page2 = await engine.queryActions({
       projectKey: 'KNOX',
       limit: 1,
       cursor: page1.nextCursor ?? undefined,
@@ -46,7 +46,7 @@ describe('Storage V2/V3 query, sessions, and status report (T-A6)', () => {
     expect(page2.items).toHaveLength(1);
     expect(page2.hasMore).toBe(false);
 
-    const bySymbol = await storage.queryActions({
+    const bySymbol = await engine.queryActions({
       projectKey: 'KNOX',
       symbols: ['ForgeSqlStorageAdapter'],
       significance: 'major',
@@ -85,7 +85,7 @@ describe('Storage V2/V3 query, sessions, and status report (T-A6)', () => {
       files: ['src/domain/queryFilter.ts'],
     });
 
-    const report = await storage.getStatusReport('KNOX');
+    const report = await engine.getStatusReport('KNOX');
     expect(report.totalDecisions).toBe(2);
     expect(report.activeGuardrails).toBe(1);
     expect(report.openDoubts).toBe(1);
@@ -164,7 +164,7 @@ describe('Storage V2/V3 query, sessions, and status report (T-A6)', () => {
       summary: 'Waived guardrail',
       files: ['src/billing/stripe.ts'],
     });
-    await storage.updateDecision({
+    await engine.updateDecision({
       projectKey: 'KNOX',
       id: waivedGuardrail.id,
       waivedBy: 'admin-1',
@@ -213,7 +213,7 @@ describe('Storage V2/V3 query, sessions, and status report (T-A6)', () => {
       createdAt: '2026-12-14T04:00:00.000Z',
     });
 
-    const report = await storage.getStatusReport('KNOX');
+    const report = await engine.getStatusReport('KNOX');
     expect(report.guardrailHealth).toEqual({
       active: 1,
       waived: 1,
@@ -255,7 +255,7 @@ describe('Storage V2/V3 query, sessions, and status report (T-A6)', () => {
     expect(recorded.repositorySlug).toBe('acme/knox');
     expect(recorded.prNumber).toBe(42);
 
-    const updated = await storage.updateDecision({
+    const updated = await engine.updateDecision({
       projectKey: 'KNOX',
       id: recorded.id,
       prNumber: 43,

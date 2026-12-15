@@ -10,7 +10,80 @@ import type {
   QueryLogEntry,
   RosterMember,
   StatusReport,
+  StoragePort,
+  UpdateDecisionInput,
 } from './types';
+
+/**
+ * Merges mutable fields from an UpdateDecisionInput onto an existing KnoxDecision.
+ * Copies array fields so callers and in-memory stores cannot share mutable references.
+ */
+export function mergeDecisionUpdate(
+  existing: KnoxDecision,
+  input: UpdateDecisionInput,
+): KnoxDecision {
+  return {
+    ...existing,
+    summary: input.summary !== undefined ? input.summary : existing.summary,
+    kind: input.kind !== undefined ? input.kind : existing.kind,
+    rationale: input.rationale !== undefined ? input.rationale : existing.rationale,
+    rejectedAlternatives:
+      input.rejectedAlternatives !== undefined
+        ? [...input.rejectedAlternatives]
+        : existing.rejectedAlternatives,
+    files: input.files !== undefined ? [...input.files] : existing.files,
+    tags: input.tags !== undefined ? [...input.tags] : existing.tags,
+    symbols: input.symbols !== undefined ? [...input.symbols] : existing.symbols,
+    contextSummary:
+      input.contextSummary !== undefined ? input.contextSummary : existing.contextSummary,
+    significance:
+      input.significance !== undefined ? input.significance : existing.significance,
+    isCurrent: input.isCurrent !== undefined ? input.isCurrent : existing.isCurrent,
+    isResolved: input.isResolved !== undefined ? input.isResolved : existing.isResolved,
+    resolutionNote:
+      input.resolutionNote !== undefined ? input.resolutionNote : existing.resolutionNote,
+    waivedBy: input.waivedBy !== undefined ? input.waivedBy : existing.waivedBy,
+    waiveReason: input.waiveReason !== undefined ? input.waiveReason : existing.waiveReason,
+    waivedIssueKey:
+      input.waivedIssueKey !== undefined ? input.waivedIssueKey : existing.waivedIssueKey,
+    repositorySlug:
+      input.repositorySlug !== undefined ? input.repositorySlug : existing.repositorySlug,
+    prNumber: input.prNumber !== undefined ? input.prNumber : existing.prNumber,
+  };
+}
+
+/**
+ * Loads an existing decision from StoragePort, merges the update fields,
+ * and persists the updated record via saveDecision.
+ */
+export async function updateDecisionInStorage(
+  storage: StoragePort,
+  input: UpdateDecisionInput,
+): Promise<KnoxDecision | null> {
+  const existing = await storage.getDecision(input.projectKey, input.id);
+  if (!existing) return null;
+
+  const updated = mergeDecisionUpdate(existing, input);
+  await storage.saveDecision(updated);
+  return updated;
+}
+
+/**
+ * Queries raw project records from StoragePort and assembles the StatusReport.
+ */
+export async function fetchStatusReport(
+  storage: StoragePort,
+  projectKey: string,
+): Promise<StatusReport> {
+  await storage.ensureReady();
+  const [decisions, sessions, roster, queryLogs] = await Promise.all([
+    storage.listDecisions({ projectKey }),
+    storage.listRecentSessions(projectKey, 100),
+    storage.listRosterMembers(projectKey),
+    storage.listQueryLogs(projectKey, 200),
+  ]);
+  return buildStatusReport(projectKey, decisions, sessions, roster, queryLogs);
+}
 
 /**
  * Applies rich DecisionFilter predicates (text, file, actor, since, symbols,

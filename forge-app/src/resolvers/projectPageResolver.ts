@@ -244,7 +244,7 @@ export function createProjectPageHandlers(deps: ProjectPageDeps) {
 
     queryActions: async (payload: ResolverPayload, ctx?: HandlerContext) => {
       const { projectKey } = await authorizeRead(payload, ctx);
-      return deps.storage.queryActions({
+      return deps.decisions.queryActions({
         projectKey,
         text: optionalString(payload.text),
         file: optionalString(payload.file),
@@ -266,7 +266,7 @@ export function createProjectPageHandlers(deps: ProjectPageDeps) {
 
     getStatusReport: async (payload: ResolverPayload, ctx?: HandlerContext) => {
       const { projectKey } = await authorizeRead(payload, ctx);
-      return deps.storage.getStatusReport(projectKey);
+      return deps.decisions.getStatusReport(projectKey);
     },
 
     recordDecision: async (payload: ResolverPayload, ctx?: HandlerContext) => {
