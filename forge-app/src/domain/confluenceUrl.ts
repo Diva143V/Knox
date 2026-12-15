@@ -1,12 +1,13 @@
 const NUMERIC_PAGE_ID = /^\d+$/;
 
 /**
- * Resolves a Confluence page ID from a bare numeric ID or common Confluence URL shapes.
+ * Resolves a Confluence page ID from a bare numeric ID or common Confluence URL shapes,
+ * returning `null` when the input is empty or unrecognized.
  */
-export function parseConfluencePageId(input: string): string {
+export function tryParseConfluencePageId(input: string): string | null {
   const trimmed = input.trim();
   if (!trimmed) {
-    throw new Error('Confluence page ID or URL is required.');
+    return null;
   }
 
   if (NUMERIC_PAGE_ID.test(trimmed)) {
@@ -35,11 +36,27 @@ export function parseConfluencePageId(input: string): string {
         return fromPath;
       }
     } catch {
-      // fall through to error below
+      return null;
     }
   }
 
-  throw new Error(
-    'Unrecognized Confluence page reference. Use a numeric page ID or a URL containing /pages/{id} or pageId=.',
-  );
+  return null;
+}
+
+/**
+ * Resolves a Confluence page ID from a bare numeric ID or common Confluence URL shapes.
+ */
+export function parseConfluencePageId(input: string): string {
+  if (!input.trim()) {
+    throw new Error('Confluence page ID or URL is required.');
+  }
+
+  const pageId = tryParseConfluencePageId(input);
+  if (!pageId) {
+    throw new Error(
+      'Unrecognized Confluence page reference. Use a numeric page ID or a URL containing /pages/{id} or pageId=.',
+    );
+  }
+
+  return pageId;
 }

@@ -1,11 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { FakeConfluenceAdapter, FakeJiraAdapter, InMemoryStorageAdapter } from './fakes';
+import { tryParseConfluencePageId } from '../domain/confluenceUrl';
 import { DecisionEngine } from '../domain/decisionEngine';
-import {
-  extractGitHubVcsLinks,
-  IngestEngine,
-  parseConfluencePageId,
-} from '../domain/ingestEngine';
+import { IngestEngine } from '../domain/ingestEngine';
+import { extractGitHubVcsLinks } from '../domain/transcriptParser';
 import { exportProjectBundle, importProjectBundle } from '../domain/transfer';
 
 describe('IngestEngine & Bundle Transfer (T-A9)', () => {
@@ -131,7 +129,7 @@ describe('IngestEngine & Bundle Transfer (T-A9)', () => {
     const jira = new FakeJiraAdapter();
     const confluence = new FakeConfluenceAdapter();
 
-    expect(parseConfluencePageId('https://knox-dev.atlassian.net/wiki/spaces/ENG/pages/987654/ADR')).toBe(
+    expect(tryParseConfluencePageId('https://knox-dev.atlassian.net/wiki/spaces/ENG/pages/987654/ADR')).toBe(
       '987654',
     );
     expect(extractGitHubVcsLinks('See https://github.com/acme/knox/pull/42')).toEqual({
