@@ -1,4 +1,9 @@
 import api, { route, type Route } from '@forge/api';
+import {
+  buildIssueAdfDescription,
+  commentTextIncludes,
+  extractAdfText,
+} from '../domain/jiraAdf';
 import { browseUrlForIssue } from '../domain/jiraBrowseUrl';
 import { fetchWithRetry } from './httpRetry';
 import type {
@@ -293,82 +298,4 @@ export class ForgeJiraAdapter implements JiraPort {
       updatedAt: issue.fields?.updated ?? null,
     }));
   }
-}
-
-function extractAdfText(node: unknown): string {
-  if (typeof node === 'string') return node;
-  if (!node || typeof node !== 'object') return '';
-  if (Array.isArray(node)) return node.map(extractAdfText).filter(Boolean).join(' ');
-  const obj = node as Record<string, unknown>;
-  const parts: string[] = [];
-  if (typeof obj.text === 'string') parts.push(obj.text);
-  if (Array.isArray(obj.content)) {
-    const child = extractAdfText(obj.content);
-    if (child) parts.push(child);
-  }
-  return parts.join(' ');
-}
-
-function commentTextIncludes(
-  body: { content?: Array<{ content?: Array<{ text?: string }> }> } | undefined,
-  needle: string,
-): boolean {
-  if (!body?.content) return false;
-  for (const block of body.content) {
-    for (const inline of block.content ?? []) {
-      if (inline.text?.includes(needle)) return true;
-    }
-  }
-  return false;
-}
-
-export function buildIssueAdfDescription(input: CreateJiraIssueInput): Record<string, unknown> {
-  const blocks: Array<Record<string, unknown>> = [];
-
-  const addSection = (heading: string, text: string) => {
-    blocks.push({
-      type: 'heading',
-      attrs: { level: 3 },
-      content: [{ type: 'text', text: heading }],
-    });
-    blocks.push({
-      type: 'paragraph',
-      content: [{ type: 'text', text }],
-    });
-  };
-
-  if (input.rationale) {
-    addSection('Decision Rationale', input.rationale);
-  }
-  if (input.rejectedAlternatives && input.rejectedAlternatives.length > 0) {
-    addSection(
-      'Rejected Alternatives (Do Not Repeat)',
-      input.rejectedAlternatives.map((item) => `• ${item}`).join('\n'),
-    );
-  }
-  if (input.files && input.files.length > 0) {
-    addSection('Affected Files', input.files.join(', '));
-  }
-  if (input.sourceDecisionId || input.parentIssueKey) {
-    const meta = [
-      input.sourceDecisionId ? `Knox Decision ID: ${input.sourceDecisionId}` : null,
-      input.parentIssueKey ? `Related Jira Issue: ${input.parentIssueKey}` : null,
-    ]
-      .filter(Boolean)
-      .join(' | ');
-    addSection('Lineage', meta);
-  }
-
-  if (blocks.length === 0) {
-    blocks.push({
-      type: 'paragraph',
-      content: [{ type: 'text', text: input.summary }],
-    });
-  }
-
-  return {
-    version: 1,
-    type: 'doc',
-    content: blocks,
-  };
 }

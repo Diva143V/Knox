@@ -4,18 +4,25 @@ import { describe, expect, it, vi } from 'vitest';
 import { DemoBridgeAdapter } from '../services/demoBridge';
 import type { KnoxUiPort } from '../services/port';
 import type { CapabilitySet } from '../../../src/domain/types';
+import { KnoxWorkspaceProvider } from '../context/KnoxWorkspace';
+import { parseCommaList } from '../lib/parseCommaList';
 import {
-  FRAMEWORK_PACK_OPTIONS,
   ROSTER_ROLE_OPTIONS,
   RosterView,
+} from '../components/views/RosterView';
+import {
+  ArchitectureRulesPanel,
+  FRAMEWORK_PACK_OPTIONS,
   applyFrameworkPackAction,
-  buildAssigneeOptions,
   checkDiffAction,
   checkGuardrailsAction,
+} from '../components/views/ArchitectureRulesPanel';
+import {
+  TicketActionsPanel,
+  buildAssigneeOptions,
   createTicketAction,
-  parseCommaList,
   reassignIssueAction,
-} from '../components/views/RosterView';
+} from '../components/views/TicketActionsPanel';
 
 describe('RosterView (T-B10)', () => {
   it('renders Roster management, Create & Assign Ticket form, and Guardrail/Framework Pack panel', async () => {
@@ -180,5 +187,31 @@ describe('RosterView (T-B10)', () => {
     expect(html).toContain('Read-only');
     // Remove member button should not be active/present or should be disabled
     expect(html).toMatch(/disabled=""[^>]*aria-label="Remove Diwakar Venkat"|aria-label="Remove Diwakar Venkat"[^>]*disabled=""/);
+  });
+
+  it('renders TicketActionsPanel and ArchitectureRulesPanel via KnoxWorkspaceProvider without props', () => {
+    const port: KnoxUiPort = new DemoBridgeAdapter();
+    const html = renderToStaticMarkup(
+      React.createElement(
+        KnoxWorkspaceProvider,
+        { port },
+        React.createElement(TicketActionsPanel),
+        React.createElement(ArchitectureRulesPanel),
+      ),
+    );
+
+    expect(html).toContain('Create &amp; Assign Jira Ticket');
+    expect(html).toContain('Reassign Linked Issue');
+    expect(html).toContain('Guardrail Check');
+    expect(html).toContain('PR / Diff Guardrail Evaluator');
+  });
+
+  it('throws when decomposed panels are rendered without KnoxWorkspaceProvider or port prop', () => {
+    expect(() =>
+      renderToStaticMarkup(React.createElement(TicketActionsPanel)),
+    ).toThrow(/KnoxWorkspaceProvider/);
+    expect(() =>
+      renderToStaticMarkup(React.createElement(ArchitectureRulesPanel)),
+    ).toThrow(/KnoxWorkspaceProvider/);
   });
 });
