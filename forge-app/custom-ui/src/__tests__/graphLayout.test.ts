@@ -16,10 +16,11 @@ describe('Custom UI graphLayout & DemoBridgeAdapter (T-A10)', () => {
       byId.get('demo-1')!.position.y,
     );
 
+    const demo2 = decisions.find((d) => d.id === 'demo-2')!;
     const cosmos = buildDecisionGraphLayout(
       decisions,
       relations,
-      { search: 'asUser' },
+      { search: demo2.summary.slice(0, 18) },
       'cosmos',
     );
     const cosmosById = new Map(cosmos.nodes.map((n) => [n.id, n]));
