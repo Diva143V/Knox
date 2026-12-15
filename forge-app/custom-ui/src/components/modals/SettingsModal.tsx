@@ -643,7 +643,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <div>
                       <div className="font-medium text-[var(--foreground)]">Seed Demo Project</div>
                       <div className="text-[11px] text-[var(--muted-foreground)]">
-                        Populate sample decisions, guardrails, and roster owners for {projectKey}.
+                        Populate Decisions, Architecture Rules, Open Questions, tickets/PR metadata, and Team & Permissions for {projectKey}.
                       </div>
                     </div>
                     <button

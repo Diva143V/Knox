@@ -22,81 +22,246 @@ import type {
   WebhookInfoPayload,
 } from './port';
 
-/** In-memory Demo adapter for local `vite dev` preview and Vitest unit tests. */
-export class DemoBridgeAdapter implements KnoxUiPort {
-  private decisions: KnoxDecision[] = [
+/** Shared curated showcase graph for local preview (mirrors DecisionEngine.seedDemoProject). */
+function buildCuratedDemoGraph(projectKey = 'DEMO'): {
+  decisions: KnoxDecision[];
+  relations: DecisionRelation[];
+  roster: RosterMember[];
+} {
+  const now = new Date().toISOString();
+  const decisions: KnoxDecision[] = [
     {
       id: 'demo-1',
-      projectKey: 'DEMO',
+      projectKey,
       issueKey: null,
-      actor: 'architect',
+      actor: 'alex.chen',
       kind: 'decide',
-      summary: 'Run 100% Forge-Hosted with Forge SQL',
-      rationale: 'Keeps data inside Atlassian ("Runs on Atlassian").',
-      rejectedAlternatives: ['Forge Remote external server'],
-      files: ['src/adapters/forgeSqlStorage.ts'],
-      tags: ['architecture'],
-      symbols: ['ForgeSqlStorageAdapter'],
+      summary: 'Store the Knox decision graph in Forge SQL (100% Forge-hosted)',
+      rationale:
+        'Keeps Decision Intelligence in-tenant under Runs on Atlassian so Connect AI Editors (rovo:mcp) and Rovo share one StoragePort.',
+      rejectedAlternatives: ['Forge Remote external Postgres', 'Store the entire graph in a single 240 KiB KVS blob'],
+      files: ['forge-app/src/adapters/forgeSqlStorage.ts'],
+      tags: ['architecture', 'forge-sql', 'decision'],
+      symbols: ['ForgeSqlStorageAdapter', 'StoragePort'],
       significance: 'major',
       isCurrent: true,
       isResolved: true,
       resolutionNote: null,
       confluencePageId: null,
-      createdAt: new Date().toISOString(),
+      createdAt: now,
     },
     {
       id: 'demo-2',
-      projectKey: 'DEMO',
-      issueKey: 'DEMO-7',
-      actor: 'security-lead',
+      projectKey,
+      issueKey: null,
+      actor: 'alex.chen',
       kind: 'guardrail',
-      summary: 'Use api.asUser() for Jira ticket creation',
-      rationale: 'Preserves user permissions and reporter attribution.',
-      rejectedAlternatives: ['api.asApp() for user tickets'],
-      files: ['src/adapters/forgeJiraAdapter.ts'],
-      tags: ['security'],
+      summary: 'Contain all @forge/sql queries inside ForgeSqlStorageAdapter',
+      rationale: 'Architecture Rule for knox-check-guardrails and knox-check-diff.',
+      rejectedAlternatives: ['Raw SQL outside storage', 'Inline sql.prepare calls in UI resolvers'],
+      files: ['forge-app/src/adapters/forgeSqlStorage.ts', 'forge-app/src/domain/types.ts'],
+      tags: ['architecture-rule', 'seams', 'knox-check-guardrails'],
+      symbols: ['StoragePort'],
+      significance: 'major',
+      isCurrent: true,
+      isResolved: true,
+      resolutionNote: null,
+      confluencePageId: null,
+      createdAt: now,
+    },
+    {
+      id: 'demo-3',
+      projectKey,
+      issueKey: null,
+      actor: 'alex.chen',
+      kind: 'guardrail',
+      summary: 'Create Jira issues and search users with api.asUser()',
+      rationale: 'Architecture Rule for knox-create-ticket and reporter attribution.',
+      rejectedAlternatives: ['Use api.asApp() for user-triggered ticket creation'],
+      files: ['forge-app/src/adapters/forgeJiraAdapter.ts'],
+      tags: ['architecture-rule', 'jira', 'knox-create-ticket'],
       symbols: ['ForgeJiraAdapter'],
       significance: 'major',
       isCurrent: true,
       isResolved: true,
       resolutionNote: null,
       confluencePageId: null,
-      createdAt: new Date().toISOString(),
+      createdAt: now,
     },
     {
-      id: 'demo-3',
-      projectKey: 'DEMO',
+      id: 'demo-4',
+      projectKey,
       issueKey: null,
-      actor: 'rovo-mcp',
+      actor: 'cursor-agent',
+      kind: 'decide',
+      summary: 'Expose one action catalog to both rovo:agent and rovo:mcp',
+      rationale: 'Connect AI Editors must share knox-begin, knox-ask, knox-record-decision, and knox-check-diff.',
+      rejectedAlternatives: ['Maintain separate MCP and Rovo handler implementations'],
+      files: ['forge-app/src/actions/index.ts', 'forge-app/manifest.yml'],
+      tags: ['connect-ai-editors', 'rovo', 'mcp', 'knox-check-diff'],
+      symbols: ['knox-rovo-mcp', 'knox-rovo-agent'],
+      significance: 'major',
+      commitSha: 'a1b2c3d4e5f6789012345678abcdef0123456789',
+      prNumber: 42,
+      repositorySlug: 'Diva143V/Knox',
+      isCurrent: true,
+      isResolved: true,
+      resolutionNote: null,
+      confluencePageId: null,
+      createdAt: now,
+    },
+    {
+      id: 'demo-5',
+      projectKey,
+      issueKey: 'DEMO-101',
+      actor: 'sam.ortiz',
+      kind: 'note',
+      summary: 'User ticket DEMO-101: document Streamable HTTP MCP URL for Connect AI Editors',
+      rationale: 'Context Note from a user/Jira request for MCP setup docs.',
+      rejectedAlternatives: ['Keep mcp-remote SSE snippets that fail with -32020'],
+      files: ['forge-app/custom-ui/src/components/views/McpView.tsx', 'docs/MCP_SERVER_URL_CONFIG.md'],
+      tags: ['context-note', 'user-ticket', 'mcp', 'connect-ai-editors'],
+      significance: 'major',
+      isCurrent: true,
+      isResolved: true,
+      resolutionNote: null,
+      confluencePageId: null,
+      createdAt: now,
+    },
+    {
+      id: 'demo-6',
+      projectKey,
+      issueKey: 'DEMO-101',
+      actor: 'claude-code',
+      kind: 'decide',
+      summary: 'Ship MCP_SERVER_URL_CONFIG docs and native Streamable HTTP McpView snippets',
+      rationale: 'Closes DEMO-101 for Connect AI Editors demos.',
+      rejectedAlternatives: ['Document only in a private Confluence page'],
+      files: [
+        'docs/MCP_SERVER_URL_CONFIG.md',
+        'forge-app/custom-ui/src/components/views/McpView.tsx',
+        'forge-app/custom-ui/src/lib/mcpCatalog.ts',
+      ],
+      tags: ['decision', 'mcp', 'ticket-solved', 'knox-ask'],
+      significance: 'major',
+      commitSha: 'f0e1d2c3b4a5968778695a4b3c2d1e0f9a8b7c6d',
+      prNumber: 15,
+      repositorySlug: 'Diva143V/Knox',
+      isCurrent: true,
+      isResolved: true,
+      resolutionNote: null,
+      confluencePageId: null,
+      createdAt: now,
+    },
+    {
+      id: 'demo-7',
+      projectKey,
+      issueKey: null,
+      actor: 'antigravity',
       kind: 'doubt',
-      summary: 'Verify Jira 429 retry backoff on bulk follow-ups',
-      rationale: 'Concurrent ticket creation could trigger rate limits.',
-      rejectedAlternatives: [],
-      files: ['src/adapters/forgeJiraAdapter.ts'],
-      tags: ['resilience'],
+      summary: 'Open Question: confirm 429 retry backoff when knox-create-ticket storms fire',
+      rationale: 'Leave open so Question Resolvers can demo knox-resolve-doubt.',
+      rejectedAlternatives: ['Silently drop failed issue creation requests'],
+      files: ['forge-app/src/adapters/forgeJiraAdapter.ts', 'forge-app/src/adapters/httpRetry.ts'],
+      tags: ['open-question', 'jira', 'knox-create-ticket', 'resilience'],
       significance: 'major',
       isCurrent: true,
       isResolved: false,
       resolutionNote: null,
       confluencePageId: null,
-      createdAt: new Date().toISOString(),
+      createdAt: now,
+    },
+    {
+      id: 'demo-8',
+      projectKey,
+      issueKey: null,
+      actor: 'priya.shah',
+      kind: 'doubt',
+      summary: 'Open Question: must storage delete knox_relations when a decision is removed?',
+      rationale: 'Forge SQL omits ON DELETE CASCADE; resolved via knox-resolve-doubt.',
+      rejectedAlternatives: ['Leave orphan relation rows'],
+      files: ['forge-app/src/adapters/forgeSqlStorage.ts'],
+      tags: ['open-question', 'forge-sql', 'knox-resolve-doubt'],
+      significance: 'major',
+      isCurrent: true,
+      isResolved: true,
+      resolutionNote:
+        'Resolved with knox-resolve-doubt: ForgeSqlStorageAdapter.deleteDecision removes incident knox_relations rows before deleting the decision.',
+      confluencePageId: null,
+      createdAt: now,
+    },
+    {
+      id: 'demo-9',
+      projectKey,
+      issueKey: null,
+      actor: 'alex.chen',
+      kind: 'note',
+      summary: 'Recommendation: run weekly knox-index-confluence / ADR import for Import Knowledge',
+      rationale: 'Keep Search & Ask grounded via knox-import-confluence-adr and knox-index-confluence.',
+      rejectedAlternatives: ['Rely only on live IDE transcripts'],
+      files: ['forge-app/src/adapters/forgeConfluenceAdapter.ts', 'forge-app/src/domain/decisionEngine.ts'],
+      tags: ['recommendation', 'import-knowledge', 'knox-index-confluence', 'knox-ask'],
+      significance: 'minor',
+      isCurrent: true,
+      isResolved: true,
+      resolutionNote: null,
+      confluencePageId: null,
+      createdAt: now,
     },
   ];
-  private relations: DecisionRelation[] = [
-    { id: 'rel-1', projectKey: 'DEMO', sourceId: 'demo-2', targetId: 'demo-1', relationType: 'depends_on' },
-    { id: 'rel-2', projectKey: 'DEMO', sourceId: 'demo-3', targetId: 'demo-2', relationType: 'relates_to' },
+  const relations: DecisionRelation[] = [
+    { id: 'rel-1', projectKey, sourceId: 'demo-2', targetId: 'demo-1', relationType: 'implements' },
+    { id: 'rel-2', projectKey, sourceId: 'demo-3', targetId: 'demo-1', relationType: 'depends_on' },
+    { id: 'rel-3', projectKey, sourceId: 'demo-4', targetId: 'demo-1', relationType: 'implements' },
+    { id: 'rel-4', projectKey, sourceId: 'demo-6', targetId: 'demo-5', relationType: 'implements' },
+    { id: 'rel-5', projectKey, sourceId: 'demo-7', targetId: 'demo-3', relationType: 'relates_to' },
+    { id: 'rel-6', projectKey, sourceId: 'demo-8', targetId: 'demo-2', relationType: 'relates_to' },
+    { id: 'rel-7', projectKey, sourceId: 'demo-2', targetId: 'demo-8', relationType: 'resolves' },
   ];
-  private roster: RosterMember[] = [
+  const roster: RosterMember[] = [
     {
-      projectKey: 'DEMO',
-      accountId: 'demo-user-1',
-      displayName: 'Diwakar Venkat',
+      projectKey,
+      accountId: 'demo-alex',
+      displayName: 'Alex Chen',
       avatarUrl: null,
       role: 'guardrail_owner',
-      ownedPaths: ['src/adapters/'],
-      addedAt: new Date().toISOString(),
+      ownedPaths: ['forge-app/src/adapters/*'],
+      addedAt: now,
+    },
+    {
+      projectKey,
+      accountId: 'demo-priya',
+      displayName: 'Priya Shah',
+      avatarUrl: null,
+      role: 'doubt_resolver',
+      ownedPaths: ['forge-app/src/domain/*'],
+      addedAt: now,
+    },
+    {
+      projectKey,
+      accountId: 'demo-sam',
+      displayName: 'Sam Ortiz',
+      avatarUrl: null,
+      role: 'contributor',
+      ownedPaths: ['forge-app/custom-ui/*'],
+      addedAt: now,
     },
   ];
+  return { decisions, relations, roster };
+}
+
+/** In-memory Demo adapter for local `vite dev` preview and Vitest unit tests. */
+export class DemoBridgeAdapter implements KnoxUiPort {
+  private decisions: KnoxDecision[];
+  private relations: DecisionRelation[];
+  private roster: RosterMember[];
+
+  constructor() {
+    const graph = buildCuratedDemoGraph('DEMO');
+    this.decisions = graph.decisions;
+    this.relations = graph.relations;
+    this.roster = graph.roster;
+  }
 
   async getProjectKey() {
     return 'DEMO';
@@ -110,21 +275,27 @@ export class DemoBridgeAdapter implements KnoxUiPort {
     return { items, totalCount: items.length, hasMore: false, nextCursor: null };
   }
   async getStatusReport(projectKey: string): Promise<StatusReport> {
+    const byActor: Record<string, number> = {};
+    const byKind: Record<string, number> = {};
+    for (const d of this.decisions) {
+      byActor[d.actor] = (byActor[d.actor] ?? 0) + 1;
+      byKind[d.kind] = (byKind[d.kind] ?? 0) + 1;
+    }
     return {
       projectKey,
       totalDecisions: this.decisions.length,
       currentDecisions: this.decisions.filter((d) => d.isCurrent).length,
       openDoubts: this.decisions.filter((d) => d.kind === 'doubt' && !d.isResolved).length,
-      resolvedDoubts: 0,
+      resolvedDoubts: this.decisions.filter((d) => d.kind === 'doubt' && d.isResolved).length,
       activeGuardrails: this.decisions.filter((d) => d.kind === 'guardrail').length,
       supersededCount: 0,
       openSessions: 1,
       totalSessions: 1,
       rosterCount: this.roster.length,
-      byActor: { architect: 1, 'security-lead': 1, 'rovo-mcp': 1 },
-      byKind: { decide: 1, guardrail: 1, doubt: 1 },
+      byActor,
+      byKind,
       recentActivityByDay: [],
-      topFiles: [{ file: 'src/adapters/forgeJiraAdapter.ts', count: 2 }],
+      topFiles: [{ file: 'forge-app/src/adapters/forgeSqlStorage.ts', count: 3 }],
       knowledgeGaps: [],
       guardrailHealth: {
         active: this.decisions.filter((d) => d.kind === 'guardrail' && !d.waivedBy).length,
@@ -132,13 +303,20 @@ export class DemoBridgeAdapter implements KnoxUiPort {
         total: this.decisions.filter((d) => d.kind === 'guardrail').length,
       },
       ownershipCoverage: {
-        unownedFiles: ['src/adapters/forgeSqlStorage.ts'],
+        unownedFiles: [],
         ownerCount: this.roster.length,
       },
     };
   }
-  async seedDemoData() {
-    return { seededCount: 0, alreadySeeded: true };
+  async seedDemoData(projectKey: string) {
+    if (this.decisions.length > 0) {
+      return { seededCount: 0, alreadySeeded: true };
+    }
+    const graph = buildCuratedDemoGraph(projectKey || 'DEMO');
+    this.decisions = graph.decisions;
+    this.relations = graph.relations;
+    this.roster = graph.roster;
+    return { seededCount: graph.decisions.length, alreadySeeded: false };
   }
   async recordDecision(input: RecordDecisionInput): Promise<KnoxDecision> {
     const d: KnoxDecision = {
@@ -202,7 +380,12 @@ export class DemoBridgeAdapter implements KnoxUiPort {
     return { passed: true, findings: [] };
   }
   async searchAssignableUsers(): Promise<JiraUserSummary[]> {
-    return [{ accountId: 'demo-user-1', displayName: 'Diwakar Venkat', avatarUrl: null, active: true }];
+    return this.roster.map((m) => ({
+      accountId: m.accountId,
+      displayName: m.displayName,
+      avatarUrl: m.avatarUrl,
+      active: true,
+    }));
   }
   async addRosterMember(input: { projectKey: string; accountId: string; displayName: string; role: RosterRole; ownedPaths: string[] }) {
     const member: RosterMember = { ...input, avatarUrl: null, addedAt: new Date().toISOString() };

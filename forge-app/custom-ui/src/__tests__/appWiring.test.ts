@@ -93,17 +93,17 @@ describe('App wiring (T-B10)', () => {
     const caps = await demo.getCurrentCapabilities('DEMO');
     expect(caps.canMutateDecisions).toBe(true);
 
-    const reassigned = await demo.reassignIssue('DEMO', 'DEMO-7', 'demo-user-1');
+    const reassigned = await demo.reassignIssue('DEMO', 'DEMO-7', 'demo-alex');
     expect(reassigned).toEqual({ ok: true });
 
     const diffCheck = await demo.checkDiff({
       projectKey: 'DEMO',
-      diff: '+++ b/src/adapters/forgeJiraAdapter.ts\n+// change',
+      diff: '+++ b/forge-app/src/adapters/forgeJiraAdapter.ts\n+// change',
       commitSha: 'abc123',
       repositorySlug: 'acme/knox',
       prNumber: 9,
     });
-    expect(diffCheck.parsedFiles).toContain('src/adapters/forgeJiraAdapter.ts');
+    expect(diffCheck.parsedFiles).toContain('forge-app/src/adapters/forgeJiraAdapter.ts');
     expect(diffCheck.passed).toBe(false);
 
     const webhook = await demo.getWebhookInfo();

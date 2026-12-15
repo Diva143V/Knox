@@ -39,7 +39,7 @@ describe('RosterView (T-B10)', () => {
     );
 
     expect(html).toContain('Team &amp; Permissions');
-    expect(html).toContain('Diwakar Venkat');
+    expect(html).toContain('Alex Chen');
     expect(html).toContain('Create &amp; Assign');
     expect(html).toContain('Guardrail Check');
     for (const pack of FRAMEWORK_PACK_OPTIONS) {
@@ -52,7 +52,7 @@ describe('RosterView (T-B10)', () => {
       'contributor',
     ]);
     expect(html).toContain('guardrail_owner');
-    expect(html).toContain('Role for Diwakar Venkat');
+    expect(html).toContain('Role for Alex Chen');
   });
 
   it('parses comma-separated file globs and checks guardrails', async () => {
@@ -88,7 +88,7 @@ describe('RosterView (T-B10)', () => {
       projectKey: 'DEMO',
       decisionId: 'demo-3',
       issueType: 'Task',
-      assigneeAccountId: 'demo-user-1',
+      assigneeAccountId: 'demo-alex',
     });
     expect(ticket.key).toContain('DEMO-');
   });
@@ -147,8 +147,8 @@ describe('RosterView (T-B10)', () => {
     expect(new Set(ids).size).toBe(ids.length);
 
     const reassignSpy = vi.spyOn(port, 'reassignIssue');
-    const res = await reassignIssueAction(port, 'DEMO', 'DEMO-12', 'demo-user-1');
-    expect(reassignSpy).toHaveBeenCalledWith('DEMO', 'DEMO-12', 'demo-user-1');
+    const res = await reassignIssueAction(port, 'DEMO', 'DEMO-12', 'demo-alex');
+    expect(reassignSpy).toHaveBeenCalledWith('DEMO', 'DEMO-12', 'demo-alex');
     expect(res.ok).toBe(true);
 
     const html = renderToStaticMarkup(
@@ -179,7 +179,9 @@ describe('RosterView (T-B10)', () => {
 
     expect(html).toContain('Read-only');
     // Remove member button should not be active/present or should be disabled
-    expect(html).toMatch(/disabled=""[^>]*aria-label="Remove Diwakar Venkat"|aria-label="Remove Diwakar Venkat"[^>]*disabled=""/);
+    expect(html).toMatch(
+      /disabled=""[^>]*aria-label="Remove Alex Chen"|aria-label="Remove Alex Chen"[^>]*disabled=""/,
+    );
   });
 
   it('renders TicketActionsPanel and ArchitectureRulesPanel via KnoxWorkspaceProvider without props', () => {

@@ -59,4 +59,4 @@ Today that teammate must already be a Jira user on the site. The admin finds the
 
 ## Demo Spine
 
-**Enable external MCP in `admin.atlassian.com` → Open Knox Roster → Search teammate by email/name & set role → Connect Cursor/Antigravity via `serverUrl`/`url` + OAuth → Call `knox-record-decision` → Refresh Knox Graph in Jira.**
+**Enable external MCP in `admin.atlassian.com` → Load Sample Data / Seed Demo Project (Team & Permissions + MCP ticket/diff showcase graph) → Open Knox Roster → Search teammate by email/name & set role → Connect Cursor/Antigravity via `serverUrl`/`url` + OAuth → Call `knox-record-decision` → Refresh Knox Graph in Jira.**

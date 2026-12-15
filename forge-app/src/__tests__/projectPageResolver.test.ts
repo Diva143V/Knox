@@ -62,10 +62,29 @@ describe('projectPageResolver handlers', () => {
 
     const first = await handlers.seedDemoData({ projectKey: 'KNOX' }, TEST_CTX);
     expect(first.alreadySeeded).toBe(false);
-    expect(first.seededCount).toBeGreaterThan(0);
+    expect(first.seededCount).toBe(9);
 
     const decisions = await handlers.listDecisions({ projectKey: 'KNOX' }, TEST_CTX);
-    expect(decisions.length).toBeGreaterThanOrEqual(6);
+    expect(decisions).toHaveLength(9);
+    expect(decisions.some((d) => d.issueKey === 'DEMO-101')).toBe(true);
+    expect(decisions.some((d) => typeof d.prNumber === 'number' && d.commitSha)).toBe(true);
+    expect(
+      decisions.some((d) => d.kind === 'doubt' && d.isResolved && d.resolutionNote),
+    ).toBe(true);
+    expect(
+      decisions.some((d) => d.kind === 'doubt' && !d.isResolved),
+    ).toBe(true);
+    expect(
+      decisions.some((d) => d.kind === 'note' && d.tags.includes('recommendation')),
+    ).toBe(true);
+
+    const roster = await handlers.listRosterMembers({ projectKey: 'KNOX' }, TEST_CTX);
+    expect(roster).toHaveLength(3);
+    expect(roster.map((m) => m.accountId).sort()).toEqual([
+      'demo-alex',
+      'demo-priya',
+      'demo-sam',
+    ]);
 
     const second = await handlers.seedDemoData({ projectKey: 'KNOX' }, TEST_CTX);
     expect(second.alreadySeeded).toBe(true);
