@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { ForgeJiraAdapter } from '../adapters/forgeJiraAdapter';
 import { ForgeSqlStorageAdapter } from '../adapters/forgeSqlStorage';
 import { GuardrailMatcher } from '../domain/guardrailMatcher';
-import { extractFilePaths } from '../domain/ingestEngine';
+import { extractFilePaths } from '../domain/transcriptParser';
 import { syncKnoxIssueLinksToJira } from '../domain/issueLinkSync';
 import type { JiraPort, StoragePort } from '../domain/types';
 
