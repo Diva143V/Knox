@@ -46,7 +46,7 @@ describe('Confluence ADR import, demo seeder & Jira ADF builder', () => {
     const decisions = new DecisionEngine(storage);
 
     const first = await decisions.seedDemoProject('KNOX');
-    expect(first).toEqual({ seededCount: 6, alreadySeeded: false });
+    expect(first).toEqual({ seededCount: 9, alreadySeeded: false });
 
     const second = await decisions.seedDemoProject('KNOX');
     expect(second).toEqual({ seededCount: 0, alreadySeeded: true });
