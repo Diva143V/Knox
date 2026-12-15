@@ -14,8 +14,8 @@ import {
   UploadCloud,
   Users,
 } from 'lucide-react';
+import type { KnoxCapabilities } from '../../../../src/domain/authPolicy';
 import type {
-  CapabilitySet,
   GuardrailHealth,
   KnowledgeGap,
   KnoxDecision,
@@ -34,7 +34,7 @@ export interface DashboardViewProps {
   decisions?: KnoxDecision[];
   status?: StatusReport | null;
   isLoading?: boolean;
-  capabilities?: CapabilitySet;
+  capabilities?: KnoxCapabilities;
   onSelectDecision: (decisionId: string) => void;
   onNavigate: (view: ViewId) => void;
   onPromoteGap?: (query: string) => void;

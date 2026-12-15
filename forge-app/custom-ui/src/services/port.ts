@@ -1,7 +1,6 @@
 import type { KnoxCapabilities } from '../../../src/domain/authPolicy';
 import type {
   AskResult,
-  CapabilitySet,
   CreatedJiraIssue,
   DecisionFilter,
   DecisionKind,
@@ -122,7 +121,7 @@ export interface KnoxUiPort {
   commitIngest(projectKey: string, raw: string, toolHint?: string): Promise<IngestPreviewPayload & { storedCount: number }>;
   exportBundle(projectKey: string): Promise<Record<string, unknown>>;
   importBundle(projectKey: string, bundle: Record<string, unknown>): Promise<{ importedDecisions: number }>;
-  getCurrentCapabilities(projectKey: string): Promise<CapabilitySet>;
+  getCurrentCapabilities(projectKey: string): Promise<KnoxCapabilities>;
   reassignIssue(projectKey: string, issueKey: string, assigneeAccountId: string): Promise<{ ok: true }>;
   checkDiff(input: CheckDiffInput): Promise<CheckDiffResult>;
   getWebhookInfo(): Promise<WebhookInfoPayload>;

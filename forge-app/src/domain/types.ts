@@ -24,23 +24,6 @@ export type RosterRole =
   | 'reviewer'
   | 'contributor';
 
-export type CapabilityRole =
-  | 'admin'
-  | 'guardrail_owner'
-  | 'doubt_resolver'
-  | 'contributor'
-  | 'code_reviewer'
-  | 'viewer';
-
-export interface CapabilitySet {
-  role: CapabilityRole;
-  canManageRoster: boolean;
-  canWaiveGuardrail: boolean;
-  canDeleteDecision: boolean;
-  canMutateDecisions: boolean;
-  canCreateTicket: boolean;
-}
-
 export interface JiraPermissions {
   administerProjects: boolean;
   createIssues: boolean;

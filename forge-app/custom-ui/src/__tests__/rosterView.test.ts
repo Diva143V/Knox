@@ -3,9 +3,9 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { DemoBridgeAdapter } from '../services/demoBridge';
 import type { KnoxUiPort } from '../services/port';
-import type { CapabilitySet } from '../../../src/domain/types';
 import { KnoxWorkspaceProvider } from '../context/KnoxWorkspace';
 import { parseCommaList } from '../lib/parseCommaList';
+import { READ_ONLY_CAPABILITIES } from '../lib/capabilities';
 import {
   ROSTER_ROLE_OPTIONS,
   RosterView,
@@ -162,17 +162,10 @@ describe('RosterView (T-B10)', () => {
     expect(html).toContain('Reassign Linked Issue');
   });
 
-  it('gates Roster mutations, Waivers, and Ticket creation via CapabilitySet', async () => {
+  it('gates Roster mutations, Waivers, and Ticket creation via KnoxCapabilities', async () => {
     const port: KnoxUiPort = new DemoBridgeAdapter();
     const graph = await port.loadProjectGraph('DEMO');
-    const viewerCaps: CapabilitySet = {
-      role: 'viewer',
-      canManageRoster: false,
-      canWaiveGuardrail: false,
-      canDeleteDecision: false,
-      canMutateDecisions: false,
-      canCreateTicket: false,
-    };
+    const viewerCaps = READ_ONLY_CAPABILITIES;
 
     const html = renderToStaticMarkup(
       React.createElement(RosterView, {

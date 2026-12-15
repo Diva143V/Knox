@@ -1,7 +1,7 @@
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import type { CapabilitySet } from '../../../src/domain/types';
+import { DEFAULT_PERMISSIVE_CAPABILITIES } from '../lib/capabilities';
 import { DEFAULT_CLIENT_PREFERENCES } from '../lib/preferences';
 import { DemoBridgeAdapter } from '../services/demoBridge';
 import {
@@ -10,14 +10,7 @@ import {
   filterSettingsTabs,
 } from '../components/modals/SettingsModal';
 
-const adminCaps: CapabilitySet = {
-  role: 'admin',
-  canManageRoster: true,
-  canWaiveGuardrail: true,
-  canDeleteDecision: true,
-  canMutateDecisions: true,
-  canCreateTicket: true,
-};
+const adminCaps = DEFAULT_PERMISSIVE_CAPABILITIES;
 
 describe('SettingsModal (T-B11)', () => {
   it('exposes all 6 Cloud settings tabs and filters them by search query', () => {

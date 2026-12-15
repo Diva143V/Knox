@@ -6,8 +6,8 @@ import React, {
   useMemo,
   useState,
 } from 'react';
+import type { KnoxCapabilities } from '../../../src/domain/authPolicy';
 import type {
-  CapabilitySet,
   DecisionRelation,
   KnoxDecision,
   RosterMember,
@@ -22,7 +22,7 @@ import type {
 } from '../services/port';
 
 export interface CapabilitiesSnapshot {
-  capabilities: CapabilitySet | null;
+  capabilities: KnoxCapabilities | null;
   error: string | null;
 }
 
@@ -31,7 +31,7 @@ export interface WorkspaceSnapshot {
   graph: ProjectGraphPayload;
   status: StatusReport | null;
   webhookInfo: WebhookInfoPayload | null;
-  capabilities: CapabilitySet | null;
+  capabilities: KnoxCapabilities | null;
   capabilitiesError: string | null;
 }
 
@@ -79,8 +79,8 @@ export interface KnoxWorkspaceValue {
   roster: RosterMember[];
   status: StatusReport | null;
   webhookInfo: WebhookInfoPayload | null;
-  capabilities: CapabilitySet | null;
-  effectiveCapabilities: CapabilitySet;
+  capabilities: KnoxCapabilities | null;
+  effectiveCapabilities: KnoxCapabilities;
   isLoading: boolean;
   capabilitiesLoading: boolean;
   capabilitiesError: string | null;
@@ -105,7 +105,7 @@ export const KnoxWorkspaceProvider: React.FC<KnoxWorkspaceProviderProps> = ({
   const [projectKey, setProjectKey] = useState<string>('');
   const [graph, setGraph] = useState<ProjectGraphPayload | null>(null);
   const [status, setStatus] = useState<StatusReport | null>(null);
-  const [capabilities, setCapabilities] = useState<CapabilitySet | null>(null);
+  const [capabilities, setCapabilities] = useState<KnoxCapabilities | null>(null);
   const [webhookInfo, setWebhookInfo] = useState<WebhookInfoPayload | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [capabilitiesError, setCapabilitiesError] = useState<string | null>(null);

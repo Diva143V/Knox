@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createKnoxActionHandlers } from '../actions/index';
-import { AuthPolicy, createProjectAccessFromMaps } from '../domain/authPolicy';
+import { AuthPolicy } from '../domain/authPolicy';
 import { ContextEngine } from '../domain/contextEngine';
 import { DecisionEngine } from '../domain/decisionEngine';
 import { GuardrailMatcher } from '../domain/guardrailMatcher';
@@ -17,16 +17,14 @@ function withAuth<T extends Record<string, unknown>>(payload: T) {
 function createTestHandlers() {
   const storage = new InMemoryStorageAdapter();
   const jira = new FakeJiraAdapter();
+  jira.adminByProject.set('KNOX', true);
   const confluence = new FakeConfluenceAdapter();
   const decisions = new DecisionEngine(storage);
   const guardrails = new GuardrailMatcher(storage);
   const roster = new RosterEngine(storage, jira);
   const context = new ContextEngine(storage);
   const ingest = new IngestEngine(storage, decisions);
-  const access = createProjectAccessFromMaps({
-    administer: new Set(['test-admin', 'KNOX::test-admin']),
-  });
-  const auth = new AuthPolicy(storage, access);
+  const auth = new AuthPolicy(storage, jira);
 
   const handlers = createKnoxActionHandlers({
     storage,

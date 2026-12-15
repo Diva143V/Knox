@@ -6,12 +6,8 @@ import {
   parseRelationType,
   requireString,
 } from '../actions/schemas';
-import { ForgeConfluenceAdapter } from '../adapters/forgeConfluenceAdapter';
-import { ForgeJiraAdapter } from '../adapters/forgeJiraAdapter';
-import { ForgeSqlStorageAdapter } from '../adapters/forgeSqlStorage';
 import {
   AuthPolicy,
-  AuthorizationError,
   type KnoxCapabilities,
   type KnoxCapability,
   validateRosterRole,
@@ -23,7 +19,6 @@ import {
   GuardrailMatcher,
 } from '../domain/guardrailMatcher';
 import { IngestEngine, type IngestToolName } from '../domain/ingestEngine';
-import { createJiraProjectAccess } from '../domain/jiraProjectAccess';
 import { RosterEngine } from '../domain/rosterEngine';
 import { createAndLinkTicket } from '../domain/ticketLink';
 import { exportProjectBundle, importProjectBundle } from '../domain/transfer';
@@ -37,6 +32,15 @@ import type {
   StoragePort,
   TraceResult,
 } from '../domain/types';
+import {
+  authorizeMutate,
+  authorizeRead as runtimeAuthorizeRead,
+  defaultDeps,
+  requireMutatingAccountId as runtimeRequireMutatingAccountId,
+  type HandlerContext,
+} from '../runtime/entrypointRuntime';
+
+export type { HandlerContext };
 
 export interface ProjectPageDeps {
   storage: StoragePort;
@@ -50,44 +54,27 @@ export interface ProjectPageDeps {
 }
 
 type ResolverPayload = Record<string, unknown>;
-export type HandlerContext = { accountId?: string };
 
 export function createProjectPageHandlers(deps: ProjectPageDeps) {
   const guardrails = deps.guardrails ?? new GuardrailMatcher(deps.storage);
   const ingest = deps.ingest ?? new IngestEngine(deps.storage, deps.decisions);
   const { auth } = deps;
 
-  function requireMutatingAccountId(ctx?: HandlerContext): string {
-    const accountId = ctx?.accountId?.trim();
-    if (!accountId) {
-      throw new AuthorizationError('Authenticated accountId is required');
-    }
-    return accountId;
-  }
+  const requireMutatingAccountId = (ctx?: HandlerContext) =>
+    runtimeRequireMutatingAccountId(auth, ctx);
 
-  async function authorizeRead(
-    payload: ResolverPayload,
-    ctx: HandlerContext | undefined,
-  ): Promise<{ accountId: string; projectKey: string }> {
-    const projectKey = requireString(payload.projectKey, 'projectKey');
-    const accountId = auth.requireAccountId(ctx?.accountId);
-    await auth.requireCapability(projectKey, accountId, 'read');
-    return { projectKey, accountId };
-  }
+  const authorizeRead = (payload: ResolverPayload, ctx: HandlerContext | undefined) =>
+    runtimeAuthorizeRead(auth, payload, ctx);
 
-  async function authorize(
+  const authorize = (
     payload: ResolverPayload,
     ctx: HandlerContext | undefined,
     capability: KnoxCapability,
     mutating: boolean,
-  ): Promise<{ accountId: string; projectKey: string }> {
-    const projectKey = requireString(payload.projectKey, 'projectKey');
-    const accountId = mutating
-      ? requireMutatingAccountId(ctx)
-      : auth.requireAccountId(ctx?.accountId);
-    await auth.requireCapability(projectKey, accountId, capability);
-    return { projectKey, accountId };
-  }
+  ) =>
+    mutating
+      ? authorizeMutate(auth, payload, ctx, capability)
+      : runtimeAuthorizeRead(auth, payload, ctx);
 
   return {
     listDecisions: async (
@@ -449,16 +436,9 @@ export function createProjectPageHandlers(deps: ProjectPageDeps) {
     getCurrentCapabilities: async (
       payload: ResolverPayload,
       ctx?: HandlerContext,
-    ) => {
-      const projectKey = requireString(payload.projectKey, 'projectKey');
-      const accountId = auth.requireAccountId(ctx?.accountId);
-      const caps = await auth.resolveCapabilities(projectKey, accountId);
-      return {
-        ...caps,
-        canWaiveGuardrail: caps.canWaiveGuardrails,
-        canDeleteDecision: caps.canDeleteDecisions,
-        canCreateTicket: caps.canMutateDecisions || caps.canManageRoster,
-      };
+    ): Promise<KnoxCapabilities> => {
+      const { projectKey, accountId } = await authorizeRead(payload, ctx);
+      return auth.resolveCapabilities(projectKey, accountId);
     },
 
     reassignIssue: async (payload: ResolverPayload, ctx?: HandlerContext) => {
@@ -567,21 +547,6 @@ export function createProjectPageResolver(deps: ProjectPageDeps) {
   }
 
   return resolver.getDefinitions();
-}
-
-function defaultDeps(): ProjectPageDeps {
-  const storage = new ForgeSqlStorageAdapter();
-  const jira = new ForgeJiraAdapter();
-  const confluence = new ForgeConfluenceAdapter();
-  const access = createJiraProjectAccess(jira);
-  return {
-    storage,
-    jira,
-    confluence,
-    decisions: new DecisionEngine(storage),
-    roster: new RosterEngine(storage, jira),
-    auth: new AuthPolicy(storage, access),
-  };
 }
 
 export const handler = createProjectPageResolver(defaultDeps());

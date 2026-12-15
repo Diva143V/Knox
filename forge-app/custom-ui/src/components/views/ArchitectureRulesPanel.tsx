@@ -6,8 +6,8 @@ import {
   ShieldCheck,
   ShieldOff,
 } from 'lucide-react';
+import type { KnoxCapabilities } from '../../../../src/domain/authPolicy';
 import type {
-  CapabilitySet,
   GuardrailCheckResult,
   KnoxDecision,
 } from '../../../../src/domain/types';
@@ -77,7 +77,7 @@ export interface ArchitectureRulesPanelProps {
   port?: KnoxUiPort;
   projectKey?: string;
   decisions?: KnoxDecision[];
-  capabilities?: CapabilitySet;
+  capabilities?: KnoxCapabilities;
   onRefresh?: () => void;
   onSelectDecision?: (decisionId: string) => void;
   onToast?: (message: string, variant?: ToastVariant) => void;
@@ -161,7 +161,7 @@ export const ArchitectureRulesPanel: React.FC<ArchitectureRulesPanelProps> = ({
 
   const handleWaiveGuardrail = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!caps.canWaiveGuardrail) return;
+    if (!caps.canWaiveGuardrails) return;
     if (!waiveDecisionId || !waiveReason.trim()) {
       onError?.('Select a guardrail and enter a waive reason.');
       return;
@@ -340,7 +340,7 @@ export const ArchitectureRulesPanel: React.FC<ArchitectureRulesPanelProps> = ({
             />
             <button
               type="submit"
-              disabled={guardrailBusy || !waiveDecisionId || !caps.canWaiveGuardrail}
+              disabled={guardrailBusy || !waiveDecisionId || !caps.canWaiveGuardrails}
               className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md border border-[#d9a441]/40 bg-[rgba(217,164,65,0.14)] px-3.5 text-xs font-medium text-[#e3b341] hover:opacity-90 disabled:opacity-50"
             >
               <ShieldOff className="size-3.5" aria-hidden />

@@ -10,8 +10,8 @@ import {
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { Network, Plus } from 'lucide-react';
+import type { KnoxCapabilities } from '../../../../src/domain/authPolicy';
 import type {
-  CapabilitySet,
   DecisionKind,
   DecisionRelation,
   KnoxDecision,
@@ -45,7 +45,7 @@ export interface KnoxGraphCanvasProps {
   relations?: DecisionRelation[];
   selectedDecisionId: string | null;
   currentOnly: boolean;
-  capabilities?: CapabilitySet;
+  capabilities?: KnoxCapabilities;
   onSelectDecision: (decisionId: string | null) => void;
   onToggleCurrentOnly?: () => void;
   onOpenQuickThought?: () => void;

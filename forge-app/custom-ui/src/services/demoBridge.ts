@@ -1,7 +1,6 @@
 import type { KnoxCapabilities } from '../../../src/domain/authPolicy';
 import type {
   AskResult,
-  CapabilitySet,
   DecisionFilter,
   DecisionRelation,
   GuardrailCheckResult,
@@ -246,13 +245,19 @@ export class DemoBridgeAdapter implements KnoxUiPort {
   async importBundle() {
     return { importedDecisions: 0 };
   }
-  async getCurrentCapabilities(_projectKey: string): Promise<CapabilitySet> {
+  async getCurrentCapabilities(projectKey: string): Promise<KnoxCapabilities> {
     return {
-      role: 'admin',
+      role: 'project_admin',
+      accountId: 'demo-admin',
+      projectKey,
+      canRead: true,
       canManageRoster: true,
-      canWaiveGuardrail: true,
-      canDeleteDecision: true,
+      canWaiveGuardrails: true,
+      canDeleteDecisions: true,
       canMutateDecisions: true,
+      canResolveDoubts: true,
+      canImportExport: true,
+      canBootstrapRoster: true,
       canCreateTicket: true,
     };
   }

@@ -1,26 +1,23 @@
 import Resolver from '@forge/resolver';
 import { optionalString, requireString } from '../actions/schemas';
-import { ForgeJiraAdapter } from '../adapters/forgeJiraAdapter';
-import { ForgeSqlStorageAdapter } from '../adapters/forgeSqlStorage';
-import {
-  AuthPolicy,
-  AuthorizationError,
-  resolveCapabilities,
-} from '../domain/authPolicy';
+import { AuthPolicy, type KnoxCapabilities } from '../domain/authPolicy';
 import { DecisionEngine } from '../domain/decisionEngine';
 import { GuardrailMatcher } from '../domain/guardrailMatcher';
-import { createJiraProjectAccess } from '../domain/jiraProjectAccess';
 import { RosterEngine } from '../domain/rosterEngine';
 import { createAndLinkTicket } from '../domain/ticketLink';
 import type {
-  CapabilitySet,
   CreatedJiraIssue,
   GuardrailCheckResult,
   JiraPort,
   KnoxDecision,
   StoragePort,
 } from '../domain/types';
-import type { HandlerContext } from './projectPageResolver';
+import {
+  authorizeMutate as runtimeAuthorizeMutate,
+  authorizeRead as runtimeAuthorizeRead,
+  defaultDeps,
+  type HandlerContext,
+} from '../runtime/entrypointRuntime';
 
 export interface IssuePanelDeps {
   storage: StoragePort;
@@ -35,7 +32,7 @@ export interface IssuePanelContext {
   decisions: KnoxDecision[];
   openDoubts: KnoxDecision[];
   guardrails: GuardrailCheckResult;
-  capabilities?: CapabilitySet;
+  capabilities?: KnoxCapabilities;
 }
 
 type ResolverPayload = Record<string, unknown>;
@@ -43,34 +40,14 @@ type ResolverPayload = Record<string, unknown>;
 export function createIssuePanelHandlers(deps: IssuePanelDeps) {
   const { auth } = deps;
 
-  function requireMutatingAccountId(ctx?: HandlerContext): string {
-    const accountId = ctx?.accountId?.trim();
-    if (!accountId) {
-      throw new AuthorizationError('Authenticated accountId is required');
-    }
-    return accountId;
-  }
+  const authorizeRead = (payload: ResolverPayload, ctx: HandlerContext | undefined) =>
+    runtimeAuthorizeRead(auth, payload, ctx);
 
-  async function authorizeRead(
-    payload: ResolverPayload,
-    ctx: HandlerContext | undefined,
-  ): Promise<{ accountId: string; projectKey: string }> {
-    const projectKey = requireString(payload.projectKey, 'projectKey');
-    const accountId = auth.requireAccountId(ctx?.accountId);
-    await auth.requireCapability(projectKey, accountId, 'read');
-    return { projectKey, accountId };
-  }
-
-  async function authorizeMutate(
+  const authorizeMutate = (
     payload: ResolverPayload,
     ctx: HandlerContext | undefined,
     capability: 'mutateDecisions' | 'resolveDoubts' | 'waiveGuardrails',
-  ): Promise<{ accountId: string; projectKey: string }> {
-    const projectKey = requireString(payload.projectKey, 'projectKey');
-    const accountId = requireMutatingAccountId(ctx);
-    await auth.requireCapability(projectKey, accountId, capability);
-    return { projectKey, accountId };
-  }
+  ) => runtimeAuthorizeMutate(auth, payload, ctx, capability);
 
   return {
     loadIssueContext: async (
@@ -80,19 +57,10 @@ export function createIssuePanelHandlers(deps: IssuePanelDeps) {
       const { projectKey, accountId } = await authorizeRead(payload, ctx);
       const issueKey = requireString(payload.issueKey, 'issueKey');
 
-      const [decisions, perms, roster] = await Promise.all([
+      const [decisions, capabilities] = await Promise.all([
         deps.decisions.listDecisions({ projectKey, issueKey }),
-        deps.jira.getMyPermissions(projectKey).catch(() => ({
-          administerProjects: false,
-          createIssues: false,
-          assignIssues: false,
-        })),
-        deps.storage.listRosterMembers(projectKey),
+        auth.resolveCapabilities(projectKey, accountId),
       ]);
-      const capabilities = resolveCapabilities(
-        { accountId, jiraPermissions: perms },
-        roster,
-      );
       const openDoubts = decisions.filter((d) => d.kind === 'doubt' && !d.isResolved);
 
       const files = [
@@ -234,20 +202,6 @@ export function createIssuePanelResolver(deps: IssuePanelDeps) {
   }
 
   return resolver.getDefinitions();
-}
-
-function defaultDeps(): IssuePanelDeps {
-  const storage = new ForgeSqlStorageAdapter();
-  const jira = new ForgeJiraAdapter();
-  const access = createJiraProjectAccess(jira);
-  return {
-    storage,
-    jira,
-    decisions: new DecisionEngine(storage),
-    guardrails: new GuardrailMatcher(storage),
-    roster: new RosterEngine(storage, jira),
-    auth: new AuthPolicy(storage, access),
-  };
 }
 
 export const handler = createIssuePanelResolver(defaultDeps());

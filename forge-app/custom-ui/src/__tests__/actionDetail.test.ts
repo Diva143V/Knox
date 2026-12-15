@@ -1,7 +1,8 @@
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import type { CapabilitySet, DecisionRelation, KnoxDecision } from '../../../src/domain/types';
+import { READ_ONLY_CAPABILITIES } from '../lib/capabilities';
+import type { DecisionRelation, KnoxDecision } from '../../../src/domain/types';
 import { DemoBridgeAdapter } from '../services/demoBridge';
 import {
   ActionDetail,
@@ -201,15 +202,8 @@ describe('ActionDetail Inspector & KnoxUiPort mutations (T-B8)', () => {
     expect(res.ok).toBe(true);
   });
 
-  it('gates Edit/Resolve/Waive/Delete/Ticket/Reassign actions via CapabilitySet', () => {
-    const viewerCaps: CapabilitySet = {
-      role: 'viewer',
-      canManageRoster: false,
-      canWaiveGuardrail: false,
-      canDeleteDecision: false,
-      canMutateDecisions: false,
-      canCreateTicket: false,
-    };
+  it('gates Edit/Resolve/Waive/Delete/Ticket/Reassign actions via KnoxCapabilities', () => {
+    const viewerCaps = READ_ONLY_CAPABILITIES;
 
     const htmlDoubt = renderToStaticMarkup(
       React.createElement(ActionDetail, {

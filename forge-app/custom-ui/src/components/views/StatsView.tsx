@@ -11,8 +11,8 @@ import {
   ShieldCheck,
   Users,
 } from 'lucide-react';
+import type { KnoxCapabilities } from '../../../../src/domain/authPolicy';
 import type {
-  CapabilitySet,
   GuardrailHealth,
   KnowledgeGap,
   KnoxDecision,
@@ -31,7 +31,7 @@ export interface StatsViewProps {
   decisions?: KnoxDecision[];
   status?: StatusReport | null;
   isLoading?: boolean;
-  capabilities?: CapabilitySet;
+  capabilities?: KnoxCapabilities;
   onNavigate?: (view: ViewId) => void;
   onPromoteGap?: (query: string) => void;
 }

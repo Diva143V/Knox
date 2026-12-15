@@ -1,6 +1,3 @@
-import { ForgeConfluenceAdapter } from '../adapters/forgeConfluenceAdapter';
-import { ForgeJiraAdapter } from '../adapters/forgeJiraAdapter';
-import { ForgeSqlStorageAdapter } from '../adapters/forgeSqlStorage';
 import {
   AuthPolicy,
   type KnoxCapability,
@@ -10,10 +7,14 @@ import { ContextEngine } from '../domain/contextEngine';
 import { DecisionEngine } from '../domain/decisionEngine';
 import { GuardrailMatcher } from '../domain/guardrailMatcher';
 import { IngestEngine } from '../domain/ingestEngine';
-import { createJiraProjectAccess } from '../domain/jiraProjectAccess';
 import { RosterEngine } from '../domain/rosterEngine';
 import { createAndLinkTicket } from '../domain/ticketLink';
 import type { ConfluencePort, JiraPort, StoragePort } from '../domain/types';
+import {
+  authorizeMutate,
+  defaultDeps,
+  resolveActorAccountId,
+} from '../runtime/entrypointRuntime';
 import {
   optionalString,
   parseContextView,
@@ -153,20 +154,7 @@ export function createKnoxActionHandlers(deps: KnoxActionDeps) {
   } = deps;
 
   async function resolveAccountId(context: ForgeActionContext): Promise<string> {
-    if (context.accountId?.trim()) {
-      return context.accountId.trim();
-    }
-    if (deps.jira) {
-      try {
-        const me = await deps.jira.getMyself();
-        if (me.accountId?.trim()) {
-          return me.accountId.trim();
-        }
-      } catch {
-        // Fall through to requireAccountId error.
-      }
-    }
-    return auth.requireAccountId(context.accountId);
+    return resolveActorAccountId(auth, context, deps.jira);
   }
 
   async function authorizeAction(
@@ -174,8 +162,13 @@ export function createKnoxActionHandlers(deps: KnoxActionDeps) {
     context: ForgeActionContext,
     capability: KnoxCapability,
   ): Promise<string> {
-    const accountId = await resolveAccountId(context);
-    await auth.requireCapability(projectKey, accountId, capability);
+    const { accountId } = await authorizeMutate(
+      auth,
+      projectKey,
+      context,
+      capability,
+      deps.jira,
+    );
     return accountId;
   }
 
@@ -698,23 +691,7 @@ export function createKnoxActionHandlers(deps: KnoxActionDeps) {
   };
 }
 
-const storage = new ForgeSqlStorageAdapter();
-const decisionsEngine = new DecisionEngine(storage);
-const defaultJira = new ForgeJiraAdapter();
-const defaultAccess = createJiraProjectAccess(defaultJira);
-const defaultDeps: KnoxActionDeps = {
-  storage,
-  jira: defaultJira,
-  decisions: decisionsEngine,
-  guardrails: new GuardrailMatcher(storage),
-  roster: new RosterEngine(storage, defaultJira),
-  confluence: new ForgeConfluenceAdapter(),
-  context: new ContextEngine(storage),
-  ingest: new IngestEngine(storage, decisionsEngine),
-  auth: new AuthPolicy(storage, defaultAccess),
-};
-
-const handlers = createKnoxActionHandlers(defaultDeps);
+const handlers = createKnoxActionHandlers(defaultDeps());
 
 export const knoxRecordDecision = handlers.knoxRecordDecision;
 export const knoxCheckGuardrails = handlers.knoxCheckGuardrails;

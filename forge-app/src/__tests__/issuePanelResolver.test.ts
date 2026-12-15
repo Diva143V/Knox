@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AuthPolicy, createProjectAccessFromMaps } from '../domain/authPolicy';
+import { AuthPolicy } from '../domain/authPolicy';
 import { DecisionEngine } from '../domain/decisionEngine';
 import { GuardrailMatcher } from '../domain/guardrailMatcher';
 import { createIssuePanelHandlers } from '../resolvers/issuePanelResolver';
@@ -11,13 +11,11 @@ const TEST_CTX = { accountId: 'test-admin' };
 function createTestHandlers() {
   const storage = new InMemoryStorageAdapter();
   const jira = new FakeJiraAdapter();
+  jira.adminByProject.set('DEMO', true);
   const decisions = new DecisionEngine(storage);
   const guardrails = new GuardrailMatcher(storage);
   const roster = new RosterEngine(storage, jira);
-  const access = createProjectAccessFromMaps({
-    administer: new Set(['test-admin', 'DEMO::test-admin']),
-  });
-  const auth = new AuthPolicy(storage, access);
+  const auth = new AuthPolicy(storage, jira);
   return {
     storage,
     jira,
@@ -274,6 +272,7 @@ describe('issuePanelResolver handlers', () => {
 
   it('returns capabilities in loadIssueContext, enforces RBAC, and derives actor/waivedBy from context.accountId', async () => {
     const { decisions, jira, roster, handlers } = createTestHandlers();
+    jira.adminByProject.set('DEMO', false);
     jira.permissions = {
       administerProjects: false,
       createIssues: false,
@@ -318,14 +317,14 @@ describe('issuePanelResolver handlers', () => {
     );
     expect(viewerCtx.capabilities?.role).toBe('contributor');
     expect(viewerCtx.capabilities?.canMutateDecisions).toBe(true);
-    expect(viewerCtx.capabilities?.canWaiveGuardrail).toBe(false);
+    expect(viewerCtx.capabilities?.canWaiveGuardrails).toBe(false);
 
     const ownerCtx = await handlers.loadIssueContext(
       { projectKey: 'DEMO', issueKey: 'DEMO-15' },
       { accountId: 'acc-owner' },
     );
     expect(ownerCtx.capabilities?.role).toBe('guardrail_owner');
-    expect(ownerCtx.capabilities?.canWaiveGuardrail).toBe(true);
+    expect(ownerCtx.capabilities?.canWaiveGuardrails).toBe(true);
 
     // Unlisted user cannot resolve doubts; missing context fails closed on all mutating handlers
     await expect(

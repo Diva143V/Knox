@@ -2,7 +2,6 @@ import { invoke, view } from '@forge/bridge';
 import type { KnoxCapabilities } from '../../../src/domain/authPolicy';
 import type {
   AskResult,
-  CapabilitySet,
   CreatedJiraIssue,
   DecisionFilter,
   GuardrailCheckResult,
@@ -141,7 +140,7 @@ export class ForgeBridgeAdapter implements KnoxUiPort {
     return callResolver<{ importedDecisions: number }>('importBundle', { projectKey, bundle });
   }
   getCurrentCapabilities(projectKey: string) {
-    return callResolver<CapabilitySet>('getCurrentCapabilities', { projectKey });
+    return callResolver<KnoxCapabilities>('getCurrentCapabilities', { projectKey });
   }
   reassignIssue(projectKey: string, issueKey: string, assigneeAccountId: string) {
     return callResolver<{ ok: true }>('reassignIssue', {

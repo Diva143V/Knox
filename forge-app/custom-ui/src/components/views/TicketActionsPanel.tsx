@@ -5,8 +5,8 @@ import {
   Ticket,
   UserCheck,
 } from 'lucide-react';
+import type { KnoxCapabilities } from '../../../../src/domain/authPolicy';
 import type {
-  CapabilitySet,
   CreatedJiraIssue,
   JiraUserSummary,
   KnoxDecision,
@@ -100,7 +100,7 @@ export interface TicketActionsPanelProps {
   projectKey?: string;
   decisions?: KnoxDecision[];
   roster?: RosterMember[];
-  capabilities?: CapabilitySet;
+  capabilities?: KnoxCapabilities;
   onRefresh?: () => void;
   onToast?: (message: string, variant?: ToastVariant) => void;
   onError?: (message: string | null) => void;

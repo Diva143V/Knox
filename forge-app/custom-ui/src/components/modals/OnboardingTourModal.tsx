@@ -11,7 +11,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import type { CapabilitySet } from '../../../../src/domain/types';
+import type { KnoxCapabilities } from '../../../../src/domain/authPolicy';
 import { setOnboardingCompleted } from '../../lib/preferences';
 import type { KnoxUiPort } from '../../services/port';
 import type { ToastVariant, ViewId } from '../layout/shellState';
@@ -83,7 +83,7 @@ export interface OnboardingTourModalProps {
   bridge?: KnoxUiPort;
   isEmptyProject?: boolean;
   initialStep?: number;
-  capabilities?: CapabilitySet;
+  capabilities?: KnoxCapabilities;
   onClose: () => void;
   onSeeded?: (result: { seededCount: number; alreadySeeded: boolean }) => void;
   onNavigateView?: (view: ViewId) => void;

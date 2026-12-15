@@ -10,7 +10,8 @@ import {
   Sparkles,
   UploadCloud,
 } from 'lucide-react';
-import type { CapabilitySet, DecisionKind, KnoxDecision } from '../../../../src/domain/types';
+import type { KnoxCapabilities } from '../../../../src/domain/authPolicy';
+import type { DecisionKind, KnoxDecision } from '../../../../src/domain/types';
 import { KIND_BADGE_STYLES } from '../../lib/kindStyles';
 import { parseConfluencePageId } from '../../../../src/domain/confluenceUrl';
 import type { IngestPreviewPayload, KnoxUiPort } from '../../services/port';
@@ -37,7 +38,7 @@ const SAMPLE_TRANSCRIPT = `[antigravity] DECIDE: Use Forge SQL for decision stor
 export interface IngestViewProps {
   port?: KnoxUiPort;
   projectKey?: string;
-  capabilities?: CapabilitySet;
+  capabilities?: KnoxCapabilities;
   onIngested?: () => void;
   onSelectDecision?: (decisionId: string) => void;
   onToast?: (message: string, variant?: ToastVariant) => void;

@@ -9,8 +9,8 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
+import type { KnoxCapabilities } from '../../../../src/domain/authPolicy';
 import type {
-  CapabilitySet,
   DecisionKind,
   DecisionSignificance,
   KnoxDecision,
@@ -31,7 +31,7 @@ export interface QuickThoughtModalProps {
   projectKey?: string;
   bridge?: KnoxUiPort;
   initialSummary?: string;
-  capabilities?: CapabilitySet;
+  capabilities?: KnoxCapabilities;
   onClose: () => void;
   onSaved?: (decision: KnoxDecision) => void;
   onToast?: (message: string, variant?: ToastVariant) => void;

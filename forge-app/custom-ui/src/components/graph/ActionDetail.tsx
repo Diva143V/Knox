@@ -17,8 +17,8 @@ import {
   Trash2,
   UserCheck,
 } from 'lucide-react';
+import type { KnoxCapabilities } from '../../../../src/domain/authPolicy';
 import type {
-  CapabilitySet,
   CreatedJiraIssue,
   DecisionRelation,
   JiraUserSummary,
@@ -36,7 +36,7 @@ export interface ActionDetailProps {
   relations?: DecisionRelation[];
   projectKey?: string;
   bridge?: KnoxUiPort;
-  capabilities?: CapabilitySet;
+  capabilities?: KnoxCapabilities;
   onSelectDecision: (decisionId: string) => void;
   onOpenEdit: (decision: KnoxDecision) => void;
   onUpdated?: (decision: KnoxDecision) => void;
@@ -296,8 +296,8 @@ export const ActionDetail: React.FC<ActionDetailProps> = ({
 
   const isReadOnly =
     !caps.canMutateDecisions &&
-    !caps.canWaiveGuardrail &&
-    !caps.canDeleteDecision &&
+    !caps.canWaiveGuardrails &&
+    !caps.canDeleteDecisions &&
     !caps.canCreateTicket;
 
   return (
@@ -370,7 +370,7 @@ export const ActionDetail: React.FC<ActionDetailProps> = ({
           </button>
         )}
 
-        {decision.kind === 'guardrail' && !decision.waivedBy && caps.canWaiveGuardrail && (
+        {decision.kind === 'guardrail' && !decision.waivedBy && caps.canWaiveGuardrails && (
           <button
             type="button"
             onClick={() => setIsWaiving((v) => !v)}
@@ -381,7 +381,7 @@ export const ActionDetail: React.FC<ActionDetailProps> = ({
           </button>
         )}
 
-        {caps.canDeleteDecision && (!confirmDelete ? (
+        {caps.canDeleteDecisions && (!confirmDelete ? (
           <button
             type="button"
             onClick={() => setConfirmDelete(true)}

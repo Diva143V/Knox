@@ -11,9 +11,9 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
+import type { KnoxCapabilities } from '../../../../src/domain/authPolicy';
 import type {
   AskResult,
-  CapabilitySet,
   DecisionFilter,
   DecisionKind,
   KnoxDecision,
@@ -51,7 +51,7 @@ export interface QueryViewProps {
   selectedDecisionId?: string | null;
   initialMode?: QueryMode;
   initialAnswer?: AskResult | null;
-  capabilities?: CapabilitySet;
+  capabilities?: KnoxCapabilities;
   onSelectDecision: (decisionId: string) => void;
   onNavigate?: (view: ViewId) => void;
   onDecisionRecorded?: (decision: KnoxDecision) => void;
