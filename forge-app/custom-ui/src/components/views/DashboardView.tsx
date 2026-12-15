@@ -24,12 +24,13 @@ import type {
 } from '../../../../src/domain/types';
 import type { KnoxUiPort } from '../../services/port';
 import type { ViewId } from '../layout/shellState';
+import { useOptionalKnoxWorkspace } from '../../context/KnoxWorkspace';
 import { buildTrendDays } from './RecentTrendChart';
 import { KIND_BADGE_STYLES } from '../../lib/kindStyles';
 
 export interface DashboardViewProps {
-  port: KnoxUiPort;
-  projectKey: string;
+  port?: KnoxUiPort;
+  projectKey?: string;
   decisions?: KnoxDecision[];
   status?: StatusReport | null;
   isLoading?: boolean;
@@ -203,16 +204,26 @@ const FactCell: React.FC<{ label: string; children: React.ReactNode }> = ({
 );
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
-  port,
-  projectKey,
-  decisions: controlledDecisions,
-  status: controlledStatus,
-  isLoading: controlledLoading,
-  capabilities,
+  port: portProp,
+  projectKey: projectKeyProp,
+  decisions: controlledDecisionsProp,
+  status: controlledStatusProp,
+  isLoading: controlledLoadingProp,
+  capabilities: capabilitiesProp,
   onSelectDecision,
   onNavigate,
   onPromoteGap,
 }) => {
+  const workspace = useOptionalKnoxWorkspace();
+  const port = portProp ?? workspace?.port;
+  if (!port) {
+    throw new Error('DashboardView requires a KnoxWorkspaceProvider or port prop');
+  }
+  const projectKey = projectKeyProp ?? workspace?.projectKey ?? '';
+  const controlledDecisions = controlledDecisionsProp ?? (workspace ? workspace.decisions : undefined);
+  const controlledStatus = controlledStatusProp !== undefined ? controlledStatusProp : workspace?.status;
+  const controlledLoading = controlledLoadingProp ?? workspace?.isLoading;
+  const capabilities = capabilitiesProp ?? workspace?.effectiveCapabilities;
   const canMutate = capabilities?.canMutateDecisions ?? true;
   const [localDecisions, setLocalDecisions] = useState<KnoxDecision[]>([]);
   const [localStatus, setLocalStatus] = useState<StatusReport | null>(null);

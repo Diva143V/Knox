@@ -21,6 +21,7 @@ import type {
 } from '../../../../src/domain/types';
 import type { KnoxUiPort } from '../../services/port';
 import { KIND_BADGE_STYLES } from '../../lib/kindStyles';
+import { useOptionalKnoxWorkspace } from '../../context/KnoxWorkspace';
 import type { ViewId } from '../layout/shellState';
 
 export type QueryMode = 'explorer' | 'ask';
@@ -43,8 +44,8 @@ export type GroundedSegment =
   | { type: 'citation'; raw: string; decisionId: string };
 
 export interface QueryViewProps {
-  port: KnoxUiPort;
-  projectKey: string;
+  port?: KnoxUiPort;
+  projectKey?: string;
   decisions?: KnoxDecision[];
   status?: StatusReport | null;
   selectedDecisionId?: string | null;
@@ -117,18 +118,29 @@ export function parseGroundedAnswer(text: string): GroundedSegment[] {
 }
 
 export const QueryView: React.FC<QueryViewProps> = ({
-  port,
-  projectKey,
-  decisions: controlledDecisions,
-  status,
+  port: portProp,
+  projectKey: projectKeyProp,
+  decisions: controlledDecisionsProp,
+  status: statusProp,
   selectedDecisionId,
   initialMode = 'explorer',
   initialAnswer = null,
-  capabilities,
+  capabilities: capabilitiesProp,
   onSelectDecision,
   onNavigate,
-  onDecisionRecorded,
+  onDecisionRecorded: onDecisionRecordedProp,
 }) => {
+  const workspace = useOptionalKnoxWorkspace();
+  const port = portProp ?? workspace?.port;
+  if (!port) {
+    throw new Error('QueryView requires a KnoxWorkspaceProvider or port prop');
+  }
+  const projectKey = projectKeyProp ?? workspace?.projectKey ?? '';
+  const controlledDecisions = controlledDecisionsProp ?? (workspace ? workspace.decisions : undefined);
+  const status = statusProp !== undefined ? statusProp : workspace?.status;
+  const capabilities = capabilitiesProp ?? workspace?.effectiveCapabilities;
+  const onDecisionRecorded =
+    onDecisionRecordedProp ?? (workspace ? () => void workspace.refresh() : undefined);
   const canMutate = capabilities?.canMutateDecisions ?? true;
   const [mode, setMode] = useState<QueryMode>(initialMode);
   const [baseDecisions, setBaseDecisions] = useState<KnoxDecision[]>(

@@ -26,20 +26,21 @@ import type {
 } from '../../../../src/domain/types';
 import type { KnoxUiPort } from '../../services/port';
 import type { ToastVariant } from '../layout/shellState';
+import { useOptionalKnoxWorkspace } from '../../context/KnoxWorkspace';
 
 import { DEFAULT_PERMISSIVE_CAPABILITIES } from '../../lib/capabilities';
 
 export interface ActionDetailProps {
   decision: KnoxDecision;
-  allDecisions: KnoxDecision[];
-  relations: DecisionRelation[];
-  projectKey: string;
-  bridge: KnoxUiPort;
+  allDecisions?: KnoxDecision[];
+  relations?: DecisionRelation[];
+  projectKey?: string;
+  bridge?: KnoxUiPort;
   capabilities?: CapabilitySet;
   onSelectDecision: (decisionId: string) => void;
   onOpenEdit: (decision: KnoxDecision) => void;
-  onUpdated: (decision: KnoxDecision) => void;
-  onDeleted: (decisionId: string) => void;
+  onUpdated?: (decision: KnoxDecision) => void;
+  onDeleted?: (decisionId: string) => void;
   onTicketCreated?: (ticket: CreatedJiraIssue) => void;
   onToast?: (message: string, variant?: ToastVariant) => void;
 }
@@ -103,19 +104,34 @@ export async function reassignLinkedIssueAction(
 
 export const ActionDetail: React.FC<ActionDetailProps> = ({
   decision,
-  allDecisions,
-  relations,
-  projectKey,
-  bridge,
-  capabilities,
+  allDecisions: allDecisionsProp,
+  relations: relationsProp,
+  projectKey: projectKeyProp,
+  bridge: bridgeProp,
+  capabilities: capabilitiesProp,
   onSelectDecision,
   onOpenEdit,
-  onUpdated,
-  onDeleted,
-  onTicketCreated,
-  onToast,
+  onUpdated: onUpdatedProp,
+  onDeleted: onDeletedProp,
+  onTicketCreated: onTicketCreatedProp,
+  onToast: onToastProp,
 }) => {
-  const caps = capabilities ?? DEFAULT_PERMISSIVE_CAPABILITIES;
+  const workspace = useOptionalKnoxWorkspace();
+  const allDecisions = allDecisionsProp ?? workspace?.decisions ?? [];
+  const relations = relationsProp ?? workspace?.relations ?? [];
+  const projectKey = projectKeyProp ?? workspace?.projectKey ?? '';
+  const bridge = bridgeProp ?? workspace?.port;
+  if (!bridge) {
+    throw new Error('ActionDetail requires a KnoxWorkspaceProvider or bridge prop');
+  }
+  const caps = capabilitiesProp ?? workspace?.effectiveCapabilities ?? DEFAULT_PERMISSIVE_CAPABILITIES;
+  const onUpdated = onUpdatedProp ?? (() => void workspace?.refresh());
+  const onDeleted = (id: string) => {
+    onDeletedProp?.(id);
+    void workspace?.refresh();
+  };
+  const onTicketCreated = onTicketCreatedProp ?? (() => void workspace?.refresh());
+  const onToast = onToastProp ?? workspace?.showToast;
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [isResolving, setIsResolving] = useState(false);
   const [resolutionNote, setResolutionNote] = useState('');

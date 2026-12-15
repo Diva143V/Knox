@@ -18,15 +18,16 @@ import type {
 } from '../../../../src/domain/types';
 import type { KnoxUiPort } from '../../services/port';
 import type { ToastVariant } from '../layout/shellState';
+import { useOptionalKnoxWorkspace } from '../../context/KnoxWorkspace';
 
 export interface EditNodeModalProps {
   isOpen: boolean;
   decision: KnoxDecision | null;
-  projectKey: string;
-  bridge: KnoxUiPort;
+  projectKey?: string;
+  bridge?: KnoxUiPort;
   capabilities?: CapabilitySet;
   onClose: () => void;
-  onSaved: (decision: KnoxDecision) => void;
+  onSaved?: (decision: KnoxDecision) => void;
   onToast?: (message: string, variant?: ToastVariant) => void;
 }
 
@@ -175,13 +176,21 @@ const ChipListField: React.FC<ChipListFieldProps> = ({
 export const EditNodeModal: React.FC<EditNodeModalProps> = ({
   isOpen,
   decision,
-  projectKey,
-  bridge,
-  capabilities,
+  projectKey: projectKeyProp,
+  bridge: bridgeProp,
+  capabilities: capabilitiesProp,
   onClose,
   onSaved,
-  onToast,
+  onToast: onToastProp,
 }) => {
+  const workspace = useOptionalKnoxWorkspace();
+  const projectKey = projectKeyProp ?? workspace?.projectKey ?? '';
+  const bridge = bridgeProp ?? workspace?.port;
+  if (!bridge) {
+    throw new Error('EditNodeModal requires a KnoxWorkspaceProvider or bridge prop');
+  }
+  const capabilities = capabilitiesProp ?? workspace?.effectiveCapabilities;
+  const onToast = onToastProp ?? workspace?.showToast;
   const canMutate = capabilities?.canMutateDecisions ?? true;
   const [mode, setMode] = useState<'edit' | 'supersede'>('edit');
   const [summary, setSummary] = useState(() => decision?.summary ?? '');
@@ -239,7 +248,8 @@ export const EditNodeModal: React.FC<EditNodeModalProps> = ({
         tags,
         symbols,
       });
-      onSaved(saved);
+      onSaved?.(saved);
+      void workspace?.refresh();
       onToast?.(
         mode === 'supersede'
           ? 'New decision recorded and previous version superseded'

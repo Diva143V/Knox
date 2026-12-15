@@ -1,13 +1,13 @@
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { KNOX_MCP_TOOLS } from '../lib/mcpCatalog';
 import {
-  MCP_CLIENT_SNIPPETS,
-  McpView,
   buildMcpClientSnippet,
   filterMcpTools,
-} from '../components/views/McpView';
+  KNOX_MCP_TOOLS,
+  MCP_CLIENT_SNIPPETS,
+} from '../lib/mcpCatalog';
+import { McpView } from '../components/views/McpView';
 
 describe('McpView (T-B10)', () => {
   it('exposes all 18 Rovo MCP tools declared in manifest.yml', () => {

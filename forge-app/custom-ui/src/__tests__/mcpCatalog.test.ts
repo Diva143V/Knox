@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { FORGE_MCP_URL, KNOX_MCP_TOOLS } from '../lib/mcpCatalog';
-import { buildMcpClientSnippet, KNOX_MCP_TOOL_DEFS } from '../components/views/McpView';
+import {
+  buildMcpClientSnippet,
+  filterMcpTools,
+  FORGE_MCP_URL,
+  KNOX_MCP_TOOL_DEFS,
+  KNOX_MCP_TOOLS,
+  MCP_CLIENT_SNIPPETS,
+} from '../lib/mcpCatalog';
 
 const EXPECTED_TOOLS = [
   'knox-record-decision',
@@ -54,5 +60,19 @@ describe('mcpCatalog', () => {
       expect(snippet).not.toContain('KNOX_DEFAULT_PROJECT_KEY');
       expect(snippet).not.toContain('KNOX_ROVO_MCP_KEY');
     }
+  });
+
+  it('filters tool definitions by category and exposes client snippet metadata', () => {
+    expect(filterMcpTools('all')).toHaveLength(18);
+    expect(filterMcpTools('read').map((t) => t.name)).toEqual([
+      'knox-ask',
+      'knox-trace',
+      'knox-context',
+    ]);
+    expect(MCP_CLIENT_SNIPPETS.map((c) => c.id)).toEqual([
+      'antigravity',
+      'claude',
+      'cursor',
+    ]);
   });
 });

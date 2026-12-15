@@ -27,6 +27,7 @@ import type {
 } from '../../../../src/domain/types';
 import type { CheckDiffResult, KnoxUiPort } from '../../services/port';
 import type { ToastVariant } from '../layout/shellState';
+import { useOptionalKnoxWorkspace } from '../../context/KnoxWorkspace';
 
 import { DEFAULT_PERMISSIVE_CAPABILITIES } from '../../lib/capabilities';
 
@@ -203,10 +204,10 @@ export async function createTicketAction(
 }
 
 export interface RosterViewProps {
-  port: KnoxUiPort;
-  projectKey: string;
-  decisions: KnoxDecision[];
-  roster: RosterMember[];
+  port?: KnoxUiPort;
+  projectKey?: string;
+  decisions?: KnoxDecision[];
+  roster?: RosterMember[];
   capabilities?: CapabilitySet;
   onRefresh?: () => void;
   onSelectDecision?: (decisionId: string) => void;
@@ -214,16 +215,26 @@ export interface RosterViewProps {
 }
 
 export const RosterView: React.FC<RosterViewProps> = ({
-  port,
-  projectKey,
-  decisions,
-  roster,
-  capabilities,
-  onRefresh,
+  port: portProp,
+  projectKey: projectKeyProp,
+  decisions: decisionsProp,
+  roster: rosterProp,
+  capabilities: capabilitiesProp,
+  onRefresh: onRefreshProp,
   onSelectDecision,
-  onToast,
+  onToast: onToastProp,
 }) => {
-  const caps = capabilities ?? DEFAULT_PERMISSIVE_CAPABILITIES;
+  const workspace = useOptionalKnoxWorkspace();
+  const port = portProp ?? workspace?.port;
+  if (!port) {
+    throw new Error('RosterView requires a KnoxWorkspaceProvider or port prop');
+  }
+  const projectKey = projectKeyProp ?? workspace?.projectKey ?? '';
+  const decisions = decisionsProp ?? workspace?.decisions ?? [];
+  const roster = rosterProp ?? workspace?.roster ?? [];
+  const caps = capabilitiesProp ?? workspace?.effectiveCapabilities ?? DEFAULT_PERMISSIVE_CAPABILITIES;
+  const onRefresh = onRefreshProp ?? (workspace ? () => void workspace.refresh() : undefined);
+  const onToast = onToastProp ?? workspace?.showToast;
 
   // Roster state
   const [userQuery, setUserQuery] = useState('');

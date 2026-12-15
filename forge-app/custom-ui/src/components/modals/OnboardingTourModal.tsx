@@ -15,6 +15,7 @@ import type { CapabilitySet } from '../../../../src/domain/types';
 import { setOnboardingCompleted } from '../../lib/preferences';
 import type { KnoxUiPort } from '../../services/port';
 import type { ToastVariant, ViewId } from '../layout/shellState';
+import { useOptionalKnoxWorkspace } from '../../context/KnoxWorkspace';
 
 export interface OnboardingStepDef {
   id: string;
@@ -78,8 +79,8 @@ export const ONBOARDING_STEPS: readonly OnboardingStepDef[] = [
 
 export interface OnboardingTourModalProps {
   isOpen: boolean;
-  projectKey: string;
-  bridge: KnoxUiPort;
+  projectKey?: string;
+  bridge?: KnoxUiPort;
   isEmptyProject?: boolean;
   initialStep?: number;
   capabilities?: CapabilitySet;
@@ -105,16 +106,27 @@ const STEP_ICONS: Record<string, typeof Network> = {
 
 export const OnboardingTourModal: React.FC<OnboardingTourModalProps> = ({
   isOpen,
-  projectKey,
-  bridge,
-  isEmptyProject = false,
+  projectKey: projectKeyProp,
+  bridge: bridgeProp,
+  isEmptyProject: isEmptyProjectProp,
   initialStep = 0,
-  capabilities,
+  capabilities: capabilitiesProp,
   onClose,
-  onSeeded,
+  onSeeded: onSeededProp,
   onNavigateView,
-  onToast,
+  onToast: onToastProp,
 }) => {
+  const workspace = useOptionalKnoxWorkspace();
+  const projectKey = projectKeyProp ?? workspace?.projectKey ?? '';
+  const bridge = bridgeProp ?? workspace?.port;
+  if (!bridge) {
+    throw new Error('OnboardingTourModal requires a KnoxWorkspaceProvider or bridge prop');
+  }
+  const isEmptyProject =
+    isEmptyProjectProp ?? (workspace ? workspace.decisions.length === 0 : false);
+  const capabilities = capabilitiesProp ?? workspace?.effectiveCapabilities;
+  const onSeeded = onSeededProp ?? (workspace ? () => void workspace.refresh() : undefined);
+  const onToast = onToastProp ?? workspace?.showToast;
   const safeInitial = Math.min(Math.max(0, initialStep), ONBOARDING_STEPS.length - 1);
   const [stepIndex, setStepIndex] = useState(safeInitial);
   const [seeding, setSeeding] = useState(false);
