@@ -18,7 +18,7 @@ import type {
 import { KIND_BADGE_STYLES } from '../../lib/kindStyles';
 import type { KnoxUiPort } from '../../services/port';
 import type { ToastVariant } from '../layout/shellState';
-import { useOptionalKnoxWorkspace } from '../../context/KnoxWorkspace';
+import { useResolvedWorkspace } from '../../context/KnoxWorkspace';
 
 export type ThoughtCategory =
   | 'doubt'
@@ -129,14 +129,18 @@ export const QuickThoughtModal: React.FC<QuickThoughtModalProps> = ({
   onSaved,
   onToast: onToastProp,
 }) => {
-  const workspace = useOptionalKnoxWorkspace();
-  const projectKey = projectKeyProp ?? workspace?.projectKey ?? '';
-  const bridge = bridgeProp ?? workspace?.port;
-  if (!bridge) {
-    throw new Error('QuickThoughtModal requires a KnoxWorkspaceProvider or bridge prop');
-  }
-  const capabilities = capabilitiesProp ?? workspace?.effectiveCapabilities;
-  const onToast = onToastProp ?? workspace?.showToast;
+  const {
+    port: bridge,
+    projectKey,
+    capabilities,
+    onToast,
+    refreshWorkspace,
+  } = useResolvedWorkspace('QuickThoughtModal', {
+    port: bridgeProp,
+    projectKey: projectKeyProp,
+    capabilities: capabilitiesProp,
+    onToast: onToastProp,
+  });
   const canMutate = capabilities?.canMutateDecisions ?? true;
   const [category, setCategory] = useState<ThoughtCategory>('doubt');
   const [summary, setSummary] = useState(initialSummary ?? '');
@@ -175,7 +179,7 @@ export const QuickThoughtModal: React.FC<QuickThoughtModalProps> = ({
         filesInput,
       });
       onSaved?.(created);
-      void workspace?.refresh();
+      void refreshWorkspace?.();
       onToast?.(
         category === 'doubt'
           ? 'Open technical doubt recorded'

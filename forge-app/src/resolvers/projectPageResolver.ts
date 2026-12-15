@@ -40,8 +40,6 @@ import {
   type HandlerContext,
 } from '../runtime/entrypointRuntime';
 
-export type { HandlerContext };
-
 export interface ProjectPageDeps {
   storage: StoragePort;
   jira: JiraPort;

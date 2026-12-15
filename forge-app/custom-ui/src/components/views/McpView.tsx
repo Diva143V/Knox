@@ -72,21 +72,25 @@ export const McpView: React.FC<McpViewProps> = ({
   const [expandedTool, setExpandedTool] = useState<string | null>('knox-record-decision');
   const [activeClient, setActiveClient] = useState<McpClientId>('antigravity');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
-  const [webhookInfo, setWebhookInfo] = useState<WebhookInfoPayload | null>(null);
+  const inWorkspace = workspace !== null;
+  const [localWebhookInfo, setLocalWebhookInfo] = useState<WebhookInfoPayload | null>(null);
+  const webhookInfo = workspace?.webhookInfo ?? localWebhookInfo;
 
   useEffect(() => {
-    if (!port) return;
+    if (inWorkspace || !port) return;
     let cancelled = false;
     void port
       .getWebhookInfo()
       .then((info) => {
-        if (!cancelled) setWebhookInfo(info);
+        if (!cancelled) setLocalWebhookInfo(info);
       })
-      .catch(() => {});
+      .catch(() => {
+        // Best-effort outside KnoxWorkspaceProvider; provider owns loading when present.
+      });
     return () => {
       cancelled = true;
     };
-  }, [port]);
+  }, [inWorkspace, port]);
 
   const githubWorkflowYaml = useMemo(
     () => buildGitHubWorkflowYaml(projectKey),

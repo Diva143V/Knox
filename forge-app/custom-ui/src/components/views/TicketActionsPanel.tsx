@@ -14,8 +14,7 @@ import type {
 } from '../../../../src/domain/types';
 import type { KnoxUiPort } from '../../services/port';
 import type { ToastVariant } from '../layout/shellState';
-import { useOptionalKnoxWorkspace } from '../../context/KnoxWorkspace';
-import { DEFAULT_PERMISSIVE_CAPABILITIES } from '../../lib/capabilities';
+import { useResolvedWorkspace } from '../../context/KnoxWorkspace';
 
 export interface AssigneeOption {
   accountId: string;
@@ -116,17 +115,23 @@ export const TicketActionsPanel: React.FC<TicketActionsPanelProps> = ({
   onToast: onToastProp,
   onError,
 }) => {
-  const workspace = useOptionalKnoxWorkspace();
-  const port = portProp ?? workspace?.port;
-  if (!port) {
-    throw new Error('TicketActionsPanel requires a KnoxWorkspaceProvider or port prop');
-  }
-  const projectKey = projectKeyProp ?? workspace?.projectKey ?? '';
-  const decisions = decisionsProp ?? workspace?.decisions ?? [];
-  const roster = rosterProp ?? workspace?.roster ?? [];
-  const caps = capabilitiesProp ?? workspace?.effectiveCapabilities ?? DEFAULT_PERMISSIVE_CAPABILITIES;
-  const onRefresh = onRefreshProp ?? (workspace ? () => void workspace.refresh() : undefined);
-  const onToast = onToastProp ?? workspace?.showToast;
+  const {
+    port,
+    projectKey,
+    decisions,
+    roster,
+    capabilities: caps,
+    onRefresh,
+    onToast,
+  } = useResolvedWorkspace('TicketActionsPanel', {
+    port: portProp,
+    projectKey: projectKeyProp,
+    decisions: decisionsProp,
+    roster: rosterProp,
+    capabilities: capabilitiesProp,
+    onRefresh: onRefreshProp,
+    onToast: onToastProp,
+  });
 
   const [assignableUsers, setAssignableUsers] = useState<JiraUserSummary[]>([]);
   const [issueTypes, setIssueTypes] = useState<string[]>(['Task']);

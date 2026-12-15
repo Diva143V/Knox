@@ -15,7 +15,7 @@ import type { DecisionKind, KnoxDecision } from '../../../../src/domain/types';
 import { KIND_BADGE_STYLES } from '../../lib/kindStyles';
 import { parseConfluencePageId } from '../../../../src/domain/confluenceUrl';
 import type { IngestPreviewPayload, KnoxUiPort } from '../../services/port';
-import { useOptionalKnoxWorkspace } from '../../context/KnoxWorkspace';
+import { useResolvedWorkspace } from '../../context/KnoxWorkspace';
 import type { ToastVariant } from '../layout/shellState';
 
 export const INGEST_TOOL_HINTS = [
@@ -111,16 +111,19 @@ export const IngestView: React.FC<IngestViewProps> = ({
   onSelectDecision,
   onToast: onToastProp,
 }) => {
-  const workspace = useOptionalKnoxWorkspace();
-  const port = portProp ?? workspace?.port;
-  const projectKey = projectKeyProp ?? workspace?.projectKey ?? '';
-  const capabilities = capabilitiesProp ?? workspace?.effectiveCapabilities;
-  const onIngested =
-    onIngestedProp ?? (workspace ? () => void workspace.refresh() : undefined);
-  const onToast = onToastProp ?? workspace?.showToast;
-  if (!port) {
-    throw new Error('IngestView requires a KnoxWorkspaceProvider or port prop');
-  }
+  const {
+    port,
+    projectKey,
+    capabilities,
+    onToast,
+    refreshWorkspace,
+  } = useResolvedWorkspace('IngestView', {
+    port: portProp,
+    projectKey: projectKeyProp,
+    capabilities: capabilitiesProp,
+    onToast: onToastProp,
+  });
+  const onIngested = onIngestedProp ?? refreshWorkspace;
   const canMutate = capabilities?.canMutateDecisions ?? true;
   const [activeTab, setActiveTab] = useState<IngestTab>('transcript');
 

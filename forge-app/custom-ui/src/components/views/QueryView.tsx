@@ -21,7 +21,7 @@ import type {
 } from '../../../../src/domain/types';
 import type { KnoxUiPort } from '../../services/port';
 import { KIND_BADGE_STYLES } from '../../lib/kindStyles';
-import { useOptionalKnoxWorkspace } from '../../context/KnoxWorkspace';
+import { useResolvedWorkspace } from '../../context/KnoxWorkspace';
 import type { ViewId } from '../layout/shellState';
 
 export type QueryMode = 'explorer' | 'ask';
@@ -130,17 +130,24 @@ export const QueryView: React.FC<QueryViewProps> = ({
   onNavigate,
   onDecisionRecorded: onDecisionRecordedProp,
 }) => {
-  const workspace = useOptionalKnoxWorkspace();
-  const port = portProp ?? workspace?.port;
-  if (!port) {
-    throw new Error('QueryView requires a KnoxWorkspaceProvider or port prop');
-  }
-  const projectKey = projectKeyProp ?? workspace?.projectKey ?? '';
-  const controlledDecisions = controlledDecisionsProp ?? (workspace ? workspace.decisions : undefined);
-  const status = statusProp !== undefined ? statusProp : workspace?.status;
-  const capabilities = capabilitiesProp ?? workspace?.effectiveCapabilities;
-  const onDecisionRecorded =
-    onDecisionRecordedProp ?? (workspace ? () => void workspace.refresh() : undefined);
+  const resolved = useResolvedWorkspace('QueryView', {
+    port: portProp,
+    projectKey: projectKeyProp,
+    decisions: controlledDecisionsProp,
+    status: statusProp,
+    capabilities: capabilitiesProp,
+  });
+  const {
+    port,
+    projectKey,
+    decisions: resolvedDecisions,
+    status,
+    capabilities,
+    refreshWorkspace,
+  } = resolved;
+  const controlledDecisions =
+    controlledDecisionsProp ?? (resolved.hasWorkspace ? resolvedDecisions : undefined);
+  const onDecisionRecorded = onDecisionRecordedProp ?? refreshWorkspace;
   const canMutate = capabilities?.canMutateDecisions ?? true;
   const [mode, setMode] = useState<QueryMode>(initialMode);
   const [baseDecisions, setBaseDecisions] = useState<KnoxDecision[]>(

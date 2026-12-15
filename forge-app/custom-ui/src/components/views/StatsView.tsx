@@ -21,7 +21,7 @@ import type {
 } from '../../../../src/domain/types';
 import type { KnoxUiPort } from '../../services/port';
 import type { ViewId } from '../layout/shellState';
-import { useOptionalKnoxWorkspace } from '../../context/KnoxWorkspace';
+import { useResolvedWorkspace } from '../../context/KnoxWorkspace';
 import { RecentTrendChart } from './RecentTrendChart';
 import { getKindBadgeStyle } from '../../lib/kindStyles';
 
@@ -193,16 +193,24 @@ export const StatsView: React.FC<StatsViewProps> = ({
   onNavigate,
   onPromoteGap,
 }) => {
-  const workspace = useOptionalKnoxWorkspace();
-  const port = portProp ?? workspace?.port;
-  if (!port) {
-    throw new Error('StatsView requires a KnoxWorkspaceProvider or port prop');
-  }
-  const projectKey = projectKeyProp ?? workspace?.projectKey ?? '';
-  const controlledDecisions = controlledDecisionsProp ?? (workspace ? workspace.decisions : undefined);
-  const controlledStatus = controlledStatusProp !== undefined ? controlledStatusProp : workspace?.status;
-  const controlledLoading = controlledLoadingProp ?? workspace?.isLoading;
-  const capabilities = capabilitiesProp ?? workspace?.effectiveCapabilities;
+  const resolved = useResolvedWorkspace('StatsView', {
+    port: portProp,
+    projectKey: projectKeyProp,
+    decisions: controlledDecisionsProp,
+    status: controlledStatusProp,
+    isLoading: controlledLoadingProp,
+    capabilities: capabilitiesProp,
+  });
+  const {
+    port,
+    projectKey,
+    decisions: resolvedDecisions,
+    status: controlledStatus,
+    isLoading: controlledLoading,
+    capabilities,
+  } = resolved;
+  const controlledDecisions =
+    controlledDecisionsProp ?? (resolved.hasWorkspace ? resolvedDecisions : undefined);
   const canMutate = capabilities?.canMutateDecisions ?? true;
   const [localDecisions, setLocalDecisions] = useState<KnoxDecision[]>([]);
   const [localStatus, setLocalStatus] = useState<StatusReport | null>(null);

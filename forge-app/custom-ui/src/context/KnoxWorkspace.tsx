@@ -4,6 +4,7 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import type { KnoxCapabilities } from '../../../src/domain/authPolicy';
@@ -13,7 +14,10 @@ import type {
   RosterMember,
   StatusReport,
 } from '../../../src/domain/types';
-import { READ_ONLY_CAPABILITIES } from '../lib/capabilities';
+import {
+  DEFAULT_PERMISSIVE_CAPABILITIES,
+  READ_ONLY_CAPABILITIES,
+} from '../lib/capabilities';
 import type { ToastState, ToastVariant } from '../components/layout/shellState';
 import type {
   KnoxUiPort,
@@ -103,6 +107,7 @@ export const KnoxWorkspaceProvider: React.FC<KnoxWorkspaceProviderProps> = ({
   children,
 }) => {
   const [projectKey, setProjectKey] = useState<string>('');
+  const projectKeyRef = useRef<string>('');
   const [graph, setGraph] = useState<ProjectGraphPayload | null>(null);
   const [status, setStatus] = useState<StatusReport | null>(null);
   const [capabilities, setCapabilities] = useState<KnoxCapabilities | null>(null);
@@ -138,7 +143,8 @@ export const KnoxWorkspaceProvider: React.FC<KnoxWorkspaceProviderProps> = ({
       setCapabilitiesLoading(true);
       setCapabilitiesError(null);
       try {
-        const snapshot = await loadWorkspaceSnapshot(port, projectKey);
+        const snapshot = await loadWorkspaceSnapshot(port, projectKeyRef.current);
+        projectKeyRef.current = snapshot.projectKey;
         setProjectKey(snapshot.projectKey);
         setGraph(snapshot.graph);
         if (snapshot.status) {
@@ -163,8 +169,12 @@ export const KnoxWorkspaceProvider: React.FC<KnoxWorkspaceProviderProps> = ({
         setCapabilitiesLoading(false);
       }
     },
-    [port, projectKey, showToast],
+    [port, showToast],
   );
+
+  useEffect(() => {
+    projectKeyRef.current = projectKey;
+  }, [projectKey]);
 
   useEffect(() => {
     void refresh();
@@ -246,4 +256,68 @@ export function useKnoxWorkspace(): KnoxWorkspaceValue {
 
 export function useOptionalKnoxWorkspace(): KnoxWorkspaceValue | null {
   return useContext(KnoxWorkspaceContext);
+}
+
+export interface WorkspaceOverrides {
+  port?: KnoxUiPort;
+  projectKey?: string;
+  decisions?: KnoxDecision[];
+  relations?: DecisionRelation[];
+  roster?: RosterMember[];
+  capabilities?: KnoxCapabilities;
+  status?: StatusReport | null;
+  isLoading?: boolean;
+  onRefresh?: () => void;
+  onToast?: (message: string, variant?: ToastVariant) => void;
+}
+
+export interface ResolvedWorkspace {
+  port: KnoxUiPort;
+  projectKey: string;
+  decisions: KnoxDecision[];
+  relations: DecisionRelation[];
+  roster: RosterMember[];
+  capabilities: KnoxCapabilities;
+  /** Workspace capabilities without the permissive fallback (null outside a provider). */
+  workspaceCapabilities: KnoxCapabilities | null;
+  status: StatusReport | null | undefined;
+  isLoading: boolean | undefined;
+  webhookInfo: WebhookInfoPayload | null;
+  hasWorkspace: boolean;
+  onRefresh: (() => void) | undefined;
+  /** Direct context refresh callback, ignoring any prop override. */
+  refreshWorkspace: (() => void) | undefined;
+  onToast: ((message: string, variant?: ToastVariant) => void) | undefined;
+}
+
+/** Resolves explicit component props over optional workspace context, throwing if no port is available. */
+export function useResolvedWorkspace(
+  componentName: string,
+  overrides: WorkspaceOverrides,
+): ResolvedWorkspace {
+  const workspace = useOptionalKnoxWorkspace();
+  const port = overrides.port ?? workspace?.port;
+  if (!port) {
+    throw new Error(`${componentName} requires a KnoxWorkspaceProvider or port prop`);
+  }
+  const refreshWorkspace = workspace ? () => void workspace.refresh() : undefined;
+  return {
+    port,
+    projectKey: overrides.projectKey ?? workspace?.projectKey ?? '',
+    decisions: overrides.decisions ?? workspace?.decisions ?? [],
+    relations: overrides.relations ?? workspace?.relations ?? [],
+    roster: overrides.roster ?? workspace?.roster ?? [],
+    capabilities:
+      overrides.capabilities ??
+      workspace?.effectiveCapabilities ??
+      DEFAULT_PERMISSIVE_CAPABILITIES,
+    workspaceCapabilities: workspace?.effectiveCapabilities ?? null,
+    status: overrides.status !== undefined ? overrides.status : workspace?.status,
+    isLoading: overrides.isLoading !== undefined ? overrides.isLoading : workspace?.isLoading,
+    webhookInfo: workspace?.webhookInfo ?? null,
+    hasWorkspace: workspace !== null,
+    onRefresh: overrides.onRefresh ?? refreshWorkspace,
+    refreshWorkspace,
+    onToast: overrides.onToast ?? workspace?.showToast,
+  };
 }

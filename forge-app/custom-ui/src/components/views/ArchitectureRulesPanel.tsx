@@ -13,8 +13,7 @@ import type {
 } from '../../../../src/domain/types';
 import type { CheckDiffResult, KnoxUiPort } from '../../services/port';
 import type { ToastVariant } from '../layout/shellState';
-import { useOptionalKnoxWorkspace } from '../../context/KnoxWorkspace';
-import { DEFAULT_PERMISSIVE_CAPABILITIES } from '../../lib/capabilities';
+import { useResolvedWorkspace } from '../../context/KnoxWorkspace';
 import { parseCommaList } from '../../lib/parseCommaList';
 
 export const FRAMEWORK_PACK_OPTIONS = [
@@ -84,6 +83,61 @@ export interface ArchitectureRulesPanelProps {
   onError?: (message: string | null) => void;
 }
 
+interface RuleFindingsListProps {
+  passed: boolean;
+  findings: GuardrailCheckResult['findings'];
+  extraBanner?: React.ReactNode;
+  onSelectDecision?: (decisionId: string) => void;
+  className?: string;
+}
+
+const RuleFindingsList: React.FC<RuleFindingsListProps> = ({
+  passed,
+  findings,
+  extraBanner,
+  onSelectDecision,
+  className = 'space-y-2',
+}) => (
+  <div className={className}>
+    <div
+      className={`flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2 text-xs ${
+        passed
+          ? 'border-[#44a282]/40 bg-[rgba(68,162,130,0.12)] text-[#56d364]'
+          : 'border-[#e5566f]/40 bg-[rgba(229,86,111,0.12)] text-[#f47067]'
+      }`}
+    >
+      <span>
+        {passed
+          ? `Passed (${findings.length} advisories)`
+          : `Blocked (${findings.length} findings)`}
+      </span>
+      {extraBanner}
+    </div>
+    {findings.map((f) => (
+      <div
+        key={f.decision.id}
+        className="flex items-start justify-between gap-2 rounded-md border border-[var(--border)] bg-[var(--background)] p-2.5 text-xs"
+      >
+        <div>
+          <div className="font-medium text-[var(--foreground)]">
+            [{f.severity}] {f.decision.summary}
+          </div>
+          <div className="mt-0.5 text-[11px] text-[var(--muted-foreground)]">{f.reason}</div>
+        </div>
+        {onSelectDecision && (
+          <button
+            type="button"
+            onClick={() => onSelectDecision(f.decision.id)}
+            className="shrink-0 cursor-pointer text-[11px] text-[var(--primary)] underline"
+          >
+            Inspect
+          </button>
+        )}
+      </div>
+    ))}
+  </div>
+);
+
 export const ArchitectureRulesPanel: React.FC<ArchitectureRulesPanelProps> = ({
   port: portProp,
   projectKey: projectKeyProp,
@@ -94,16 +148,21 @@ export const ArchitectureRulesPanel: React.FC<ArchitectureRulesPanelProps> = ({
   onToast: onToastProp,
   onError,
 }) => {
-  const workspace = useOptionalKnoxWorkspace();
-  const port = portProp ?? workspace?.port;
-  if (!port) {
-    throw new Error('ArchitectureRulesPanel requires a KnoxWorkspaceProvider or port prop');
-  }
-  const projectKey = projectKeyProp ?? workspace?.projectKey ?? '';
-  const decisions = decisionsProp ?? workspace?.decisions ?? [];
-  const caps = capabilitiesProp ?? workspace?.effectiveCapabilities ?? DEFAULT_PERMISSIVE_CAPABILITIES;
-  const onRefresh = onRefreshProp ?? (workspace ? () => void workspace.refresh() : undefined);
-  const onToast = onToastProp ?? workspace?.showToast;
+  const {
+    port,
+    projectKey,
+    decisions,
+    capabilities: caps,
+    onRefresh,
+    onToast,
+  } = useResolvedWorkspace('ArchitectureRulesPanel', {
+    port: portProp,
+    projectKey: projectKeyProp,
+    decisions: decisionsProp,
+    capabilities: capabilitiesProp,
+    onRefresh: onRefreshProp,
+    onToast: onToastProp,
+  });
 
   const [checkFilesInput, setCheckFilesInput] = useState('src/adapters/forgeJiraAdapter.ts');
   const [checkIntent, setCheckIntent] = useState('');
@@ -240,41 +299,11 @@ export const ArchitectureRulesPanel: React.FC<ArchitectureRulesPanelProps> = ({
           </form>
 
           {guardrailResult && (
-            <div className="space-y-2">
-              <div
-                className={`rounded-md border px-3 py-2 text-xs ${
-                  guardrailResult.passed
-                    ? 'border-[#44a282]/40 bg-[rgba(68,162,130,0.12)] text-[#56d364]'
-                    : 'border-[#e5566f]/40 bg-[rgba(229,86,111,0.12)] text-[#f47067]'
-                }`}
-              >
-                {guardrailResult.passed
-                  ? `Passed (${guardrailResult.findings.length} advisories)`
-                  : `Blocked (${guardrailResult.findings.length} findings)`}
-              </div>
-              {guardrailResult.findings.map((f) => (
-                <div
-                  key={f.decision.id}
-                  className="flex items-start justify-between gap-2 rounded-md border border-[var(--border)] bg-[var(--background)] p-2.5 text-xs"
-                >
-                  <div>
-                    <div className="font-medium text-[var(--foreground)]">
-                      [{f.severity}] {f.decision.summary}
-                    </div>
-                    <div className="mt-0.5 text-[11px] text-[var(--muted-foreground)]">{f.reason}</div>
-                  </div>
-                  {onSelectDecision && (
-                    <button
-                      type="button"
-                      onClick={() => onSelectDecision(f.decision.id)}
-                      className="shrink-0 cursor-pointer text-[11px] text-[var(--primary)] underline"
-                    >
-                      Inspect
-                    </button>
-                  )}
-                </div>
-              ))}
-            </div>
+            <RuleFindingsList
+              passed={guardrailResult.passed}
+              findings={guardrailResult.findings}
+              onSelectDecision={onSelectDecision}
+            />
           )}
         </div>
 
@@ -409,46 +438,17 @@ export const ArchitectureRulesPanel: React.FC<ArchitectureRulesPanelProps> = ({
         </form>
 
         {diffResult && (
-          <div className="space-y-2.5">
-            <div
-              className={`flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2 text-xs ${
-                diffResult.passed
-                  ? 'border-[#44a282]/40 bg-[rgba(68,162,130,0.12)] text-[#56d364]'
-                  : 'border-[#e5566f]/40 bg-[rgba(229,86,111,0.12)] text-[#f47067]'
-              }`}
-            >
-              <span>
-                {diffResult.passed
-                  ? `Passed (${diffResult.findings.length} advisories)`
-                  : `Blocked (${diffResult.findings.length} findings)`}
-              </span>
+          <RuleFindingsList
+            passed={diffResult.passed}
+            findings={diffResult.findings}
+            onSelectDecision={onSelectDecision}
+            className="space-y-2.5"
+            extraBanner={
               <span className="font-mono text-[11px]">
                 {diffResult.parsedFiles.length} parsed file{diffResult.parsedFiles.length === 1 ? '' : 's'}
               </span>
-            </div>
-            {diffResult.findings.map((f) => (
-              <div
-                key={f.decision.id}
-                className="flex items-start justify-between gap-2 rounded-md border border-[var(--border)] bg-[var(--background)] p-2.5 text-xs"
-              >
-                <div>
-                  <div className="font-medium text-[var(--foreground)]">
-                    [{f.severity}] {f.decision.summary}
-                  </div>
-                  <div className="mt-0.5 text-[11px] text-[var(--muted-foreground)]">{f.reason}</div>
-                </div>
-                {onSelectDecision && (
-                  <button
-                    type="button"
-                    onClick={() => onSelectDecision(f.decision.id)}
-                    className="shrink-0 cursor-pointer text-[11px] text-[var(--primary)] underline"
-                  >
-                    Inspect
-                  </button>
-                )}
-              </div>
-            ))}
-          </div>
+            }
+          />
         )}
       </section>
     </>

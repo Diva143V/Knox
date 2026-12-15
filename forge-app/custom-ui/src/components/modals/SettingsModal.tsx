@@ -26,7 +26,7 @@ import {
 import { KnoxLogo } from '../ui/KnoxLogo';
 import type { KnoxUiPort, WebhookInfoPayload } from '../../services/port';
 import type { ToastVariant } from '../layout/shellState';
-import { useOptionalKnoxWorkspace } from '../../context/KnoxWorkspace';
+import { useResolvedWorkspace } from '../../context/KnoxWorkspace';
 
 export type SettingsTabId =
   | 'appearance'
@@ -129,18 +129,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onSeeded: onSeededProp,
   onToast: onToastProp,
 }) => {
-  const workspace = useOptionalKnoxWorkspace();
-  const projectKey = projectKeyProp ?? workspace?.projectKey ?? '';
-  const bridge = bridgeProp ?? workspace?.port;
-  if (!bridge) {
-    throw new Error('SettingsModal requires a KnoxWorkspaceProvider or bridge prop');
-  }
+  const {
+    port: bridge,
+    projectKey,
+    workspaceCapabilities,
+    webhookInfo: resolvedWebhookInfo,
+    refreshWorkspace,
+    onToast,
+  } = useResolvedWorkspace('SettingsModal', {
+    port: bridgeProp,
+    projectKey: projectKeyProp,
+    onToast: onToastProp,
+  });
   const capabilities =
-    capabilitiesProp !== undefined ? capabilitiesProp : (workspace?.effectiveCapabilities ?? null);
+    capabilitiesProp !== undefined ? capabilitiesProp : workspaceCapabilities;
   const initialWebhookInfo =
-    initialWebhookInfoProp !== undefined ? initialWebhookInfoProp : (workspace?.webhookInfo ?? null);
-  const onSeeded = onSeededProp ?? (workspace ? () => void workspace.refresh() : undefined);
-  const onToast = onToastProp ?? workspace?.showToast;
+    initialWebhookInfoProp !== undefined ? initialWebhookInfoProp : resolvedWebhookInfo;
+  const onSeeded = onSeededProp ?? refreshWorkspace;
   const [searchQuery, setSearchQuery] = useState('');
   const [activeTab, setActiveTab] = useState<SettingsTabId>(initialTab);
   const [seeding, setSeeding] = useState(false);

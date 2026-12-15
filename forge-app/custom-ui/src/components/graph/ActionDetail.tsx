@@ -26,9 +26,7 @@ import type {
 } from '../../../../src/domain/types';
 import type { KnoxUiPort } from '../../services/port';
 import type { ToastVariant } from '../layout/shellState';
-import { useOptionalKnoxWorkspace } from '../../context/KnoxWorkspace';
-
-import { DEFAULT_PERMISSIVE_CAPABILITIES } from '../../lib/capabilities';
+import { useResolvedWorkspace } from '../../context/KnoxWorkspace';
 
 export interface ActionDetailProps {
   decision: KnoxDecision;
@@ -116,22 +114,28 @@ export const ActionDetail: React.FC<ActionDetailProps> = ({
   onTicketCreated: onTicketCreatedProp,
   onToast: onToastProp,
 }) => {
-  const workspace = useOptionalKnoxWorkspace();
-  const allDecisions = allDecisionsProp ?? workspace?.decisions ?? [];
-  const relations = relationsProp ?? workspace?.relations ?? [];
-  const projectKey = projectKeyProp ?? workspace?.projectKey ?? '';
-  const bridge = bridgeProp ?? workspace?.port;
-  if (!bridge) {
-    throw new Error('ActionDetail requires a KnoxWorkspaceProvider or bridge prop');
-  }
-  const caps = capabilitiesProp ?? workspace?.effectiveCapabilities ?? DEFAULT_PERMISSIVE_CAPABILITIES;
-  const onUpdated = onUpdatedProp ?? (() => void workspace?.refresh());
+  const {
+    port: bridge,
+    projectKey,
+    decisions: allDecisions,
+    relations,
+    capabilities: caps,
+    onToast,
+    refreshWorkspace,
+  } = useResolvedWorkspace('ActionDetail', {
+    port: bridgeProp,
+    projectKey: projectKeyProp,
+    decisions: allDecisionsProp,
+    relations: relationsProp,
+    capabilities: capabilitiesProp,
+    onToast: onToastProp,
+  });
+  const onUpdated = onUpdatedProp ?? (() => void refreshWorkspace?.());
   const onDeleted = (id: string) => {
     onDeletedProp?.(id);
-    void workspace?.refresh();
+    void refreshWorkspace?.();
   };
-  const onTicketCreated = onTicketCreatedProp ?? (() => void workspace?.refresh());
-  const onToast = onToastProp ?? workspace?.showToast;
+  const onTicketCreated = onTicketCreatedProp ?? (() => void refreshWorkspace?.());
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [isResolving, setIsResolving] = useState(false);
   const [resolutionNote, setResolutionNote] = useState('');

@@ -145,117 +145,68 @@ export function classifyByRules(
 
   const files = Array.from(new Set([...(presetFiles ?? []), ...extractFilePaths(clean)]));
   const lower = clean.toLowerCase();
+  const buildEntry = (
+    kind: DecisionKind,
+    ruleId: string,
+    confidence: number,
+    options?: { tags?: string[]; rejectedAlternatives?: string[] },
+  ): ParsedIngestEntry => ({
+    kind,
+    actor,
+    summary: clean.slice(0, 180),
+    rationale: clean.length > 180 ? clean : null,
+    rejectedAlternatives: options?.rejectedAlternatives ?? [],
+    files,
+    tags: options?.tags ? ['ingested', ...options.tags] : ['ingested'],
+    commitSha: commitSha ?? null,
+    confidence,
+    ruleId,
+  });
 
   // R06: unanswered question -> doubt
   if (clean.endsWith('?') || /\b(doubt|unsure|should we|todo|tbd|question)\b/i.test(lower)) {
-    return {
-      kind: 'doubt',
-      actor,
-      summary: clean.slice(0, 180),
-      rationale: clean.length > 180 ? clean : null,
-      rejectedAlternatives: [],
-      files,
-      tags: ['ingested'],
-      commitSha: commitSha ?? null,
-      confidence: 0.7,
-      ruleId: 'R06',
-    };
+    return buildEntry('doubt', 'R06', 0.7);
   }
 
   // Guardrail / prohibition
   if (/\b(never|must not|do not|forbid|guardrail|rejected)\b/i.test(lower)) {
-    return {
-      kind: 'guardrail',
-      actor,
-      summary: clean.slice(0, 180),
-      rationale: clean.length > 180 ? clean : null,
+    return buildEntry('guardrail', 'R05', 0.85, {
       rejectedAlternatives: extractRejected(clean),
-      files,
-      tags: ['ingested', 'guardrail'],
-      commitSha: commitSha ?? null,
-      confidence: 0.85,
-      ruleId: 'R05',
-    };
+      tags: ['guardrail'],
+    });
   }
 
   // R05: explicit architectural decision
   if (/\b(decided|decision|chose|adopted|switched to|architecture|adr)\b/i.test(lower)) {
-    return {
-      kind: 'decide',
-      actor,
-      summary: clean.slice(0, 180),
-      rationale: clean.length > 180 ? clean : null,
+    return buildEntry('decide', 'R05', 0.8, {
       rejectedAlternatives: extractRejected(clean),
-      files,
-      tags: ['ingested'],
-      commitSha: commitSha ?? null,
-      confidence: 0.8,
-      ruleId: 'R05',
-    };
+    });
   }
 
   // R08: workaround / temporary hack -> doubt
   if (/\b(workaround|hack|temporary|temp fix|kludge|bypass)\b/i.test(lower)) {
-    return {
-      kind: 'doubt',
-      actor,
-      summary: clean.slice(0, 180),
-      rationale: clean.length > 180 ? clean : null,
-      rejectedAlternatives: [],
-      files,
-      tags: ['ingested', 'workaround'],
-      commitSha: commitSha ?? null,
-      confidence: 0.75,
-      ruleId: 'R08',
-    };
+    return buildEntry('doubt', 'R08', 0.75, { tags: ['workaround'] });
   }
 
   // R03: dependency / package / version decision
   if (/\b(upgrade|downgrade|dependency|package|npm|pnpm|cargo|library|sdk)\b/i.test(lower)) {
-    return {
-      kind: 'decide',
-      actor,
-      summary: clean.slice(0, 180),
-      rationale: clean.length > 180 ? clean : null,
+    return buildEntry('decide', 'R03', 0.78, {
       rejectedAlternatives: extractRejected(clean),
-      files,
-      tags: ['ingested', 'dependency'],
-      commitSha: commitSha ?? null,
-      confidence: 0.78,
-      ruleId: 'R03',
-    };
+      tags: ['dependency'],
+    });
   }
 
   // R09: performance / caching / latency / timeout trade-off
   if (/\b(performance|latency|cache|caching|timeout|memory|bottleneck|optimize)\b/i.test(lower)) {
-    return {
-      kind: 'decide',
-      actor,
-      summary: clean.slice(0, 180),
-      rationale: clean.length > 180 ? clean : null,
+    return buildEntry('decide', 'R09', 0.78, {
       rejectedAlternatives: extractRejected(clean),
-      files,
-      tags: ['ingested', 'performance'],
-      commitSha: commitSha ?? null,
-      confidence: 0.78,
-      ruleId: 'R09',
-    };
+      tags: ['performance'],
+    });
   }
 
   // R02: structural refactor / extract / rename
   if (/\b(refactor|extract|split|rename|dedupe|consolidate|decouple)\b/i.test(lower)) {
-    return {
-      kind: 'note',
-      actor,
-      summary: clean.slice(0, 180),
-      rationale: clean.length > 180 ? clean : null,
-      rejectedAlternatives: [],
-      files,
-      tags: ['ingested', 'refactor'],
-      commitSha: commitSha ?? null,
-      confidence: 0.72,
-      ruleId: 'R02',
-    };
+    return buildEntry('note', 'R02', 0.72, { tags: ['refactor'] });
   }
 
   // R01/R10/R04 fallback note
@@ -265,18 +216,7 @@ export function classifyByRules(
       ? 'R01'
       : 'R04';
 
-  return {
-    kind: 'note',
-    actor,
-    summary: clean.slice(0, 180),
-    rationale: clean.length > 180 ? clean : null,
-    rejectedAlternatives: [],
-    files,
-    tags: ['ingested'],
-    commitSha: commitSha ?? null,
-    confidence: files.length > 0 ? 0.9 : 0.6,
-    ruleId,
-  };
+  return buildEntry('note', ruleId, files.length > 0 ? 0.9 : 0.6);
 }
 
 /** ActionGrouper: merges consecutive entries from the same actor sharing kind & files. */

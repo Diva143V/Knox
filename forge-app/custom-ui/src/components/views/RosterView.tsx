@@ -16,8 +16,7 @@ import type {
 } from '../../../../src/domain/types';
 import type { KnoxUiPort } from '../../services/port';
 import type { ToastVariant } from '../layout/shellState';
-import { useOptionalKnoxWorkspace } from '../../context/KnoxWorkspace';
-import { DEFAULT_PERMISSIVE_CAPABILITIES } from '../../lib/capabilities';
+import { useResolvedWorkspace } from '../../context/KnoxWorkspace';
 import { parseCommaList } from '../../lib/parseCommaList';
 import {
   ArchitectureRulesPanel,
@@ -99,17 +98,23 @@ export const RosterView: React.FC<RosterViewProps> = ({
   onSelectDecision,
   onToast: onToastProp,
 }) => {
-  const workspace = useOptionalKnoxWorkspace();
-  const port = portProp ?? workspace?.port;
-  if (!port) {
-    throw new Error('RosterView requires a KnoxWorkspaceProvider or port prop');
-  }
-  const projectKey = projectKeyProp ?? workspace?.projectKey ?? '';
-  const decisions = decisionsProp ?? workspace?.decisions ?? [];
-  const roster = rosterProp ?? workspace?.roster ?? [];
-  const caps = capabilitiesProp ?? workspace?.effectiveCapabilities ?? DEFAULT_PERMISSIVE_CAPABILITIES;
-  const onRefresh = onRefreshProp ?? (workspace ? () => void workspace.refresh() : undefined);
-  const onToast = onToastProp ?? workspace?.showToast;
+  const {
+    port,
+    projectKey,
+    decisions,
+    roster,
+    capabilities: caps,
+    onRefresh,
+    onToast,
+  } = useResolvedWorkspace('RosterView', {
+    port: portProp,
+    projectKey: projectKeyProp,
+    decisions: decisionsProp,
+    roster: rosterProp,
+    capabilities: capabilitiesProp,
+    onRefresh: onRefreshProp,
+    onToast: onToastProp,
+  });
 
   const [userQuery, setUserQuery] = useState('');
   const [searchResults, setSearchResults] = useState<JiraUserSummary[]>([]);
