@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { FakeConfluenceAdapter, InMemoryStorageAdapter } from './fakes';
 import { DecisionEngine } from '../domain/decisionEngine';
+import { KNOX_DEMO_SEED_COUNT } from '../domain/demoSeedData';
 import { buildIssueAdfDescription } from '../domain/jiraAdf';
 
 describe('Confluence ADR import, demo seeder & Jira ADF builder', () => {
@@ -41,18 +42,28 @@ describe('Confluence ADR import, demo seeder & Jira ADF builder', () => {
     expect(imported.tags).toContain('adr');
   });
 
-  it('seeds a 6-node demo project idempotently', async () => {
+  it('seeds the Knox git-log demo project idempotently', async () => {
     const storage = new InMemoryStorageAdapter();
     const decisions = new DecisionEngine(storage);
 
     const first = await decisions.seedDemoProject('KNOX');
-    expect(first).toEqual({ seededCount: 9, alreadySeeded: false });
+    expect(first).toEqual({
+      seededCount: KNOX_DEMO_SEED_COUNT,
+      alreadySeeded: false,
+    });
+    expect(first.seededCount).toBe(32);
 
     const second = await decisions.seedDemoProject('KNOX');
     expect(second).toEqual({ seededCount: 0, alreadySeeded: true });
 
     const all = await storage.listDecisions({ projectKey: 'KNOX' });
-    expect(all.length).toBe(9);
+    expect(all.length).toBe(32);
+    expect(all.some((d) => d.issueKey === 'KNOX-101')).toBe(true);
+    expect(all.some((d) => d.issueKey === 'KNOX-112')).toBe(true);
+
+    const relations = await storage.listRelations('KNOX');
+    expect(relations.length).toBeGreaterThanOrEqual(40);
+    expect(relations.some((r) => r.relationType === 'supersedes')).toBe(true);
   });
 
   it('builds a valid Atlassian Document Format payload for created Jira issues', () => {

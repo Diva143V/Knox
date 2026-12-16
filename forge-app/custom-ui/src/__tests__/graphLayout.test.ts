@@ -9,11 +9,16 @@ describe('Custom UI graphLayout & DemoBridgeAdapter (T-A10)', () => {
 
     const cards = buildDecisionGraphLayout(decisions, relations, {}, 'cards');
     expect(cards.nodes).toHaveLength(decisions.length);
+    expect(cards.nodes.length).toBe(32);
     expect(cards.edges).toHaveLength(relations.length);
+    expect(cards.edges.length).toBeGreaterThanOrEqual(40);
 
     const byId = new Map(cards.nodes.map((n) => [n.id, n]));
     expect(byId.get('demo-2')!.position.y).toBeGreaterThan(
       byId.get('demo-1')!.position.y,
+    );
+    expect(byId.get('demo-31')!.position.y).toBeGreaterThan(
+      byId.get('demo-25')!.position.y,
     );
 
     const demo2 = decisions.find((d) => d.id === 'demo-2')!;

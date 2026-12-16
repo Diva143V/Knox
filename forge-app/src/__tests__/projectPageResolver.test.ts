@@ -62,11 +62,12 @@ describe('projectPageResolver handlers', () => {
 
     const first = await handlers.seedDemoData({ projectKey: 'KNOX' }, TEST_CTX);
     expect(first.alreadySeeded).toBe(false);
-    expect(first.seededCount).toBe(9);
+    expect(first.seededCount).toBe(32);
 
     const decisions = await handlers.listDecisions({ projectKey: 'KNOX' }, TEST_CTX);
-    expect(decisions).toHaveLength(9);
+    expect(decisions).toHaveLength(32);
     expect(decisions.some((d) => d.issueKey === 'DEMO-101')).toBe(true);
+    expect(decisions.some((d) => d.issueKey === 'KNOX-101')).toBe(true);
     expect(decisions.some((d) => typeof d.prNumber === 'number' && d.commitSha)).toBe(true);
     expect(
       decisions.some((d) => d.kind === 'doubt' && d.isResolved && d.resolutionNote),
@@ -79,9 +80,11 @@ describe('projectPageResolver handlers', () => {
     ).toBe(true);
 
     const roster = await handlers.listRosterMembers({ projectKey: 'KNOX' }, TEST_CTX);
-    expect(roster).toHaveLength(3);
+    expect(roster).toHaveLength(5);
     expect(roster.map((m) => m.accountId).sort()).toEqual([
       'demo-alex',
+      'demo-liam',
+      'demo-maya',
       'demo-priya',
       'demo-sam',
     ]);

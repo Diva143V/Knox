@@ -1,5 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
+  KNOX_DEMO_NODES,
+  KNOX_DEMO_RELATIONS,
+} from './demoSeedData';
+import {
   fetchStatusReport,
   filterAndPaginateDecisions,
   updateDecisionInStorage,
@@ -395,185 +399,46 @@ export class DecisionEngine {
       return { seededCount: 0, alreadySeeded: true };
     }
 
-    // D1 Decision — root architecture choice
-    const d1 = await this.recordDecision({
-      projectKey,
-      actor: 'alex.chen',
-      kind: 'decide',
-      summary: 'Store the Knox decision graph in Forge SQL (100% Forge-hosted)',
-      rationale:
-        'Keeps Decision Intelligence in-tenant under Runs on Atlassian so Connect AI Editors (rovo:mcp) and Rovo share one StoragePort without operating an external app server.',
-      rejectedAlternatives: [
-        'Forge Remote external Postgres',
-        'Store the entire graph in a single 240 KiB KVS blob',
-      ],
-      files: ['forge-app/src/adapters/forgeSqlStorage.ts'],
-      tags: ['architecture', 'forge-sql', 'decision'],
-      symbols: ['ForgeSqlStorageAdapter', 'StoragePort'],
-    });
+    const keyToId = new Map<string, string>();
+    for (const spec of KNOX_DEMO_NODES) {
+      const created = await this.recordDecision({
+        projectKey,
+        actor: spec.actor,
+        kind: spec.kind,
+        summary: spec.summary,
+        rationale: spec.rationale,
+        rejectedAlternatives: [...spec.rejectedAlternatives],
+        files: [...spec.files],
+        tags: [...spec.tags],
+        symbols: spec.symbols ? [...spec.symbols] : undefined,
+        significance: spec.significance,
+        issueKey: spec.issueKey,
+        commitSha: spec.commitSha,
+        prNumber: spec.prNumber,
+        repositorySlug: spec.repositorySlug,
+        contextSummary: spec.contextSummary,
+      });
+      keyToId.set(spec.key, created.id);
 
-    // D2 Architecture Rule — checked by knox-check-guardrails / knox-check-diff
-    const d2 = await this.recordDecision({
-      projectKey,
-      actor: 'alex.chen',
-      kind: 'guardrail',
-      summary: 'Contain all @forge/sql queries inside ForgeSqlStorageAdapter',
-      rationale:
-        'Architecture Rule for knox-check-guardrails and knox-check-diff: preserves a swappable StoragePort seam for Vitest without the Forge runtime.',
-      rejectedAlternatives: [
-        'Raw SQL outside storage',
-        'Inline sql.prepare calls in UI resolvers',
-      ],
-      files: [
-        'forge-app/src/adapters/forgeSqlStorage.ts',
-        'forge-app/src/domain/types.ts',
-      ],
-      tags: ['architecture-rule', 'seams', 'knox-check-guardrails'],
-      symbols: ['StoragePort'],
-      relatedToId: d1.id,
-      relationType: 'implements',
-    });
+      if (spec.kind === 'doubt' && spec.resolutionNote) {
+        await this.resolveDoubt(projectKey, created.id, spec.resolutionNote);
+      }
+    }
 
-    // D3 Architecture Rule — knox-create-ticket / asUser security
-    const d3 = await this.recordDecision({
-      projectKey,
-      actor: 'alex.chen',
-      kind: 'guardrail',
-      summary: 'Create Jira issues and search users with api.asUser()',
-      rationale:
-        'Architecture Rule for knox-create-ticket: respects the invoking user and attributes follow-up tickets to the real developer, not the app principal.',
-      rejectedAlternatives: ['Use api.asApp() for user-triggered ticket creation'],
-      files: ['forge-app/src/adapters/forgeJiraAdapter.ts'],
-      tags: ['architecture-rule', 'jira', 'knox-create-ticket'],
-      symbols: ['ForgeJiraAdapter'],
-      relatedToId: d1.id,
-      relationType: 'depends_on',
-    });
+    for (const rel of KNOX_DEMO_RELATIONS) {
+      const sourceId = keyToId.get(rel.sourceKey);
+      const targetId = keyToId.get(rel.targetKey);
+      if (!sourceId || !targetId) continue;
+      await this.storage.saveRelation({
+        id: randomUUID(),
+        projectKey,
+        sourceId,
+        targetId,
+        relationType: rel.relationType,
+      });
+    }
 
-    // D4 Decision — Connect AI Editors; PR + commit for check-diff demos
-    await this.recordDecision({
-      projectKey,
-      actor: 'cursor-agent',
-      kind: 'decide',
-      summary: 'Expose one action catalog to both rovo:agent and rovo:mcp',
-      rationale:
-        'Connect AI Editors (Cursor, Claude, Antigravity) and in-Jira Rovo must share knox-begin, knox-ask, knox-record-decision, and knox-check-diff so tool catalogs cannot drift.',
-      rejectedAlternatives: [
-        'Maintain separate MCP and Rovo handler implementations',
-      ],
-      files: ['forge-app/src/actions/index.ts', 'forge-app/manifest.yml'],
-      tags: ['connect-ai-editors', 'rovo', 'mcp', 'knox-check-diff'],
-      symbols: ['knox-rovo-mcp', 'knox-rovo-agent'],
-      relatedToId: d1.id,
-      relationType: 'implements',
-      commitSha: 'a1b2c3d4e5f6789012345678abcdef0123456789',
-      prNumber: 42,
-      repositorySlug: 'Diva143V/Knox',
-    });
-
-    // D5 Context Note — user ticket linked into the graph
-    const d5 = await this.recordDecision({
-      projectKey,
-      actor: 'sam.ortiz',
-      kind: 'note',
-      summary: 'User ticket DEMO-101: document Streamable HTTP MCP URL for Connect AI Editors',
-      rationale:
-        'Context Note from a user/Jira request: judges must configure serverUrl/url (not mcp-remote) after OAuth. Linked for knox-create-ticket / Import Knowledge demos.',
-      rejectedAlternatives: ['Keep mcp-remote SSE snippets that fail with -32020'],
-      files: [
-        'forge-app/custom-ui/src/components/views/McpView.tsx',
-        'docs/MCP_SERVER_URL_CONFIG.md',
-      ],
-      tags: ['context-note', 'user-ticket', 'mcp', 'connect-ai-editors'],
-      issueKey: 'DEMO-101',
-    });
-
-    // D6 Decision — ticket solved (same issueKey)
-    await this.recordDecision({
-      projectKey,
-      actor: 'claude-code',
-      kind: 'decide',
-      summary: 'Ship MCP_SERVER_URL_CONFIG docs and native Streamable HTTP McpView snippets',
-      rationale:
-        'Closes DEMO-101: Search & Ask and Connect AI Editors demos now show the Forge MCP URL judges paste into Cursor/Claude/Antigravity.',
-      rejectedAlternatives: ['Document only in a private Confluence page'],
-      files: [
-        'docs/MCP_SERVER_URL_CONFIG.md',
-        'forge-app/custom-ui/src/components/views/McpView.tsx',
-        'forge-app/custom-ui/src/lib/mcpCatalog.ts',
-      ],
-      tags: ['decision', 'mcp', 'ticket-solved', 'knox-ask'],
-      issueKey: 'DEMO-101',
-      relatedToId: d5.id,
-      relationType: 'implements',
-      commitSha: 'f0e1d2c3b4a5968778695a4b3c2d1e0f9a8b7c6d',
-      prNumber: 15,
-      repositorySlug: 'Diva143V/Knox',
-    });
-
-    // D7 Open Question — still open (Question Resolver / knox-resolve-doubt)
-    await this.recordDecision({
-      projectKey,
-      actor: 'antigravity',
-      kind: 'doubt',
-      summary: 'Open Question: confirm 429 retry backoff when knox-create-ticket storms fire',
-      rationale:
-        'Concurrent Architecture Rule findings could burst Jira REST. Leave open so Question Resolvers can demo knox-resolve-doubt.',
-      rejectedAlternatives: ['Silently drop failed issue creation requests'],
-      files: [
-        'forge-app/src/adapters/forgeJiraAdapter.ts',
-        'forge-app/src/adapters/httpRetry.ts',
-      ],
-      tags: ['open-question', 'jira', 'knox-create-ticket', 'resilience'],
-      relatedToId: d3.id,
-      relationType: 'relates_to',
-    });
-
-    // D8 Open Question — resolved via knox-resolve-doubt path
-    const d8 = await this.recordDecision({
-      projectKey,
-      actor: 'priya.shah',
-      kind: 'doubt',
-      summary: 'Open Question: must storage delete knox_relations when a decision is removed?',
-      rationale:
-        'Forge SQL omits ON DELETE CASCADE; Question Resolver investigated whether deleteDecision must clean child edges.',
-      rejectedAlternatives: ['Leave orphan relation rows'],
-      files: ['forge-app/src/adapters/forgeSqlStorage.ts'],
-      tags: ['open-question', 'forge-sql', 'knox-resolve-doubt'],
-      relatedToId: d2.id,
-      relationType: 'relates_to',
-    });
-
-    await this.resolveDoubt(
-      projectKey,
-      d8.id,
-      'Resolved with knox-resolve-doubt: ForgeSqlStorageAdapter.deleteDecision removes incident knox_relations rows before deleting the decision.',
-    );
-    await this.storage.saveRelation({
-      id: randomUUID(),
-      projectKey,
-      sourceId: d2.id,
-      targetId: d8.id,
-      relationType: 'resolves',
-    });
-
-    // D9 Context Note — recommendation (Import Knowledge / Confluence)
-    await this.recordDecision({
-      projectKey,
-      actor: 'alex.chen',
-      kind: 'note',
-      summary: 'Recommendation: run weekly knox-index-confluence / ADR import for Import Knowledge',
-      rationale:
-        'Context Note recommendation: keep Search & Ask grounded by importing Confluence ADRs via knox-import-confluence-adr and knox-index-confluence on a cadence.',
-      rejectedAlternatives: ['Rely only on live IDE transcripts'],
-      files: [
-        'forge-app/src/adapters/forgeConfluenceAdapter.ts',
-        'forge-app/src/domain/decisionEngine.ts',
-      ],
-      tags: ['recommendation', 'import-knowledge', 'knox-index-confluence', 'knox-ask'],
-    });
-
-    return { seededCount: 9, alreadySeeded: false };
+    return { seededCount: KNOX_DEMO_NODES.length, alreadySeeded: false };
   }
 
   private async detectAndPersistContradictions(created: KnoxDecision): Promise<void> {
