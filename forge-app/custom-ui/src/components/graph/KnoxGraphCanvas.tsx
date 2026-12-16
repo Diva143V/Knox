@@ -9,7 +9,7 @@ import {
   type ReactFlowInstance,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { Network, Plus } from 'lucide-react';
+import { Database, Network, Plus } from 'lucide-react';
 import type { KnoxCapabilities } from '../../../../src/domain/authPolicy';
 import type {
   DecisionKind,
@@ -49,6 +49,8 @@ export interface KnoxGraphCanvasProps {
   onSelectDecision: (decisionId: string | null) => void;
   onToggleCurrentOnly?: () => void;
   onOpenQuickThought?: () => void;
+  onLoadSampleData?: () => void;
+  isLoadingSampleData?: boolean;
 }
 
 export const KnoxGraphCanvas: React.FC<KnoxGraphCanvasProps> = ({
@@ -61,6 +63,8 @@ export const KnoxGraphCanvas: React.FC<KnoxGraphCanvasProps> = ({
   onSelectDecision,
   onToggleCurrentOnly,
   onOpenQuickThought,
+  onLoadSampleData,
+  isLoadingSampleData = false,
 }) => {
   const workspace = useOptionalKnoxWorkspace();
   const projectKey = projectKeyProp ?? workspace?.projectKey ?? '';
@@ -179,17 +183,30 @@ export const KnoxGraphCanvas: React.FC<KnoxGraphCanvasProps> = ({
           Record a quick thought, import a transcript, or connect an MCP agent to build your
           project&apos;s causal decision graph.
         </p>
-        {onOpenQuickThought && (
-          <button
-            type="button"
-            disabled={!canMutate}
-            onClick={onOpenQuickThought}
-            className="ml-1 flex cursor-pointer items-center gap-1.5 rounded-md bg-[var(--primary)] px-3 py-1.5 text-xs font-medium text-[var(--primary-foreground)] hover:bg-[var(--primary-hover)] disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            <Plus className="size-3.5" aria-hidden />
-            Record Thought or Doubt
-          </button>
-        )}
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          {onLoadSampleData && (
+            <button
+              type="button"
+              disabled={!canMutate || isLoadingSampleData}
+              onClick={onLoadSampleData}
+              className="flex cursor-pointer items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--card)] px-3 py-1.5 text-xs font-medium text-[var(--foreground)] hover:border-[var(--primary)] disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <Database className="size-3.5 text-[var(--primary)]" aria-hidden />
+              {isLoadingSampleData ? 'Loading…' : 'Load Sample Data'}
+            </button>
+          )}
+          {onOpenQuickThought && (
+            <button
+              type="button"
+              disabled={!canMutate}
+              onClick={onOpenQuickThought}
+              className="flex cursor-pointer items-center gap-1.5 rounded-md bg-[var(--primary)] px-3 py-1.5 text-xs font-medium text-[var(--primary-foreground)] hover:bg-[var(--primary-hover)] disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <Plus className="size-3.5" aria-hidden />
+              Record Thought or Doubt
+            </button>
+          )}
+        </div>
       </div>
     );
   }

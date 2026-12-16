@@ -42,8 +42,8 @@ export const DEFAULT_CLIENT_PREFERENCES: ClientPreferences = {
   layoutDirection: 'TB',
   nodeSpacing: 1,
   onboardingCompleted: false,
-  theme: 'dark',
-  accentColor: null,
+  theme: 'light',
+  accentColor: '#4a8ad6',
 };
 
 function resolveStorage(explicit?: StorageLike | null): StorageLike | null {
@@ -84,7 +84,7 @@ function sanitizePreferences(raw: Record<string, unknown>, onboardingFlag: boole
   const accentColor =
     typeof raw.accentColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(raw.accentColor.trim())
       ? raw.accentColor.trim()
-      : null;
+      : DEFAULT_CLIENT_PREFERENCES.accentColor;
 
   return {
     defaultGraphMode,

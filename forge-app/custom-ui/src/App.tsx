@@ -73,11 +73,13 @@ function AppWorkspaceContent({ initialView }: { initialView: ViewId }) {
     capabilities,
     effectiveCapabilities,
     isLoading,
+    isSeedingDemo,
     capabilitiesLoading,
     capabilitiesError,
     toast,
     dismissToast,
     refresh,
+    seedDemoProject,
     retryCapabilities,
   } = useKnoxWorkspace();
 
@@ -138,6 +140,10 @@ function AppWorkspaceContent({ initialView }: { initialView: ViewId }) {
             onSelectDecision={handleSelectDecision}
             onToggleCurrentOnly={() => dispatch({ type: 'TOGGLE_CURRENT_ONLY' })}
             onOpenQuickThought={handleOpenQuickThought}
+            onLoadSampleData={() => {
+              void seedDemoProject();
+            }}
+            isLoadingSampleData={isSeedingDemo}
           />
         );
       case 'dashboard':
@@ -218,6 +224,11 @@ function AppWorkspaceContent({ initialView }: { initialView: ViewId }) {
         onSetPaletteOpen={(open) => dispatch({ type: 'SET_PALETTE_OPEN', open })}
         onOpenSettings={() => setSettingsOpen(true)}
         onOpenTour={() => setTourOpen(true)}
+        onLoadSampleData={() => {
+          void seedDemoProject();
+        }}
+        isLoadingSampleData={isSeedingDemo}
+        canLoadSampleData={effectiveCapabilities.canMutateDecisions}
         onDismissToast={dismissToast}
         inspectorExtra={
           selectedDecision ? (

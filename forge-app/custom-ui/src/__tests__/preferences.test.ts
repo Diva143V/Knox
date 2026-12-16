@@ -60,8 +60,8 @@ describe('ClientPreferences (T-B11)', () => {
       compactDensity: true,
       showFileNodes: false,
       onboardingCompleted: false,
-      theme: 'dark',
-      accentColor: null,
+      theme: 'light',
+      accentColor: '#4a8ad6',
     });
 
     const reloaded = loadPreferences(storage);

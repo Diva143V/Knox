@@ -86,12 +86,14 @@ export interface KnoxWorkspaceValue {
   capabilities: KnoxCapabilities | null;
   effectiveCapabilities: KnoxCapabilities;
   isLoading: boolean;
+  isSeedingDemo: boolean;
   capabilitiesLoading: boolean;
   capabilitiesError: string | null;
   toast: ToastState | null;
   showToast: (message: string, variant?: ToastVariant) => void;
   dismissToast: () => void;
   refresh: (options?: { notifyOnSuccess?: boolean }) => Promise<boolean>;
+  seedDemoProject: () => Promise<void>;
   retryCapabilities: () => void;
 }
 
@@ -113,6 +115,7 @@ export const KnoxWorkspaceProvider: React.FC<KnoxWorkspaceProviderProps> = ({
   const [capabilities, setCapabilities] = useState<KnoxCapabilities | null>(null);
   const [webhookInfo, setWebhookInfo] = useState<WebhookInfoPayload | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [isSeedingDemo, setIsSeedingDemo] = useState<boolean>(false);
   const [capabilitiesError, setCapabilitiesError] = useState<string | null>(null);
   const [capabilitiesLoading, setCapabilitiesLoading] = useState<boolean>(true);
   const [toast, setToast] = useState<ToastState | null>(null);
@@ -191,6 +194,24 @@ export const KnoxWorkspaceProvider: React.FC<KnoxWorkspaceProviderProps> = ({
     void loadCapabilities(projectKey);
   }, [loadCapabilities, projectKey]);
 
+  const seedDemoProject = useCallback(async (): Promise<void> => {
+    if (!projectKeyRef.current) return;
+    setIsSeedingDemo(true);
+    try {
+      const result = await port.seedDemoData(projectKeyRef.current);
+      await refresh();
+      if (result.alreadySeeded) {
+        showToast('Sample data is already loaded', 'success');
+      } else {
+        showToast(`Loaded ${result.seededCount} sample entries`, 'success');
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to load sample data', 'error');
+    } finally {
+      setIsSeedingDemo(false);
+    }
+  }, [port, refresh, showToast]);
+
   const effectiveCapabilities = capabilities ?? READ_ONLY_CAPABILITIES;
   const decisions = graph?.decisions ?? [];
   const relations = graph?.relations ?? [];
@@ -209,12 +230,14 @@ export const KnoxWorkspaceProvider: React.FC<KnoxWorkspaceProviderProps> = ({
       capabilities,
       effectiveCapabilities,
       isLoading,
+      isSeedingDemo,
       capabilitiesLoading,
       capabilitiesError,
       toast,
       showToast,
       dismissToast,
       refresh,
+      seedDemoProject,
       retryCapabilities,
     }),
     [
@@ -229,12 +252,14 @@ export const KnoxWorkspaceProvider: React.FC<KnoxWorkspaceProviderProps> = ({
       capabilities,
       effectiveCapabilities,
       isLoading,
+      isSeedingDemo,
       capabilitiesLoading,
       capabilitiesError,
       toast,
       showToast,
       dismissToast,
       refresh,
+      seedDemoProject,
       retryCapabilities,
     ],
   );

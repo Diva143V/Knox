@@ -1,5 +1,5 @@
 import React from 'react';
-import { Filter, Search } from 'lucide-react';
+import { Database, Filter, Search } from 'lucide-react';
 import type { KnoxDecision } from '../../../../src/domain/types';
 import { CommandPalette } from '../CommandPalette';
 import { DetailInspector } from './DetailInspector';
@@ -25,6 +25,9 @@ export interface AppShellProps {
   onSetPaletteOpen: (open: boolean) => void;
   onOpenSettings?: () => void;
   onOpenTour?: () => void;
+  onLoadSampleData?: () => void;
+  isLoadingSampleData?: boolean;
+  canLoadSampleData?: boolean;
   onDismissToast: () => void;
   inspectorExtra?: React.ReactNode;
   children: React.ReactNode;
@@ -47,6 +50,9 @@ export const AppShell: React.FC<AppShellProps> = ({
   onSetPaletteOpen,
   onOpenSettings,
   onOpenTour,
+  onLoadSampleData,
+  isLoadingSampleData = false,
+  canLoadSampleData = true,
   onDismissToast,
   inspectorExtra,
   children,
@@ -92,6 +98,19 @@ export const AppShell: React.FC<AppShellProps> = ({
             </div>
 
             <div className="flex items-center gap-2">
+              {onLoadSampleData && (
+                <button
+                  type="button"
+                  onClick={onLoadSampleData}
+                  disabled={!canLoadSampleData || isLoadingSampleData}
+                  title="Load sample decisions, architecture rules, open questions, and team members"
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-[var(--primary)] px-2.5 py-1 text-[11px] font-medium text-[var(--primary-foreground)] transition-colors hover:bg-[var(--primary-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <Database className="size-3" aria-hidden />
+                  <span>{isLoadingSampleData ? 'Loading…' : 'Load Sample Data'}</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={onToggleCurrentOnly}

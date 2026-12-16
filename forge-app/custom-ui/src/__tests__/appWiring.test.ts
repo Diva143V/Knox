@@ -173,4 +173,18 @@ describe('App wiring (T-B10)', () => {
     );
     expect(ingestHtml).toContain('Read-only');
   });
+
+  it('renders a top-level Load Sample Data button in the AppShell header and gates it on permissions', async () => {
+    const port = new DemoBridgeAdapter();
+    const initialHtml = renderToStaticMarkup(
+      React.createElement(App, { port, initialView: 'graph' }),
+    );
+    expect(initialHtml).toContain('Load Sample Data');
+    expect(initialHtml).toMatch(/<button[^>]*disabled=""[^>]*>(?:(?!<\/button>).)*Load Sample Data/s);
+
+    const resolvedHtml = await renderResolvedHtml(
+      React.createElement(App, { port, initialView: 'graph' }),
+    );
+    expect(resolvedHtml).toContain('Load Sample Data');
+  });
 });
