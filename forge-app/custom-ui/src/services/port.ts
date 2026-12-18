@@ -83,6 +83,7 @@ export interface KnoxUiPort {
   queryActions(filter: DecisionFilter): Promise<QueryActionsResult>;
   getStatusReport(projectKey: string): Promise<StatusReport>;
   seedDemoData(projectKey: string): Promise<{ seededCount: number; alreadySeeded: boolean }>;
+  clearDemoData(projectKey: string): Promise<{ deletedCount: number; removedRosterCount: number }>;
   recordDecision(input: RecordDecisionInput): Promise<KnoxDecision>;
   updateDecision(input: UpdateDecisionInput): Promise<KnoxDecision>;
   resolveDoubt(projectKey: string, decisionId: string, resolutionNote: string): Promise<KnoxDecision>;

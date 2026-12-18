@@ -1,5 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
+  hasDemoData,
+  isDemoDecision,
   KNOX_DEMO_NODES,
   KNOX_DEMO_RELATIONS,
 } from './demoSeedData';
@@ -26,6 +28,10 @@ import type {
 export interface SeedDemoResult {
   seededCount: number;
   alreadySeeded: boolean;
+}
+
+export interface ClearDemoResult {
+  deletedCount: number;
 }
 
 export function buildSearchHaystack(decision: KnoxDecision): string {
@@ -394,8 +400,8 @@ export class DecisionEngine {
    */
   async seedDemoProject(projectKey: string): Promise<SeedDemoResult> {
     await this.storage.ensureReady();
-    const existing = await this.storage.listDecisions({ projectKey, limit: 1 });
-    if (existing.length > 0) {
+    const existing = await this.storage.listDecisions({ projectKey, limit: 500 });
+    if (hasDemoData(existing)) {
       return { seededCount: 0, alreadySeeded: true };
     }
 
@@ -439,6 +445,20 @@ export class DecisionEngine {
     }
 
     return { seededCount: KNOX_DEMO_NODES.length, alreadySeeded: false };
+  }
+
+  /**
+   * Removes seeded sample decisions (and their incident relations) for a
+   * project while preserving any user-created decisions.
+   */
+  async clearDemoProject(projectKey: string): Promise<ClearDemoResult> {
+    await this.storage.ensureReady();
+    const existing = await this.storage.listDecisions({ projectKey, limit: 500 });
+    const demoEntries = existing.filter((decision) => isDemoDecision(decision));
+    for (const entry of demoEntries) {
+      await this.storage.deleteDecision(projectKey, entry.id);
+    }
+    return { deletedCount: demoEntries.length };
   }
 
   private async detectAndPersistContradictions(created: KnoxDecision): Promise<void> {

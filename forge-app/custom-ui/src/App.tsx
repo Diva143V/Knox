@@ -74,12 +74,15 @@ function AppWorkspaceContent({ initialView }: { initialView: ViewId }) {
     effectiveCapabilities,
     isLoading,
     isSeedingDemo,
+    isClearingDemo,
+    hasSampleData,
     capabilitiesLoading,
     capabilitiesError,
     toast,
     dismissToast,
     refresh,
     seedDemoProject,
+    clearDemoProject,
     retryCapabilities,
   } = useKnoxWorkspace();
 
@@ -229,6 +232,12 @@ function AppWorkspaceContent({ initialView }: { initialView: ViewId }) {
         }}
         isLoadingSampleData={isSeedingDemo}
         canLoadSampleData={effectiveCapabilities.canMutateDecisions}
+        onDeleteSampleData={() => {
+          void clearDemoProject();
+        }}
+        isDeletingSampleData={isClearingDemo}
+        canDeleteSampleData={effectiveCapabilities.canDeleteDecisions}
+        hasSampleData={hasSampleData}
         onDismissToast={dismissToast}
         inspectorExtra={
           selectedDecision ? (

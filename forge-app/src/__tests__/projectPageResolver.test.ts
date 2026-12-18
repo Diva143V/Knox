@@ -92,6 +92,29 @@ describe('projectPageResolver handlers', () => {
     const second = await handlers.seedDemoData({ projectKey: 'KNOX' }, TEST_CTX);
     expect(second.alreadySeeded).toBe(true);
     expect(second.seededCount).toBe(0);
+
+    await handlers.addRosterMember(
+      {
+        projectKey: 'KNOX',
+        accountId: 'real-teammate',
+        displayName: 'Real Teammate',
+        role: 'contributor',
+      },
+      TEST_CTX,
+    );
+
+    const cleared = await handlers.clearDemoData({ projectKey: 'KNOX' }, TEST_CTX);
+    expect(cleared).toEqual({ deletedCount: 32, removedRosterCount: 5 });
+
+    const remainingDecisions = await handlers.listDecisions({ projectKey: 'KNOX' }, TEST_CTX);
+    expect(remainingDecisions).toHaveLength(0);
+
+    const remainingRoster = await handlers.listRosterMembers({ projectKey: 'KNOX' }, TEST_CTX);
+    expect(remainingRoster.map((m) => m.accountId)).toEqual(['real-teammate']);
+
+    const reseeded = await handlers.seedDemoData({ projectKey: 'KNOX' }, TEST_CTX);
+    expect(reseeded.alreadySeeded).toBe(false);
+    expect(reseeded.seededCount).toBe(32);
   });
 
   it('imports a Confluence ADR and traces lineage from the decisions tab', async () => {

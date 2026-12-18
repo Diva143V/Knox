@@ -11,6 +11,7 @@ import {
   Search,
   Settings,
   ShieldCheck,
+  Trash2,
   X,
   XCircle,
 } from 'lucide-react';
@@ -149,6 +150,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [activeTab, setActiveTab] = useState<SettingsTabId>(initialTab);
   const [seeding, setSeeding] = useState(false);
+  const [clearing, setClearing] = useState(false);
   const [webhookInfo, setWebhookInfo] = useState<WebhookInfoPayload | null>(initialWebhookInfo);
 
   useEffect(() => {
@@ -200,6 +202,27 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       );
     } finally {
       setSeeding(false);
+    }
+  };
+
+  const handleClearDemo = async () => {
+    setClearing(true);
+    try {
+      const result = await bridge.clearDemoData(projectKey);
+      onSeeded?.({ seededCount: 0, alreadySeeded: false });
+      onToast?.(
+        result.deletedCount === 0 && result.removedRosterCount === 0
+          ? 'No sample data found to delete.'
+          : `Deleted ${result.deletedCount} sample entries for ${projectKey}.`,
+        'success',
+      );
+    } catch (err) {
+      onToast?.(
+        err instanceof Error ? err.message : 'Failed to delete sample data.',
+        'error',
+      );
+    } finally {
+      setClearing(false);
     }
   };
 
@@ -646,15 +669,26 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         Populate Decisions, Architecture Rules, Open Questions, tickets/PR metadata, and Team & Permissions for {projectKey}.
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      disabled={seeding || !(capabilities?.canMutateDecisions ?? true)}
-                      onClick={handleSeedDemo}
-                      className="flex cursor-pointer items-center gap-1.5 rounded-md bg-[var(--primary)] px-3 py-1.5 font-semibold text-[var(--primary-foreground)] transition-colors hover:bg-[var(--primary-hover)] disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      <Database className="size-3.5" aria-hidden />
-                      {seeding ? 'Seeding…' : 'Seed Demo Project'}
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={seeding || clearing || !(capabilities?.canMutateDecisions ?? true)}
+                        onClick={handleSeedDemo}
+                        className="flex cursor-pointer items-center gap-1.5 rounded-md bg-[var(--primary)] px-3 py-1.5 font-semibold text-[var(--primary-foreground)] transition-colors hover:bg-[var(--primary-hover)] disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        <Database className="size-3.5" aria-hidden />
+                        {seeding ? 'Seeding…' : 'Seed Demo Project'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={clearing || seeding || !(capabilities?.canDeleteDecisions ?? false)}
+                        onClick={handleClearDemo}
+                        className="flex cursor-pointer items-center gap-1.5 rounded-md border border-[var(--danger)]/40 bg-[var(--background)] px-3 py-1.5 font-medium text-[var(--danger)] transition-colors hover:bg-[var(--danger)]/10 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        <Trash2 className="size-3.5" aria-hidden />
+                        {clearing ? 'Deleting…' : 'Delete Sample Data'}
+                      </button>
+                    </div>
                   </div>
 
                   <div className="border-t border-[var(--border)] pt-2.5">

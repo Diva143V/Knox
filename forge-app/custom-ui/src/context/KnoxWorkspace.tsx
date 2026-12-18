@@ -8,6 +8,7 @@ import React, {
   useState,
 } from 'react';
 import type { KnoxCapabilities } from '../../../src/domain/authPolicy';
+import { hasDemoData } from '../../../src/domain/demoSeedData';
 import type {
   DecisionRelation,
   KnoxDecision,
@@ -87,6 +88,8 @@ export interface KnoxWorkspaceValue {
   effectiveCapabilities: KnoxCapabilities;
   isLoading: boolean;
   isSeedingDemo: boolean;
+  isClearingDemo: boolean;
+  hasSampleData: boolean;
   capabilitiesLoading: boolean;
   capabilitiesError: string | null;
   toast: ToastState | null;
@@ -94,6 +97,7 @@ export interface KnoxWorkspaceValue {
   dismissToast: () => void;
   refresh: (options?: { notifyOnSuccess?: boolean }) => Promise<boolean>;
   seedDemoProject: () => Promise<void>;
+  clearDemoProject: () => Promise<void>;
   retryCapabilities: () => void;
 }
 
@@ -116,6 +120,7 @@ export const KnoxWorkspaceProvider: React.FC<KnoxWorkspaceProviderProps> = ({
   const [webhookInfo, setWebhookInfo] = useState<WebhookInfoPayload | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isSeedingDemo, setIsSeedingDemo] = useState<boolean>(false);
+  const [isClearingDemo, setIsClearingDemo] = useState<boolean>(false);
   const [capabilitiesError, setCapabilitiesError] = useState<string | null>(null);
   const [capabilitiesLoading, setCapabilitiesLoading] = useState<boolean>(true);
   const [toast, setToast] = useState<ToastState | null>(null);
@@ -212,10 +217,29 @@ export const KnoxWorkspaceProvider: React.FC<KnoxWorkspaceProviderProps> = ({
     }
   }, [port, refresh, showToast]);
 
+  const clearDemoProject = useCallback(async (): Promise<void> => {
+    if (!projectKeyRef.current) return;
+    setIsClearingDemo(true);
+    try {
+      const result = await port.clearDemoData(projectKeyRef.current);
+      await refresh();
+      if (result.deletedCount === 0 && result.removedRosterCount === 0) {
+        showToast('No sample data found to delete', 'success');
+      } else {
+        showToast(`Deleted ${result.deletedCount} sample entries`, 'success');
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to delete sample data', 'error');
+    } finally {
+      setIsClearingDemo(false);
+    }
+  }, [port, refresh, showToast]);
+
   const effectiveCapabilities = capabilities ?? READ_ONLY_CAPABILITIES;
   const decisions = graph?.decisions ?? [];
   const relations = graph?.relations ?? [];
   const roster = graph?.roster ?? [];
+  const hasSampleData = useMemo(() => hasDemoData(decisions), [decisions]);
 
   const value = useMemo<KnoxWorkspaceValue>(
     () => ({
@@ -231,6 +255,8 @@ export const KnoxWorkspaceProvider: React.FC<KnoxWorkspaceProviderProps> = ({
       effectiveCapabilities,
       isLoading,
       isSeedingDemo,
+      isClearingDemo,
+      hasSampleData,
       capabilitiesLoading,
       capabilitiesError,
       toast,
@@ -238,6 +264,7 @@ export const KnoxWorkspaceProvider: React.FC<KnoxWorkspaceProviderProps> = ({
       dismissToast,
       refresh,
       seedDemoProject,
+      clearDemoProject,
       retryCapabilities,
     }),
     [
@@ -253,6 +280,8 @@ export const KnoxWorkspaceProvider: React.FC<KnoxWorkspaceProviderProps> = ({
       effectiveCapabilities,
       isLoading,
       isSeedingDemo,
+      isClearingDemo,
+      hasSampleData,
       capabilitiesLoading,
       capabilitiesError,
       toast,
@@ -260,6 +289,7 @@ export const KnoxWorkspaceProvider: React.FC<KnoxWorkspaceProviderProps> = ({
       dismissToast,
       refresh,
       seedDemoProject,
+      clearDemoProject,
       retryCapabilities,
     ],
   );

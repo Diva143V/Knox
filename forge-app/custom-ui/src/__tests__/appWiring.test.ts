@@ -31,6 +31,7 @@ vi.mock('@forge/bridge', () => ({
 
 import { invoke } from '@forge/bridge';
 import { App } from '../App';
+import { AppShell } from '../components/layout/AppShell';
 import { CapabilitiesErrorBanner } from '../components/layout/CapabilitiesErrorBanner';
 import { DemoBridgeAdapter } from '../services/demoBridge';
 import { ForgeBridgeAdapter } from '../services/forgeBridge';
@@ -186,5 +187,38 @@ describe('App wiring (T-B10)', () => {
       React.createElement(App, { port, initialView: 'graph' }),
     );
     expect(resolvedHtml).toContain('Load Sample Data');
+
+    const shellWithSample = renderToStaticMarkup(
+      React.createElement(AppShell, {
+        projectKey: 'DEMO',
+        activeView: 'graph',
+        currentOnly: false,
+        isLoading: false,
+        decisions: [],
+        selectedDecision: null,
+        paletteOpen: false,
+        toast: null,
+        onSelectView: () => {},
+        onToggleCurrentOnly: () => {},
+        onRefresh: () => {},
+        onSelectDecision: () => {},
+        onSetPaletteOpen: () => {},
+        onDismissToast: () => {},
+        hasSampleData: true,
+        onDeleteSampleData: () => {},
+        canDeleteSampleData: false,
+        children: React.createElement('div'),
+      }),
+    );
+    expect(shellWithSample).toContain('Delete Sample Data');
+    expect(shellWithSample).toMatch(/<button[^>]*disabled=""[^>]*>(?:(?!<\/button>).)*Delete Sample Data/s);
+
+    const cleared = await port.clearDemoData('DEMO');
+    expect(cleared).toEqual({ deletedCount: 32, removedRosterCount: 5 });
+    const afterClear = await port.loadProjectGraph();
+    expect(afterClear.decisions).toHaveLength(0);
+
+    const reseeded = await port.seedDemoData('DEMO');
+    expect(reseeded).toEqual({ seededCount: 32, alreadySeeded: false });
   });
 });

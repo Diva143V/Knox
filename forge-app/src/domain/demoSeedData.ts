@@ -784,6 +784,26 @@ export const KNOX_DEMO_RELATIONS: readonly DemoSeedRelationSpec[] = [
 
 export const KNOX_DEMO_SEED_COUNT = KNOX_DEMO_NODES.length;
 
+export const KNOX_DEMO_SUMMARY_SET: ReadonlySet<string> = new Set(
+  KNOX_DEMO_NODES.map((node) => node.summary),
+);
+
+export const KNOX_DEMO_ROSTER_IDS: ReadonlySet<string> = new Set(
+  KNOX_DEMO_ROSTER.map((member) => member.accountId),
+);
+
+export function isDemoDecision(
+  decision: Pick<KnoxDecision, 'id' | 'summary'>,
+): boolean {
+  return KNOX_DEMO_SUMMARY_SET.has(decision.summary);
+}
+
+export function hasDemoData(
+  decisions: ReadonlyArray<Pick<KnoxDecision, 'id' | 'summary'>>,
+): boolean {
+  return decisions.some((decision) => isDemoDecision(decision));
+}
+
 /**
  * Materializes the full Knox git-log sample graph in-memory for browser
  * preview (`DemoBridgeAdapter`) and Vitest suites.

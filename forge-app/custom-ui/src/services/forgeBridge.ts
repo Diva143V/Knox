@@ -53,6 +53,9 @@ export class ForgeBridgeAdapter implements KnoxUiPort {
   seedDemoData(projectKey: string) {
     return callResolver<{ seededCount: number; alreadySeeded: boolean }>('seedDemoData', { projectKey });
   }
+  clearDemoData(projectKey: string) {
+    return callResolver<{ deletedCount: number; removedRosterCount: number }>('clearDemoData', { projectKey });
+  }
   recordDecision(input: RecordDecisionInput) {
     return callResolver<KnoxDecision>('recordDecision', { ...input });
   }

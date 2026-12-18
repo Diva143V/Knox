@@ -66,6 +66,30 @@ describe('Confluence ADR import, demo seeder & Jira ADF builder', () => {
     expect(relations.some((r) => r.relationType === 'supersedes')).toBe(true);
   });
 
+  it('clears only seeded demo entries while preserving user-created decisions', async () => {
+    const storage = new InMemoryStorageAdapter();
+    const decisions = new DecisionEngine(storage);
+
+    const userDecision = await decisions.recordDecision({
+      projectKey: 'KNOX',
+      actor: 'real-user',
+      kind: 'decide',
+      summary: 'Keep user-authored decision intact',
+    });
+
+    const seeded = await decisions.seedDemoProject('KNOX');
+    expect(seeded).toEqual({ seededCount: 32, alreadySeeded: false });
+
+    const cleared = await decisions.clearDemoProject('KNOX');
+    expect(cleared).toEqual({ deletedCount: 32 });
+
+    const remaining = await storage.listDecisions({ projectKey: 'KNOX' });
+    expect(remaining.map((d) => d.id)).toEqual([userDecision.id]);
+
+    const reseeded = await decisions.seedDemoProject('KNOX');
+    expect(reseeded).toEqual({ seededCount: 32, alreadySeeded: false });
+  });
+
   it('builds a valid Atlassian Document Format payload for created Jira issues', () => {
     const adf = buildIssueAdfDescription({
       projectKey: 'KNOX',

@@ -14,7 +14,10 @@ import {
 } from '../domain/authPolicy';
 import { parseConfluencePageId } from '../domain/confluenceUrl';
 import { DecisionEngine, type SeedDemoResult } from '../domain/decisionEngine';
-import { KNOX_DEMO_ROSTER } from '../domain/demoSeedData';
+import {
+  KNOX_DEMO_ROSTER,
+  KNOX_DEMO_ROSTER_IDS,
+} from '../domain/demoSeedData';
 import {
   type FrameworkPackName,
   GuardrailMatcher,
@@ -112,6 +115,22 @@ export function createProjectPageHandlers(deps: ProjectPageDeps) {
         }
       }
       return result;
+    },
+
+    clearDemoData: async (
+      payload: ResolverPayload,
+      ctx?: HandlerContext,
+    ): Promise<{ deletedCount: number; removedRosterCount: number }> => {
+      const { projectKey } = await authorize(payload, ctx, 'deleteDecisions', true);
+      const { deletedCount } = await deps.decisions.clearDemoProject(projectKey);
+      const members = await deps.roster.listMembers(projectKey);
+      let removedRosterCount = 0;
+      for (const member of members) {
+        if (!KNOX_DEMO_ROSTER_IDS.has(member.accountId)) continue;
+        await deps.roster.removeMember(projectKey, member.accountId);
+        removedRosterCount += 1;
+      }
+      return { deletedCount, removedRosterCount };
     },
 
     importConfluenceAdr: async (

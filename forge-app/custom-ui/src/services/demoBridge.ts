@@ -1,4 +1,9 @@
-import { buildDemoGraphSnapshot } from '../../../src/domain/demoSeedData';
+import {
+  buildDemoGraphSnapshot,
+  hasDemoData,
+  isDemoDecision,
+  KNOX_DEMO_ROSTER_IDS,
+} from '../../../src/domain/demoSeedData';
 import type { KnoxCapabilities } from '../../../src/domain/authPolicy';
 import type {
   AskResult,
@@ -91,14 +96,39 @@ export class DemoBridgeAdapter implements KnoxUiPort {
     };
   }
   async seedDemoData(projectKey: string) {
-    if (this.decisions.length > 0) {
+    if (hasDemoData(this.decisions)) {
       return { seededCount: 0, alreadySeeded: true };
     }
     const graph = buildCuratedDemoGraph(projectKey || 'DEMO');
-    this.decisions = graph.decisions;
-    this.relations = graph.relations;
-    this.roster = graph.roster;
-    return { seededCount: graph.decisions.length, alreadySeeded: false };
+    const existingIds = new Set(this.decisions.map((d) => d.id));
+    const newDecisions = graph.decisions.filter((d) => !existingIds.has(d.id));
+    this.decisions = [...this.decisions, ...newDecisions];
+    const existingRelIds = new Set(this.relations.map((r) => r.id));
+    this.relations = [
+      ...this.relations,
+      ...graph.relations.filter((r) => !existingRelIds.has(r.id)),
+    ];
+    const existingRosterIds = new Set(this.roster.map((m) => m.accountId));
+    this.roster = [
+      ...this.roster,
+      ...graph.roster.filter((m) => !existingRosterIds.has(m.accountId)),
+    ];
+    return { seededCount: newDecisions.length, alreadySeeded: false };
+  }
+  async clearDemoData(_projectKey: string) {
+    const removedIds = new Set(
+      this.decisions.filter((d) => isDemoDecision(d)).map((d) => d.id),
+    );
+    this.decisions = this.decisions.filter((d) => !removedIds.has(d.id));
+    this.relations = this.relations.filter(
+      (r) => !removedIds.has(r.sourceId) && !removedIds.has(r.targetId),
+    );
+    const beforeRoster = this.roster.length;
+    this.roster = this.roster.filter((m) => !KNOX_DEMO_ROSTER_IDS.has(m.accountId));
+    return {
+      deletedCount: removedIds.size,
+      removedRosterCount: beforeRoster - this.roster.length,
+    };
   }
   async recordDecision(input: RecordDecisionInput): Promise<KnoxDecision> {
     const d: KnoxDecision = {

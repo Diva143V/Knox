@@ -1,5 +1,5 @@
 import React from 'react';
-import { Database, Filter, Search } from 'lucide-react';
+import { Database, Filter, Search, Trash2 } from 'lucide-react';
 import type { KnoxDecision } from '../../../../src/domain/types';
 import { CommandPalette } from '../CommandPalette';
 import { DetailInspector } from './DetailInspector';
@@ -28,6 +28,10 @@ export interface AppShellProps {
   onLoadSampleData?: () => void;
   isLoadingSampleData?: boolean;
   canLoadSampleData?: boolean;
+  onDeleteSampleData?: () => void;
+  isDeletingSampleData?: boolean;
+  canDeleteSampleData?: boolean;
+  hasSampleData?: boolean;
   onDismissToast: () => void;
   inspectorExtra?: React.ReactNode;
   children: React.ReactNode;
@@ -53,6 +57,10 @@ export const AppShell: React.FC<AppShellProps> = ({
   onLoadSampleData,
   isLoadingSampleData = false,
   canLoadSampleData = true,
+  onDeleteSampleData,
+  isDeletingSampleData = false,
+  canDeleteSampleData = false,
+  hasSampleData = false,
   onDismissToast,
   inspectorExtra,
   children,
@@ -108,6 +116,19 @@ export const AppShell: React.FC<AppShellProps> = ({
                 >
                   <Database className="size-3" aria-hidden />
                   <span>{isLoadingSampleData ? 'Loading…' : 'Load Sample Data'}</span>
+                </button>
+              )}
+
+              {hasSampleData && onDeleteSampleData && (
+                <button
+                  type="button"
+                  onClick={onDeleteSampleData}
+                  disabled={!canDeleteSampleData || isDeletingSampleData}
+                  title="Delete seeded sample decisions, relations, and demo team members"
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-[var(--danger)]/40 bg-[var(--card)] px-2.5 py-1 text-[11px] font-medium text-[var(--danger)] transition-colors hover:bg-[var(--danger)]/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <Trash2 className="size-3" aria-hidden />
+                  <span>{isDeletingSampleData ? 'Deleting…' : 'Delete Sample Data'}</span>
                 </button>
               )}
 
