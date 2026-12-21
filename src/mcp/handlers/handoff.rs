@@ -9,7 +9,7 @@ use crate::storage::db::KnoxDb;
 
 pub fn handle_handoff(db: &KnoxDb, params: Value) -> KnoxResult<Value> {
     let result = crate::commands::handoff::cmd_handoff_from_value(db, params)?;
-    Ok(serde_json::to_value(result).map_err(crate::core::error::KnoxError::Json)?)
+    serde_json::to_value(result).map_err(crate::core::error::KnoxError::Json)
 }
 
 #[cfg(test)]
@@ -27,9 +27,11 @@ mod tests {
         )
         .unwrap();
         assert_eq!(result["status"], "closed");
-        assert!(!crate::storage::sessions::get_session(&db, &session.id)
-            .unwrap()
-            .unwrap()
-            .is_open);
+        assert!(
+            !crate::storage::sessions::get_session(&db, &session.id)
+                .unwrap()
+                .unwrap()
+                .is_open
+        );
     }
 }

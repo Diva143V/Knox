@@ -56,7 +56,9 @@ pub async fn run_db_vacuum(state: State<'_, AppState>) -> Result<String, String>
 
 /// Scans known project directories for legacy stray SQLite databases.
 #[tauri::command]
-pub async fn scan_stray_databases(state: State<'_, AppState>) -> Result<Vec<StrayDatabaseDto>, String> {
+pub async fn scan_stray_databases(
+    state: State<'_, AppState>,
+) -> Result<Vec<StrayDatabaseDto>, String> {
     let db_arc = state.db.clone();
     let cfg_arc = state.config.clone();
     tokio::task::spawn_blocking(move || {

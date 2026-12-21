@@ -361,12 +361,8 @@ pub fn prepare_record_entries(
     input: &RecordParams,
 ) -> KnoxResult<PreparedRecordBatch> {
     let project = input.project.as_deref();
-    let (session_id, is_implicit) = resolve_session(
-        db,
-        input.actor.trim(),
-        project,
-        input.session_id.as_deref(),
-    )?;
+    let (session_id, is_implicit) =
+        resolve_session(db, input.actor.trim(), project, input.session_id.as_deref())?;
     let session = crate::storage::sessions::get_session(db, &session_id)?
         .ok_or_else(|| KnoxError::SessionNotFound(session_id.to_string()))?;
     let project_id = session.project_id.clone();
@@ -432,9 +428,10 @@ pub fn prepare_record_entries(
 
         let is_doubt = action_type == "doubt";
         let is_resolved = entry.is_resolved.or(Some(!is_doubt));
-        let significance = entry.significance.clone().unwrap_or_else(|| {
-            default_significance(&action_type).to_string()
-        });
+        let significance = entry
+            .significance
+            .clone()
+            .unwrap_or_else(|| default_significance(&action_type).to_string());
 
         let norm_files: Vec<String> = entry
             .files
@@ -590,8 +587,8 @@ pub fn prepare_record_entries(
                 .unwrap_or_else(|| ActionId::from(record_ref_key(raw_target)));
             let is_local = local_ids.values().any(|candidate| candidate == &target);
             if !is_local {
-                match crate::storage::record::resolve_target_project_conn(
-                    db.conn(),
+                match crate::storage::record::resolve_target_project(
+                    db,
                     &target,
                     project_id.as_ref(),
                 )? {
@@ -640,7 +637,7 @@ pub fn prepare_record_entries(
             let target_type_opt: Option<String> = if is_local {
                 local_types.get(&target).cloned()
             } else {
-                crate::storage::record::get_action_type_conn(db.conn(), &target)?
+                crate::storage::record::get_action_type(db, &target)?
             };
 
             match relation_type {
@@ -745,7 +742,10 @@ pub fn commit_record_batch(
 ) -> KnoxResult<RecordResult> {
     let dry_run = batch.dry_run;
     let config = crate::core::config::KnoxConfig::from_env();
-    let project_id = batch.prepared.first().and_then(|e| e.action.project_id.as_ref().map(|p| p.as_str()));
+    let project_id = batch
+        .prepared
+        .first()
+        .and_then(|e| e.action.project_id.as_ref().map(|p| p.as_str()));
     let router = crate::models::router::ModelRouter::for_project(&config, Some(db), project_id);
 
     db.with_tx(|conn| {
@@ -815,7 +815,13 @@ pub fn commit_record_batch(
             });
         }
 
-        let response = build_ack(&batch.session_id, &recorded, &warnings, dry_run, batch.is_implicit);
+        let response = build_ack(
+            &batch.session_id,
+            &recorded,
+            &warnings,
+            dry_run,
+            batch.is_implicit,
+        );
         if let Some(key) = batch.idem.as_deref() {
             if !dry_run {
                 crate::storage::record::store_idempotency_response_conn(
@@ -833,7 +839,11 @@ pub fn commit_record_batch(
 /// Records a batch of actions against an open or implicit session.
 /// Validates entries, resolves parent and supersedes references, dedupes against existing actions,
 /// inserts new actions, and builds the acknowledgment response.
-pub fn cmd_record(db: &KnoxDb, input: RecordParams, payload_hash: &str) -> KnoxResult<RecordResult> {
+pub fn cmd_record(
+    db: &KnoxDb,
+    input: RecordParams,
+    payload_hash: &str,
+) -> KnoxResult<RecordResult> {
     let prepared_batch = prepare_record_entries(db, &input)?;
     commit_record_batch(db, &prepared_batch, payload_hash)
 }
@@ -894,7 +904,10 @@ mod tests {
     use serde_json::json;
 
     fn record(db: &KnoxDb, entries: Value) -> KnoxResult<RecordResult> {
-        cmd_record_from_value(db, json!({ "actor": "gemini", "project": "demo", "entries": entries }))
+        cmd_record_from_value(
+            db,
+            json!({ "actor": "gemini", "project": "demo", "entries": entries }),
+        )
     }
 
     #[test]
@@ -1229,7 +1242,11 @@ mod tests {
         let rejections = crate::storage::edges::get_edge_rejections(&db, 10).unwrap();
         assert_eq!(rejections.len(), 1);
         assert_eq!(rejections[0].attempted_type, "implements");
-        assert!(rejections[0].reason.contains("cannot implement another action"));
+        assert!(
+            rejections[0]
+                .reason
+                .contains("cannot implement another action")
+        );
     }
 
     #[test]
@@ -1299,7 +1316,9 @@ mod tests {
         .unwrap();
 
         let action_id = res.ids[0].as_str();
-        let ref_entry = crate::storage::edges::get_ref(&db, "file:src/db.rs").unwrap().unwrap();
+        let ref_entry = crate::storage::edges::get_ref(&db, "file:src/db.rs")
+            .unwrap()
+            .unwrap();
         assert_eq!(ref_entry.id, "file:src/db.rs");
         assert_eq!(ref_entry.kind, "file");
         assert_eq!(ref_entry.value, "src/db.rs");

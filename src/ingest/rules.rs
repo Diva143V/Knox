@@ -173,10 +173,20 @@ pub fn classify_step(
             let lower = trimmed.to_ascii_lowercase();
             let is_chatter = matches!(
                 lower.as_str(),
-                "ok" | "okay" | "thanks" | "thank you"
-                    | "great" | "good" | "nice" | "cool"
-                    | "yes" | "no" | "sure" | "ack"
-                    | "hello" | "hi" | "hey"
+                "ok" | "okay"
+                    | "thanks"
+                    | "thank you"
+                    | "great"
+                    | "good"
+                    | "nice"
+                    | "cool"
+                    | "yes"
+                    | "no"
+                    | "sure"
+                    | "ack"
+                    | "hello"
+                    | "hi"
+                    | "hey"
             ) || human_kind == HumanInputKind::Dialogue;
             if is_chatter {
                 return Some(RuleMatch {

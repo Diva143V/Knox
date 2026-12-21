@@ -124,4 +124,3 @@ pub trait ContradictionModel: Send + Sync {
     /// Identifier of the active contradiction model.
     fn model_name(&self) -> &str;
 }
-

@@ -13,8 +13,9 @@ pub use crate::commands::ask::{
 
 /// MCP `tools/call` entry enforcing explicit project scope for agents.
 pub fn handle_ask(db: &KnoxDb, params: Value) -> KnoxResult<Value> {
-    let input: AskParams = serde_json::from_value(params)
-        .map_err(|e| KnoxError::InvalidInput(format!("Failed to parse knox_ask parameters: {e}")))?;
+    let input: AskParams = serde_json::from_value(params).map_err(|e| {
+        KnoxError::InvalidInput(format!("Failed to parse knox_ask parameters: {e}"))
+    })?;
 
     if input.question.trim().is_empty() {
         return Err(KnoxError::InvalidInput(

@@ -1,8 +1,8 @@
 //! Budget-aware context packing with explicit constraint priority.
 
 use crate::core::budget::estimate_tokens;
-use crate::core::types::KnoxAction;
 use crate::core::format::format_compact_digest;
+use crate::core::types::KnoxAction;
 
 /// Selects the highest-value actions that fit in a compact context budget.
 ///

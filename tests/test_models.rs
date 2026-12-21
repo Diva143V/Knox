@@ -46,7 +46,9 @@ fn test_h1_clean_machine_promise_off_by_default() {
         ..Default::default()
     };
 
-    let reranked = router.rerank("WAL mode", std::slice::from_ref(&candidate)).unwrap();
+    let reranked = router
+        .rerank("WAL mode", std::slice::from_ref(&candidate))
+        .unwrap();
     assert_eq!(reranked.len(), 1);
     assert_eq!(reranked[0].action.id, candidate.id);
 
@@ -56,16 +58,28 @@ fn test_h1_clean_machine_promise_off_by_default() {
         project: None,
         strict_citations: true,
     };
-    let answered = router.answer(&ask_req, std::slice::from_ref(&candidate)).unwrap();
+    let answered = router
+        .answer(&ask_req, std::slice::from_ref(&candidate))
+        .unwrap();
     assert!(answered.answer.contains("Knox project memory"));
     assert_eq!(answered.citations.len(), 1);
     assert_eq!(answered.citations[0].action_id, candidate.id);
 
-    let proposals = router.extract_proposals("We decided to migrate schema.").unwrap();
-    assert!(proposals.is_empty(), "Off profile returns empty proposals without model call");
+    let proposals = router
+        .extract_proposals("We decided to migrate schema.")
+        .unwrap();
+    assert!(
+        proposals.is_empty(),
+        "Off profile returns empty proposals without model call"
+    );
 
-    let contradiction = router.check_contradiction("Switch to Postgres", &candidate).unwrap();
-    assert!(!contradiction.contradicts, "Off profile safely skips contradiction");
+    let contradiction = router
+        .check_contradiction("Switch to Postgres", &candidate)
+        .unwrap();
+    assert!(
+        !contradiction.contradicts,
+        "Off profile safely skips contradiction"
+    );
 }
 
 #[test]
@@ -73,18 +87,33 @@ fn test_h1_five_model_traits_mock_implementation() {
     let mock = MockModelBackend::new();
 
     // 1. EmbeddingModel
-    let vec1 = mock.embed("SQLite WAL mode for concurrent readers").unwrap();
-    let vec2 = mock.embed("SQLite WAL mode for concurrent readers").unwrap();
-    let vec3 = mock.embed("Completely different topic about CSS styling").unwrap();
+    let vec1 = mock
+        .embed("SQLite WAL mode for concurrent readers")
+        .unwrap();
+    let vec2 = mock
+        .embed("SQLite WAL mode for concurrent readers")
+        .unwrap();
+    let vec3 = mock
+        .embed("Completely different topic about CSS styling")
+        .unwrap();
 
     assert_eq!(vec1.len(), 64);
     assert_eq!(vec2.len(), 64);
-    assert_eq!(vec1, vec2, "Identical inputs must yield identical mock vectors");
+    assert_eq!(
+        vec1, vec2,
+        "Identical inputs must yield identical mock vectors"
+    );
 
     let sim_same = cosine_similarity(&vec1, &vec2);
     let sim_diff = cosine_similarity(&vec1, &vec3);
-    assert!((sim_same - 1.0).abs() < 1e-4, "Identical vectors must have cosine similarity ~1.0");
-    assert!(sim_diff < sim_same, "Different topics must have lower similarity");
+    assert!(
+        (sim_same - 1.0).abs() < 1e-4,
+        "Identical vectors must have cosine similarity ~1.0"
+    );
+    assert!(
+        sim_diff < sim_same,
+        "Different topics must have lower similarity"
+    );
 
     // 2. RerankModel
     let action_sqlite = KnoxAction {
@@ -109,10 +138,16 @@ fn test_h1_five_model_traits_mock_implementation() {
     };
 
     let reranked = mock
-        .rerank("sqlite journal mode", &[action_ui.clone(), action_sqlite.clone()])
+        .rerank(
+            "sqlite journal mode",
+            &[action_ui.clone(), action_sqlite.clone()],
+        )
         .unwrap();
     assert_eq!(reranked.len(), 2);
-    assert_eq!(reranked[0].action.id, action_sqlite.id, "SQLite action must be ranked #1");
+    assert_eq!(
+        reranked[0].action.id, action_sqlite.id,
+        "SQLite action must be ranked #1"
+    );
     assert!(reranked[0].score > reranked[1].score);
 
     // 3. AnsweringModel
@@ -122,7 +157,9 @@ fn test_h1_five_model_traits_mock_implementation() {
         project: None,
         strict_citations: true,
     };
-    let resp = mock.answer(&ask_req, std::slice::from_ref(&action_sqlite)).unwrap();
+    let resp = mock
+        .answer(&ask_req, std::slice::from_ref(&action_sqlite))
+        .unwrap();
     assert!(resp.grounded);
     assert_eq!(resp.citations.len(), 1);
     assert_eq!(resp.citations[0].action_id, action_sqlite.id);
@@ -142,7 +179,10 @@ fn test_h1_five_model_traits_mock_implementation() {
             &action_sqlite,
         )
         .unwrap();
-    assert!(contradiction.contradicts, "Must flag explicit negation of established decision");
+    assert!(
+        contradiction.contradicts,
+        "Must flag explicit negation of established decision"
+    );
     assert_eq!(contradiction.established_id, action_sqlite.id);
 
     let non_contradiction = mock
@@ -177,7 +217,9 @@ fn test_h1_migration_v10_and_vector_persistence() {
     // Insert embedding into DB (Migration v10 table)
     insert_embedding(&db, &action.id, &original_vector, "mock-embed").unwrap();
 
-    let fetched = get_embedding(&db, &action.id).unwrap().expect("embedding must exist");
+    let fetched = get_embedding(&db, &action.id)
+        .unwrap()
+        .expect("embedding must exist");
     assert_eq!(fetched, original_vector);
 
     // Find similar actions (scoped or global)
@@ -185,7 +227,10 @@ fn test_h1_migration_v10_and_vector_persistence() {
     let matches = find_similar_actions(&db, None, &query_vector, 5, 0.8).unwrap();
     assert_eq!(matches.len(), 1);
     assert_eq!(matches[0].0, action.id);
-    assert!(matches[0].1 > 0.95, "Vector should have high cosine similarity");
+    assert!(
+        matches[0].1 > 0.95,
+        "Vector should have high cosine similarity"
+    );
 }
 
 #[test]
@@ -257,7 +302,10 @@ fn test_h2_hybrid_ranking_models_off_identical_to_baseline() {
         "Model off must return same number of actions"
     );
     for (b, h) in baseline.iter().zip(hybrid.iter()) {
-        assert_eq!(b.id, h.id, "Model off must produce byte-identical ranking order");
+        assert_eq!(
+            b.id, h.id,
+            "Model off must produce byte-identical ranking order"
+        );
     }
 }
 
@@ -305,7 +353,10 @@ fn test_h2_hybrid_ranking_semantic_boost() {
         Some(&db),
     );
 
-    assert_eq!(ranked[0].id, act_sqlite.id, "SQLite action must receive semantic boost and rank first");
+    assert_eq!(
+        ranked[0].id, act_sqlite.id,
+        "SQLite action must receive semantic boost and rank first"
+    );
 }
 
 #[test]
@@ -336,7 +387,10 @@ fn test_h2_semantic_deduplication_in_record() {
 
     // Verify embedding was created and stored for the new action
     let emb = get_embedding(&db, &ActionId::from(id1.clone())).unwrap();
-    assert!(emb.is_some(), "Recorded action must have embedding stored in embeddings table");
+    assert!(
+        emb.is_some(),
+        "Recorded action must have embedding stored in embeddings table"
+    );
 
     // Second record with identical semantic content
     let payload2 = serde_json::json!({
@@ -354,8 +408,15 @@ fn test_h2_semantic_deduplication_in_record() {
     let resp2 = knox::commands::cmd_record_from_value(&db, payload2).unwrap();
     assert_eq!(resp2.ids.len(), 1);
     let id2 = resp2.ids[0].as_str();
-    assert_eq!(id1, id2, "Near-identical entry must dedupe to existing action ID");
-    assert_eq!(resp2.deduped.len(), 1, "Second record must be counted in deduped");
+    assert_eq!(
+        id1, id2,
+        "Near-identical entry must dedupe to existing action ID"
+    );
+    assert_eq!(
+        resp2.deduped.len(),
+        1,
+        "Second record must be counted in deduped"
+    );
     assert_eq!(resp2.deduped[0], id1);
 
     unsafe {
@@ -402,7 +463,7 @@ fn test_h2_related_section_in_grouped_context() {
 fn test_c2_cloud_egress_guard_and_project_egress() {
     use knox::core::config::KnoxConfig;
     use knox::models::ModelRouter;
-    use knox::storage::{is_project_egress_allowed, set_project_egress, KnoxDb};
+    use knox::storage::{KnoxDb, is_project_egress_allowed, set_project_egress};
 
     // 1. Cloud profile with allow_cloud_egress = false refuses to attach adapters
     let config = KnoxConfig {
@@ -413,8 +474,14 @@ fn test_c2_cloud_egress_guard_and_project_egress() {
         ..Default::default()
     };
     let router = ModelRouter::from_config(&config);
-    assert!(router.embedding().is_none(), "Cloud profile without egress opt-in must not load embedding adapter");
-    assert!(!router.is_enabled(), "Cloud profile without egress opt-in must not be enabled");
+    assert!(
+        router.embedding().is_none(),
+        "Cloud profile without egress opt-in must not load embedding adapter"
+    );
+    assert!(
+        !router.is_enabled(),
+        "Cloud profile without egress opt-in must not be enabled"
+    );
 
     // 2. Cloud profile with allow_cloud_egress = true attaches adapters
     let config_allowed = KnoxConfig {
@@ -425,7 +492,10 @@ fn test_c2_cloud_egress_guard_and_project_egress() {
         ..Default::default()
     };
     let router_allowed = ModelRouter::from_config(&config_allowed);
-    assert!(router_allowed.embedding().is_some(), "Cloud profile with egress opt-in must load embedding adapter");
+    assert!(
+        router_allowed.embedding().is_some(),
+        "Cloud profile with egress opt-in must load embedding adapter"
+    );
     assert!(router_allowed.is_enabled());
 
     // 3. Project-level egress check (v11 schema migration)
@@ -454,7 +524,10 @@ fn test_c2_cloud_egress_guard_and_project_egress() {
     let router_proj_blocked = ModelRouter::for_project(&config, Some(&db), Some(proj.id.as_str()));
     assert!(!router_proj_blocked.is_enabled());
     assert!(router_proj_blocked.check_egress().is_err());
-    let err_msg = router_proj_blocked.embed("test query").unwrap_err().to_string();
+    let err_msg = router_proj_blocked
+        .embed("test query")
+        .unwrap_err()
+        .to_string();
     assert!(err_msg.contains("Cloud model requests blocked"));
 
     // 5. ModelRouter::for_project enables cloud adapters when project grants egress
@@ -519,15 +592,25 @@ fn test_cross_project_embedding_isolation_in_ask() {
     insert_embedding(&db, &act_b.id, &vec_b, "mock-embed").unwrap();
 
     // 1. Verify count_embeddings respects project scoping
-    assert_eq!(knox::storage::count_embeddings(&db, Some(proj_a.id.as_str())).unwrap(), 1);
-    assert_eq!(knox::storage::count_embeddings(&db, Some(proj_b.id.as_str())).unwrap(), 1);
+    assert_eq!(
+        knox::storage::count_embeddings(&db, Some(proj_a.id.as_str())).unwrap(),
+        1
+    );
+    assert_eq!(
+        knox::storage::count_embeddings(&db, Some(proj_b.id.as_str())).unwrap(),
+        1
+    );
     assert_eq!(knox::storage::count_embeddings(&db, None).unwrap(), 2);
 
     // 2. Querying similar actions scoped to Project A NEVER returns Project B's action
     let target_query_vec = vec![0.01f32, 0.99f32, 0.0f32, 0.0f32]; // Closer to vec_b
-    let scoped_to_a = find_similar_actions(&db, Some(proj_a.id.as_str()), &target_query_vec, 10, 0.0).unwrap();
+    let scoped_to_a =
+        find_similar_actions(&db, Some(proj_a.id.as_str()), &target_query_vec, 10, 0.0).unwrap();
     assert_eq!(scoped_to_a.len(), 1);
-    assert_eq!(scoped_to_a[0].0, act_a.id, "Scoped search must return Project A action only");
+    assert_eq!(
+        scoped_to_a[0].0, act_a.id,
+        "Scoped search must return Project A action only"
+    );
 
     // 3. knox_ask on Project A must never cite or leak Project B
     let ask_res = knox::mcp::handlers::handle_ask(
@@ -609,11 +692,12 @@ fn test_ingest_generates_embeddings_when_model_enabled() {
     assert_eq!(report.actions_imported, 2);
 
     let count = knox::storage::count_embeddings(&db, Some(proj.id.as_str())).unwrap();
-    assert_eq!(count, 2, "Both ingested actions must have embeddings generated");
+    assert_eq!(
+        count, 2,
+        "Both ingested actions must have embeddings generated"
+    );
 
     let query_vector = router.embed("PostgreSQL migration").unwrap();
     let matches = find_similar_actions(&db, Some(proj.id.as_str()), &query_vector, 5, 0.0).unwrap();
     assert_eq!(matches.len(), 2);
 }
-
-

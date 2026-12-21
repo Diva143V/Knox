@@ -199,10 +199,7 @@ pub fn cmd_hook_install(project_path: &Path) -> KnoxResult<()> {
 
 /// Returns whether the Knox pre-commit hook is active in the given repository.
 pub fn cmd_hook_status(project_path: &Path) -> KnoxResult<bool> {
-    let hook_path = project_path
-        .join(".git")
-        .join("hooks")
-        .join("pre-commit");
+    let hook_path = project_path.join(".git").join("hooks").join("pre-commit");
     if !hook_path.exists() {
         return Ok(false);
     }
@@ -273,11 +270,7 @@ pub fn cmd_hook_record_commit(
 
     let body = if non_comment_lines.len() > 1 {
         let b = non_comment_lines[1..].join("\n").trim().to_string();
-        if b.is_empty() {
-            None
-        } else {
-            Some(b)
-        }
+        if b.is_empty() { None } else { Some(b) }
     } else {
         None
     };
@@ -316,7 +309,14 @@ pub fn cmd_hook_record_commit(
     // 5. Extract files touched in this commit
     let mut files: Vec<String> = Vec::new();
     if let Ok(o) = std::process::Command::new("git")
-        .args(["diff-tree", "--no-commit-id", "--name-only", "-r", "--root", "HEAD"])
+        .args([
+            "diff-tree",
+            "--no-commit-id",
+            "--name-only",
+            "-r",
+            "--root",
+            "HEAD",
+        ])
         .current_dir(project_path)
         .output()
     {
@@ -353,11 +353,9 @@ pub fn cmd_hook_record_commit(
     // rather than duplicating the record
     let cutoff_ms = chrono::Utc::now().timestamp_millis() - 15 * 60 * 1000;
 
-    if let Some(existing_id) = crate::storage::hook::find_recent_staged_human_action(
-        db,
-        project_id.as_ref(),
-        cutoff_ms,
-    )? {
+    if let Some(existing_id) =
+        crate::storage::hook::find_recent_staged_human_action(db, project_id.as_ref(), cutoff_ms)?
+    {
         crate::storage::hook::enhance_staged_commit_action(
             db,
             &existing_id,
@@ -508,9 +506,24 @@ mod tests {
             .unwrap()
             .expect("action must be retrievable");
 
-        assert_eq!(action.summary, "feat(auth): add OAuth2 refresh token rotation");
-        assert!(action.rationale.as_ref().unwrap().contains("Rotating refresh tokens prevents replay attacks"));
-        assert!(!action.rationale.as_ref().unwrap().contains("# Ignored git comment line"));
+        assert_eq!(
+            action.summary,
+            "feat(auth): add OAuth2 refresh token rotation"
+        );
+        assert!(
+            action
+                .rationale
+                .as_ref()
+                .unwrap()
+                .contains("Rotating refresh tokens prevents replay attacks")
+        );
+        assert!(
+            !action
+                .rationale
+                .as_ref()
+                .unwrap()
+                .contains("# Ignored git comment line")
+        );
         assert_eq!(action.actor, "human");
         assert!(action.tags.contains(&"commit".to_string()));
     }

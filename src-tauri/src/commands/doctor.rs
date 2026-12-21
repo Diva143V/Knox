@@ -19,4 +19,3 @@ pub async fn run_doctor(
     .await
     .map_err(|e| e.to_string())?
 }
-

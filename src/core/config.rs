@@ -88,7 +88,9 @@ impl KnoxConfig {
             let lower = global_str.trim().to_lowercase();
             config.global_mode = matches!(lower.as_str(), "1" | "true" | "yes");
             if !config.global_mode {
-                tracing::warn!("KNOX_GLOBAL_MODE is deprecated and will be removed in future releases. Forcing global mode.");
+                tracing::warn!(
+                    "KNOX_GLOBAL_MODE is deprecated and will be removed in future releases. Forcing global mode."
+                );
             }
         }
 
@@ -173,7 +175,9 @@ impl KnoxConfig {
     /// global database (`~/.knox/knox.db`), unless an explicit `kg_path` override was configured.
     pub fn resolve_db_path(&self) -> PathBuf {
         if !self.global_mode {
-            tracing::warn!("KNOX_GLOBAL_MODE is deprecated and will be removed in future releases. Forcing global mode.");
+            tracing::warn!(
+                "KNOX_GLOBAL_MODE is deprecated and will be removed in future releases. Forcing global mode."
+            );
         }
         self.kg_path.clone()
     }
@@ -206,7 +210,8 @@ pub fn detect_project_db(start: &Path) -> Option<PathBuf> {
 /// Walks up from `start` to find an existing project-local database, falling
 /// back to `<start>/.knox/knox.db`.
 pub fn find_project_db_path(start: &Path) -> PathBuf {
-    detect_project_db(start).unwrap_or_else(|| start.join(DEFAULT_KNOX_DIR).join(DEFAULT_DB_FILENAME))
+    detect_project_db(start)
+        .unwrap_or_else(|| start.join(DEFAULT_KNOX_DIR).join(DEFAULT_DB_FILENAME))
 }
 
 impl Default for KnoxConfig {

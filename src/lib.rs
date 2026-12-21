@@ -2,12 +2,14 @@
 
 use std::path::Path;
 
+pub mod broker;
 pub mod cli;
 pub mod commands;
 pub mod core;
 pub mod git;
 pub mod graph;
 pub mod ingest;
+pub mod kernel;
 pub mod mcp;
 pub mod metrics;
 pub mod models;

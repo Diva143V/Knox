@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::core::config::{KnoxConfig, DEFAULT_DB_FILENAME, detect_project_db};
+use crate::core::config::{DEFAULT_DB_FILENAME, KnoxConfig, detect_project_db};
 use crate::core::error::{KnoxError, KnoxResult};
 use crate::core::types::Project;
 use crate::storage::db::KnoxDb;
@@ -116,11 +116,7 @@ pub fn list_projects_with_egress(db: &KnoxDb) -> KnoxResult<Vec<ProjectWithEgres
 }
 
 /// Delegates egress toggling (thin wrapper for desktop IPC).
-pub fn set_project_egress_flag(
-    db: &KnoxDb,
-    project_id: &str,
-    allowed: bool,
-) -> KnoxResult<()> {
+pub fn set_project_egress_flag(db: &KnoxDb, project_id: &str, allowed: bool) -> KnoxResult<()> {
     set_project_egress(db, project_id, allowed)
 }
 
@@ -154,11 +150,7 @@ pub fn scan_stray_databases(db: &KnoxDb, kg_path: &Path) -> KnoxResult<Vec<Stray
 }
 
 /// Copies the active database to a new path, reopens it, and updates config.
-pub fn relocate_database(
-    cfg: &mut KnoxConfig,
-    db: &mut KnoxDb,
-    new_dir: &str,
-) -> KnoxResult<()> {
+pub fn relocate_database(cfg: &mut KnoxConfig, db: &mut KnoxDb, new_dir: &str) -> KnoxResult<()> {
     let target_dir = PathBuf::from(new_dir.trim());
     let new_path = if target_dir.extension().and_then(|s| s.to_str()) == Some("db") {
         target_dir
@@ -173,9 +165,8 @@ pub fn relocate_database(
     let old_path = cfg.kg_path.clone();
     if old_path.exists() && old_path != new_path && !new_path.exists() {
         let new_path_str = new_path.to_string_lossy().replace('\\', "/");
-        db.vacuum_into(&new_path_str).map_err(|e| {
-            KnoxError::Database(format!("Failed to copy database: {e}"))
-        })?;
+        db.vacuum_into(&new_path_str)
+            .map_err(|e| KnoxError::Database(format!("Failed to copy database: {e}")))?;
     }
 
     *db = crate::open_knox_db(&new_path).map_err(|e| {
@@ -195,13 +186,15 @@ pub fn relocate_database(
 mod tests {
     use super::*;
     use crate::core::ids::ProjectId;
-    use chrono::Utc;
     use crate::storage::insert_project;
+    use chrono::Utc;
 
     #[test]
     fn apply_config_update_respects_masked_api_key() {
-        let mut cfg = KnoxConfig::default();
-        cfg.model_api_key = Some("secret-key-1234".to_string());
+        let mut cfg = KnoxConfig {
+            model_api_key: Some("secret-key-1234".to_string()),
+            ..Default::default()
+        };
 
         apply_config_update(
             &mut cfg,
@@ -244,5 +237,4 @@ mod tests {
         let listed = list_projects_with_egress(&db).unwrap();
         assert!(listed[0].egress);
     }
-
 }

@@ -70,13 +70,11 @@ pub fn cmd_begin(db: &KnoxDb, input: BeginParams) -> KnoxResult<BeginResult> {
         input.workspace.trim().to_string()
     };
 
-    let existing =
-        crate::storage::sessions::find_open_session(db, actor, Some(&workspace_str))?;
+    let existing = crate::storage::sessions::find_open_session(db, actor, Some(&workspace_str))?;
     let (session, resumed, parent_session) = match existing {
         Some(session) => (session, true, None),
         None => {
-            let session =
-                crate::storage::sessions::start_session(db, actor, Some(&workspace_str))?;
+            let session = crate::storage::sessions::start_session(db, actor, Some(&workspace_str))?;
             // Link the new session to the most recent session for the same
             // actor and project so handoff digests form a chain.
             let previous = crate::storage::sessions::list_recent_sessions(db, 50)?
@@ -114,11 +112,7 @@ pub fn cmd_begin(db: &KnoxDb, input: BeginParams) -> KnoxResult<BeginResult> {
             if p.is_relative() {
                 let ws_path = std::path::Path::new(&workspace_str);
                 let combined = ws_path.join(&p);
-                if combined.exists() {
-                    combined
-                } else {
-                    p
-                }
+                if combined.exists() { combined } else { p }
             } else {
                 p
             }
@@ -267,23 +261,24 @@ mod tests {
     #[test]
     fn isolates_open_sessions_by_actor() {
         let db = KnoxDb::open_memory().unwrap();
-        let first = cmd_begin_from_value(&db, json!({"actor": "gemini", "workspace": "demo"})).unwrap();
-        let second = cmd_begin_from_value(&db, json!({"actor": "claude", "workspace": "demo"})).unwrap();
+        let first =
+            cmd_begin_from_value(&db, json!({"actor": "gemini", "workspace": "demo"})).unwrap();
+        let second =
+            cmd_begin_from_value(&db, json!({"actor": "claude", "workspace": "demo"})).unwrap();
         assert_ne!(first.scope.session_id, second.scope.session_id);
     }
 
     #[test]
     fn new_session_links_to_the_previous_one() {
         let db = KnoxDb::open_memory().unwrap();
-        let first = cmd_begin_from_value(&db, json!({"actor": "gemini", "workspace": "demo"})).unwrap();
+        let first =
+            cmd_begin_from_value(&db, json!({"actor": "gemini", "workspace": "demo"})).unwrap();
         let first_id = first.scope.session_id.clone();
-        crate::commands::handoff::cmd_handoff_from_value(
-            &db,
-            json!({"session_id": first_id}),
-        )
-        .unwrap();
+        crate::commands::handoff::cmd_handoff_from_value(&db, json!({"session_id": first_id}))
+            .unwrap();
 
-        let second = cmd_begin_from_value(&db, json!({"actor": "gemini", "workspace": "demo"})).unwrap();
+        let second =
+            cmd_begin_from_value(&db, json!({"actor": "gemini", "workspace": "demo"})).unwrap();
         assert!(!second.scope.resumed);
         assert_eq!(
             second.scope.parent_session_id.as_deref(),

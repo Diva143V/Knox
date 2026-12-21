@@ -326,16 +326,21 @@ pub struct ConsolidationReport {
 }
 
 /// Consolidates records from a source project-local SQLite database into the target global database.
-pub fn migration_consolidate(target_db: &KnoxDb, source_path: &Path) -> KnoxResult<ConsolidationReport> {
+pub fn migration_consolidate(
+    target_db: &KnoxDb,
+    source_path: &Path,
+) -> KnoxResult<ConsolidationReport> {
     if !source_path.exists() {
         return Err(KnoxError::InvalidInput(format!(
             "Source database does not exist: {}",
             source_path.display()
         )));
     }
-    let source_canonical = fs::canonicalize(source_path).unwrap_or_else(|_| source_path.to_path_buf());
+    let source_canonical =
+        fs::canonicalize(source_path).unwrap_or_else(|_| source_path.to_path_buf());
     if let Some(target_path) = target_db.path() {
-        let target_canonical = fs::canonicalize(target_path).unwrap_or_else(|_| target_path.to_path_buf());
+        let target_canonical =
+            fs::canonicalize(target_path).unwrap_or_else(|_| target_path.to_path_buf());
         if source_canonical == target_canonical {
             return Err(KnoxError::InvalidInput(
                 "Source database and target database cannot be the same file".to_string(),
@@ -343,7 +348,8 @@ pub fn migration_consolidate(target_db: &KnoxDb, source_path: &Path) -> KnoxResu
         }
     }
 
-    let src_conn = Connection::open_with_flags(source_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let src_conn =
+        Connection::open_with_flags(source_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     let schema_v: i32 = src_conn
         .query_row(
             "SELECT CAST(value AS INTEGER) FROM knox_meta WHERE key = 'schema_version'",
@@ -507,7 +513,7 @@ pub fn migration_consolidate(target_db: &KnoxDb, source_path: &Path) -> KnoxResu
                 significance, is_resolved, resolution_note, commit_sha,
                 project_id, timestamp_ms, dedupe_key, seen_count
             ) = a?;
-            
+
             let existing_id: Option<String> = if let Some(ref key) = dedupe_key {
                 tx.query_row(
                     "SELECT id FROM actions WHERE dedupe_key = ?1 LIMIT 1",

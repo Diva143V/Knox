@@ -56,7 +56,10 @@ impl EmbeddingModel for LocalAdapter {
         match self.post_json("/api/embeddings", payload) {
             Ok(res) => {
                 if let Some(arr) = res.get("embedding").and_then(|v| v.as_array()) {
-                    let floats: Vec<f32> = arr.iter().filter_map(|x| x.as_f64().map(|f| f as f32)).collect();
+                    let floats: Vec<f32> = arr
+                        .iter()
+                        .filter_map(|x| x.as_f64().map(|f| f as f32))
+                        .collect();
                     return Ok(floats);
                 }
             }
@@ -68,7 +71,10 @@ impl EmbeddingModel for LocalAdapter {
                 });
                 if let Ok(res) = self.post_json("/v1/embeddings", v1_payload) {
                     if let Some(arr) = res.pointer("/data/0/embedding").and_then(|v| v.as_array()) {
-                        let floats: Vec<f32> = arr.iter().filter_map(|x| x.as_f64().map(|f| f as f32)).collect();
+                        let floats: Vec<f32> = arr
+                            .iter()
+                            .filter_map(|x| x.as_f64().map(|f| f as f32))
+                            .collect();
                         return Ok(floats);
                     }
                 }
@@ -184,10 +190,7 @@ impl ExtractionModel for LocalAdapter {
         });
 
         let res = self.post_json("/api/generate", payload)?;
-        let response_text = res
-            .get("response")
-            .and_then(|v| v.as_str())
-            .unwrap_or("[]");
+        let response_text = res.get("response").and_then(|v| v.as_str()).unwrap_or("[]");
 
         let proposals: Vec<ExtractedActionProposal> =
             serde_json::from_str(response_text).unwrap_or_default();
@@ -224,13 +227,19 @@ impl ContradictionModel for LocalAdapter {
         let text = res.get("response").and_then(|v| v.as_str()).unwrap_or("{}");
 
         let val: Value = serde_json::from_str(text).unwrap_or_default();
-        let contradicts = val.get("contradicts").and_then(|v| v.as_bool()).unwrap_or(false);
+        let contradicts = val
+            .get("contradicts")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
         let explanation = val
             .get("explanation")
             .and_then(|v| v.as_str())
             .unwrap_or("Evaluated by local model")
             .to_string();
-        let confidence = val.get("confidence").and_then(|v| v.as_f64()).unwrap_or(0.8);
+        let confidence = val
+            .get("confidence")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.8);
 
         Ok(ContradictionEvaluation {
             contradicts,

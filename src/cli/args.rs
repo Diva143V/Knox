@@ -56,6 +56,8 @@ pub enum Commands {
     Trace(TraceArgs),
     /// Ingest new lines from an agent conversation transcript into project memory.
     Update(UpdateArgs),
+    /// Manage the headless single-writer RelateDB broker daemon.
+    Broker(BrokerArgs),
 }
 
 /// Arguments for `knox init`.
@@ -211,10 +213,16 @@ pub enum MigrationAction {
         /// Path to the source SQLite database to import.
         path: PathBuf,
     },
+    Relate {
+        #[arg(long, default_value = "default")]
+        profile: String,
+    },
 }
 
 #[derive(Args, Clone, Debug, PartialEq, Eq)]
 pub struct ExportArgs {
+    #[command(subcommand)]
+    pub action: Option<ExportSubcommand>,
     /// Project path, ID, or unique name (defaults to every project in the database).
     #[arg(long)]
     pub project: Option<String>,
@@ -223,10 +231,41 @@ pub struct ExportArgs {
     pub output: Option<PathBuf>,
 }
 
+#[derive(Subcommand, Clone, Debug, PartialEq, Eq)]
+pub enum ExportSubcommand {
+    Decisions {
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+        #[arg(long)]
+        project: Option<String>,
+    },
+}
+
 #[derive(Args, Clone, Debug, PartialEq, Eq)]
 pub struct ImportArgs {
+    #[command(subcommand)]
+    pub action: Option<ImportSubcommand>,
     /// JSONL file produced by `knox export`.
-    pub input: PathBuf,
+    pub input: Option<PathBuf>,
+}
+
+#[derive(Subcommand, Clone, Debug, PartialEq, Eq)]
+pub enum ImportSubcommand {
+    Graphify {
+        path: PathBuf,
+        #[arg(long, default_value = "default")]
+        project: String,
+        #[arg(long, default_value = "default")]
+        profile: String,
+    },
+    Decisions {
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+        #[arg(long, default_value = "default")]
+        profile: String,
+        #[arg(long, default_value = "local")]
+        actor: String,
+    },
 }
 
 /// Arguments for `knox model`.
@@ -351,6 +390,30 @@ pub struct UpdateArgs {
     pub json: bool,
 }
 
+#[derive(Args, Clone, Debug, PartialEq, Eq)]
+pub struct BrokerArgs {
+    #[command(subcommand)]
+    pub action: BrokerSubcommand,
+}
+
+#[derive(Subcommand, Clone, Debug, PartialEq, Eq)]
+pub enum BrokerSubcommand {
+    Start {
+        #[arg(long, default_value = "default")]
+        profile: String,
+        #[arg(long)]
+        idle_timeout_secs: Option<u64>,
+    },
+    Status {
+        #[arg(long, default_value = "default")]
+        profile: String,
+    },
+    Stop {
+        #[arg(long, default_value = "default")]
+        profile: String,
+    },
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -369,7 +432,16 @@ mod tests {
 
     #[test]
     fn test_parse_update_subcommand() {
-        let cli = KnoxCli::try_parse_from(["knox", "update", "--path", "transcript.jsonl", "--project", "demo", "--json"]).unwrap();
+        let cli = KnoxCli::try_parse_from([
+            "knox",
+            "update",
+            "--path",
+            "transcript.jsonl",
+            "--project",
+            "demo",
+            "--json",
+        ])
+        .unwrap();
         match cli.command {
             Some(Commands::Update(args)) => {
                 assert_eq!(args.path, Some(PathBuf::from("transcript.jsonl")));
@@ -460,9 +532,93 @@ mod tests {
         let import = KnoxCli::try_parse_from(["knox", "import", "memory.jsonl"]).unwrap();
         match import.command {
             Some(Commands::Import(args)) => {
-                assert_eq!(args.input, PathBuf::from("memory.jsonl"));
+                assert_eq!(args.input, Some(PathBuf::from("memory.jsonl")));
+                assert!(args.action.is_none());
             }
             _ => panic!("Expected Import command"),
+        }
+    }
+
+    #[test]
+    fn test_parse_vnext_import_export_migrate() {
+        let g = KnoxCli::try_parse_from([
+            "knox",
+            "import",
+            "graphify",
+            "graph.json",
+            "--project",
+            "knox",
+            "--profile",
+            "prof1",
+        ])
+        .unwrap();
+        match g.command {
+            Some(Commands::Import(args)) => assert_eq!(
+                args.action,
+                Some(ImportSubcommand::Graphify {
+                    path: PathBuf::from("graph.json"),
+                    project: "knox".to_string(),
+                    profile: "prof1".to_string(),
+                })
+            ),
+            _ => panic!("Expected Import Graphify command"),
+        }
+
+        let imp_dec = KnoxCli::try_parse_from([
+            "knox",
+            "import",
+            "decisions",
+            "--repo",
+            ".",
+            "--profile",
+            "prof1",
+            "--actor",
+            "alice",
+        ])
+        .unwrap();
+        match imp_dec.command {
+            Some(Commands::Import(args)) => assert_eq!(
+                args.action,
+                Some(ImportSubcommand::Decisions {
+                    repo: PathBuf::from("."),
+                    profile: "prof1".to_string(),
+                    actor: "alice".to_string(),
+                })
+            ),
+            _ => panic!("Expected Import Decisions command"),
+        }
+
+        let exp_dec = KnoxCli::try_parse_from([
+            "knox",
+            "export",
+            "decisions",
+            "--repo",
+            ".",
+            "--project",
+            "knox",
+        ])
+        .unwrap();
+        match exp_dec.command {
+            Some(Commands::Export(args)) => assert_eq!(
+                args.action,
+                Some(ExportSubcommand::Decisions {
+                    repo: PathBuf::from("."),
+                    project: Some("knox".to_string()),
+                })
+            ),
+            _ => panic!("Expected Export Decisions command"),
+        }
+
+        let mig =
+            KnoxCli::try_parse_from(["knox", "migrate", "relate", "--profile", "prof1"]).unwrap();
+        match mig.command {
+            Some(Commands::Migrate(args)) => assert_eq!(
+                args.action,
+                MigrationAction::Relate {
+                    profile: "prof1".to_string(),
+                }
+            ),
+            _ => panic!("Expected Migrate Relate command"),
         }
     }
 

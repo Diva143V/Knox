@@ -13,6 +13,7 @@ export interface NavItemDef {
     | "dashboard"
     | "graph"
     | "query"
+    | "agent"
     | "stats"
     | "ingest"
     | "scanner"
@@ -55,6 +56,14 @@ export const NAV_GROUPS: NavGroupDef[] = [
         description: "FTS5 search and structured multi-filter lookup",
         shortcut: "3",
         icon: "query",
+      },
+      {
+        id: "agent",
+        label: "Agent",
+        fullLabel: "Agent Copilot",
+        description: "Graph-grounded Q&A, audits, and doubt resolution",
+        shortcut: "9",
+        icon: "agent",
       },
       {
         id: "stats",
@@ -122,4 +131,4 @@ export const VIEW_BY_ID: Record<ViewTab, NavItemDef> = ALL_NAV_ITEMS.reduce(
   {} as Record<ViewTab, NavItemDef>
 );
 
-export const APP_VERSION = "1.2.1";
+export const APP_VERSION = "2.1.0";

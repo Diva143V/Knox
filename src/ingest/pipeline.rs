@@ -6,9 +6,7 @@ use crate::core::error::{KnoxError, KnoxResult};
 use crate::core::types::{DetectedTranscript, KnoxAction};
 
 use super::mapper::TranscriptMapper;
-use super::{
-    antigravity, claude, cursor, generic, git_log, openai,
-};
+use super::{antigravity, claude, cursor, generic, git_log, openai};
 
 /// Maximum allowed file size for transcript ingestion (50 MB).
 pub const MAX_INGEST_FILE_BYTES: u64 = 50 * 1024 * 1024;

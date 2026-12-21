@@ -1,6 +1,6 @@
 //! IPC command handlers for querying and retrieving Knox actions and decisions.
 
-use knox::commands::{cmd_query_actions, QueryActionsParams};
+use knox::commands::{QueryActionsParams, cmd_query_actions};
 use knox::core::ids::ActionId;
 use knox::core::types::KnoxAction;
 use knox::storage::nodes::get_action as db_get_action;

@@ -126,7 +126,8 @@ pub fn check_knox_md(project: Option<&str>) -> KnoxMdStatus {
         }
     }
 
-    let is_stale = !missing_tools.is_empty() || content.contains("6 tools") || content.contains("7 tools");
+    let is_stale =
+        !missing_tools.is_empty() || content.contains("6 tools") || content.contains("7 tools");
     let message = if is_stale {
         format!(
             "knox.md is stale: missing {} tool(s) {:?}. Run 'knox init' to refresh.",
@@ -134,7 +135,10 @@ pub fn check_knox_md(project: Option<&str>) -> KnoxMdStatus {
             missing_tools
         )
     } else {
-        format!("knox.md protocol reference is up to date ({} tools).", crate::core::TOOL_COUNT)
+        format!(
+            "knox.md protocol reference is up to date ({} tools).",
+            crate::core::TOOL_COUNT
+        )
     };
 
     KnoxMdStatus {
@@ -177,14 +181,13 @@ pub fn cmd_doctor(db: &KnoxDb, project: Option<&str>) -> KnoxResult<DoctorReport
     let integrity_check = db.integrity_check()?;
 
     let bound_models = {
-        let resolved_id = project.and_then(|p| {
-            crate::git::resolve_project_identifier(db, p)
-                .ok()
-                .flatten()
-        });
-        let target_id = resolved_id.as_deref().unwrap_or_else(|| project.unwrap_or(""));
-        let models =
-            crate::storage::doctor::list_distinct_actors(db, project, target_id).unwrap_or_default();
+        let resolved_id =
+            project.and_then(|p| crate::git::resolve_project_identifier(db, p).ok().flatten());
+        let target_id = resolved_id
+            .as_deref()
+            .unwrap_or_else(|| project.unwrap_or(""));
+        let models = crate::storage::doctor::list_distinct_actors(db, project, target_id)
+            .unwrap_or_default();
         if models.is_empty() {
             vec![
                 "claude".to_string(),
@@ -400,8 +403,14 @@ mod tests {
         assert_eq!(cand.attempted_type, "fixes");
         assert_eq!(cand.rejection_count, 10);
         assert_eq!(cand.threshold, EDGE_PROMOTION_THRESHOLD);
-        assert!(cand.promotion_path.contains("Documented promotion path for 'fixes'"));
-        assert!(cand.promotion_path.contains("Add `Fixes` variant to `EdgeType` enum"));
+        assert!(
+            cand.promotion_path
+                .contains("Documented promotion path for 'fixes'")
+        );
+        assert!(
+            cand.promotion_path
+                .contains("Add `Fixes` variant to `EdgeType` enum")
+        );
 
         let text = format_doctor_report(&report);
         assert!(text.contains("Edge Type Promotion Candidates"));
@@ -436,4 +445,3 @@ mod tests {
         assert!(status_fresh.missing_tools.is_empty());
     }
 }
-

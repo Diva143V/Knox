@@ -192,7 +192,11 @@ fn detect_mcp_configs_with_log<F>(on_log: &mut Option<F>) -> KnoxResult<Vec<Dete
 where
     F: FnMut(String, String),
 {
-    emit_log(on_log, "info", "Starting quick scan of standard IDE directories...");
+    emit_log(
+        on_log,
+        "info",
+        "Starting quick scan of standard IDE directories...",
+    );
     let mut results = Vec::new();
 
     for known in KNOWN_APPS {
@@ -405,7 +409,14 @@ fn scan_directory_recursive<F>(
                 );
             }
 
-            scan_directory_recursive(&path, current_depth + 1, max_depth, results, visited, on_log);
+            scan_directory_recursive(
+                &path,
+                current_depth + 1,
+                max_depth,
+                results,
+                visited,
+                on_log,
+            );
         } else if path.is_file() {
             let lower = file_name.to_lowercase();
             let is_candidate = lower.ends_with(".json")
@@ -504,7 +515,10 @@ pub fn atomic_write_file(path: &Path, content: &str) -> KnoxResult<()> {
 }
 
 /// Injects Knox MCP stdio configuration into the target JSON file.
-pub fn cmd_inject_mcp_config(file_path: &str, use_system_command: Option<bool>) -> KnoxResult<bool> {
+pub fn cmd_inject_mcp_config(
+    file_path: &str,
+    use_system_command: Option<bool>,
+) -> KnoxResult<bool> {
     let path = PathBuf::from(file_path);
 
     if let Some(parent) = path.parent() {
@@ -551,7 +565,9 @@ pub fn cmd_inject_mcp_config(file_path: &str, use_system_command: Option<bool>) 
             .entry("context_servers")
             .or_insert_with(|| serde_json::json!({}))
             .as_object_mut()
-            .ok_or_else(|| KnoxError::InvalidInput("context_servers is not an object".to_string()))?;
+            .ok_or_else(|| {
+                KnoxError::InvalidInput("context_servers is not an object".to_string())
+            })?;
         cs.insert("knox".to_string(), knox_server_entry);
     } else if root_obj.contains_key("mcp") {
         let mcp_obj = root_obj

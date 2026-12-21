@@ -202,17 +202,17 @@ fn test_d2_keyset_cursor_pagination_reassembly() {
     .unwrap();
 
     assert!(page1_res.has_more);
-    let cursor1 = page1_res.next.as_deref().expect("page1 next must be present");
+    let cursor1 = page1_res
+        .next
+        .as_deref()
+        .expect("page1 next must be present");
     assert!(!cursor1.is_empty());
 
     let (ts, id) = decode_cursor(cursor1).expect("cursor must decode successfully");
     assert!(ts > 0);
     assert!(!id.is_empty());
 
-    let page1_items = page1_res.results["results"]
-        .as_array()
-        .unwrap()
-        .clone();
+    let page1_items = page1_res.results["results"].as_array().unwrap().clone();
     assert_eq!(page1_items.len(), 5);
 
     // 2. Fetch second page of 5 items using cursor1
@@ -228,10 +228,7 @@ fn test_d2_keyset_cursor_pagination_reassembly() {
     )
     .unwrap();
 
-    let page2_items = page2_res.results["results"]
-        .as_array()
-        .unwrap()
-        .clone();
+    let page2_items = page2_res.results["results"].as_array().unwrap().clone();
     assert_eq!(page2_items.len(), 5);
 
     // 3. Fetch single page of 10 items directly
@@ -246,10 +243,7 @@ fn test_d2_keyset_cursor_pagination_reassembly() {
     )
     .unwrap();
 
-    let direct10_items = direct10_res.results["results"]
-        .as_array()
-        .unwrap()
-        .clone();
+    let direct10_items = direct10_res.results["results"].as_array().unwrap().clone();
     assert_eq!(direct10_items.len(), 10);
 
     // 4. Verify reassembly: page1 + page2 must match direct 10 exactly without duplicates or missing
@@ -257,10 +251,7 @@ fn test_d2_keyset_cursor_pagination_reassembly() {
     combined.extend(page1_items.clone());
     combined.extend(page2_items.clone());
 
-    let combined_ids: Vec<&str> = combined
-        .iter()
-        .map(|v| v["id"].as_str().unwrap())
-        .collect();
+    let combined_ids: Vec<&str> = combined.iter().map(|v| v["id"].as_str().unwrap()).collect();
     let direct_ids: Vec<&str> = direct10_items
         .iter()
         .map(|v| v["id"].as_str().unwrap())
@@ -301,7 +292,10 @@ fn test_d2_keyset_cursor_pagination_reassembly() {
             "format": "json"
         }),
     );
-    assert!(malformed_res.is_err(), "malformed cursor must be rejected with an error");
+    assert!(
+        malformed_res.is_err(),
+        "malformed cursor must be rejected with an error"
+    );
 
     // 6. Also test raw storage query keyset ordering directly (no ranking step)
     let f1 = QueryFilter {

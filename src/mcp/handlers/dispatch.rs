@@ -3,9 +3,9 @@
 use serde_json::{Value, json};
 
 use super::{
-    handle_ask, handle_begin, handle_check, handle_context, handle_handoff, handle_record,
-    handle_resources_list, handle_resources_read, handle_trace, handle_prompts_get,
-    handle_prompts_list, handle_update,
+    handle_ask, handle_begin, handle_check, handle_context, handle_handoff, handle_prompts_get,
+    handle_prompts_list, handle_record, handle_resources_list, handle_resources_read, handle_trace,
+    handle_update,
 };
 
 use crate::core::error::{KnoxError, KnoxResult};
@@ -327,7 +327,10 @@ mod tests {
         assert!(res.error.is_none());
         let result = res.result.unwrap();
         assert!(
-            result.get("scope").and_then(|s| s.get("session_id")).is_some()
+            result
+                .get("scope")
+                .and_then(|s| s.get("session_id"))
+                .is_some()
         );
     }
 

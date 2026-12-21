@@ -46,8 +46,9 @@ pub struct LineageResult {
 
 /// Resolves lineage, impact, or combined traversal from an action id or file path.
 pub fn cmd_get_lineage(db: &KnoxDb, input: GetLineageParams) -> KnoxResult<LineageResult> {
-
-    let (target_ids, primary_target_id, mut empty_reason) = if let Some(ref id_str) = input.action_id {
+    let (target_ids, primary_target_id, mut empty_reason) = if let Some(ref id_str) =
+        input.action_id
+    {
         let trimmed_id = id_str.trim();
         let target = ActionId::from(trimmed_id);
         let exists = crate::storage::nodes::get_action(db, &target)?.is_some();
@@ -103,13 +104,7 @@ pub fn cmd_get_lineage(db: &KnoxDb, input: GetLineageParams) -> KnoxResult<Linea
     };
 
     let (chain, impact_list) = if !target_ids.is_empty() && empty_reason.is_none() {
-        let bounded = load_subgraph_bounded(
-            db,
-            &target_ids,
-            max_depth,
-            max_nodes,
-            subgraph_dir,
-        )?;
+        let bounded = load_subgraph_bounded(db, &target_ids, max_depth, max_nodes, subgraph_dir)?;
         truncated = bounded.truncated;
         frontier = bounded.frontier_ids.into_iter().map(|id| id.0).collect();
 
@@ -207,11 +202,8 @@ pub fn cmd_get_lineage(db: &KnoxDb, input: GetLineageParams) -> KnoxResult<Linea
             &chain,
             empty_reason.as_deref(),
         );
-        let imp_md = crate::core::format::format_impact_markdown_with_reason(
-            label,
-            &impact_list,
-            None,
-        );
+        let imp_md =
+            crate::core::format::format_impact_markdown_with_reason(label, &impact_list, None);
         format!("{anc_md}\n\n{imp_md}")
     } else {
         crate::core::format::format_lineage_markdown_with_reason(

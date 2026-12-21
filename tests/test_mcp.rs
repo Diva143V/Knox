@@ -54,7 +54,11 @@ fn test_mcp_session_lifecycle() {
 }
 
 fn mcp_start(db: &KnoxDb, actor: &str) -> String {
-    let start_res = dispatch("knox_begin", json!({"actor": actor, "workspace": "demo"}), db);
+    let start_res = dispatch(
+        "knox_begin",
+        json!({"actor": actor, "workspace": "demo"}),
+        db,
+    );
     start_res.result.unwrap()["scope"]["session_id"]
         .as_str()
         .unwrap()
@@ -76,7 +80,10 @@ fn mcp_write(db: &KnoxDb, sid: &str, actor: &str, summary: &str, file: &str) -> 
         }),
         db,
     );
-    act_res.result.unwrap()["ids"][0].as_str().unwrap().to_string()
+    act_res.result.unwrap()["ids"][0]
+        .as_str()
+        .unwrap()
+        .to_string()
 }
 
 #[test]
@@ -100,7 +107,10 @@ fn test_mcp_decision_recording_and_parent_link() {
         }),
         &db,
     );
-    let dec_id = dec_res.result.unwrap()["ids"][0].as_str().unwrap().to_string();
+    let dec_id = dec_res.result.unwrap()["ids"][0]
+        .as_str()
+        .unwrap()
+        .to_string();
 
     let dec_node = knox::storage::nodes::get_action(&db, &ActionId::from(dec_id))
         .unwrap()
@@ -536,9 +546,18 @@ fn test_mcp_record_batch_and_graph_tools() {
     );
     let impact_val = impact_res.result.unwrap();
     let impacted = impact_val["impact"].as_array().unwrap();
-    assert_eq!(impacted.len(), 2, "descendants of step1 must be step2 and step3");
+    assert_eq!(
+        impacted.len(),
+        2,
+        "descendants of step1 must be step2 and step3"
+    );
     assert_eq!(impact_val["direction"], "descendants");
-    assert!(impact_val["markdown"].as_str().unwrap().contains("Downstream Impact"));
+    assert!(
+        impact_val["markdown"]
+            .as_str()
+            .unwrap()
+            .contains("Downstream Impact")
+    );
 
     // 4. Test knox_trace with direction: "both" from step 2
     let both_res = dispatch(
@@ -553,7 +572,7 @@ fn test_mcp_record_batch_and_graph_tools() {
     assert!(both_res.error.is_none());
     let both_val = both_res.result.unwrap();
     assert_eq!(both_val["lineage"].as_array().unwrap().len(), 2); // step2, step1
-    assert_eq!(both_val["impact"].as_array().unwrap().len(), 1);  // step3
+    assert_eq!(both_val["impact"].as_array().unwrap().len(), 1); // step3
     assert_eq!(both_val["direction"], "both");
 }
 
@@ -608,9 +627,15 @@ fn test_trace_impact_traverses_implements_and_ignores_relates_to() {
         }),
         &db,
     );
-    assert!(trace_res.error.is_none(), "trace error: {:?}", trace_res.error);
+    assert!(
+        trace_res.error.is_none(),
+        "trace error: {:?}",
+        trace_res.error
+    );
     let trace_val = trace_res.result.unwrap();
-    let impact = trace_val["impact"].as_array().expect("impact must be an array");
+    let impact = trace_val["impact"]
+        .as_array()
+        .expect("impact must be an array");
 
     // Must ONLY contain the implementing action, NOT the associative note
     let impact_ids: Vec<&str> = impact.iter().filter_map(|a| a["id"].as_str()).collect();
@@ -622,7 +647,11 @@ fn test_trace_impact_traverses_implements_and_ignores_relates_to() {
         !impact_ids.contains(&assoc_id),
         "impact must NOT include associative relates_to action '{assoc_id}', got: {impact_ids:?}"
     );
-    assert_eq!(impact.len(), 1, "only causal descendants should be returned in impact analysis");
+    assert_eq!(
+        impact.len(),
+        1,
+        "only causal descendants should be returned in impact analysis"
+    );
 
     let md = trace_val["markdown"].as_str().unwrap();
     assert!(md.contains("Implement SQLite database connection pool"));
@@ -686,9 +715,15 @@ fn test_trace_file_first_impact_groups_by_file_with_summary() {
         }),
         &db,
     );
-    assert!(trace_res.error.is_none(), "trace error: {:?}", trace_res.error);
+    assert!(
+        trace_res.error.is_none(),
+        "trace error: {:?}",
+        trace_res.error
+    );
     let trace_val = trace_res.result.unwrap();
-    let impact = trace_val["impact"].as_array().expect("impact must be an array");
+    let impact = trace_val["impact"]
+        .as_array()
+        .expect("impact must be an array");
 
     let impact_ids: Vec<&str> = impact.iter().filter_map(|a| a["id"].as_str()).collect();
     assert!(impact_ids.contains(&w2_id));
@@ -723,8 +758,15 @@ fn test_contradictions_persisted_surfaced_in_context_and_reported_in_handoff() {
         }),
         &db,
     );
-    assert!(begin_res.error.is_none(), "begin error: {:?}", begin_res.error);
-    let sess_id = begin_res.result.unwrap()["scope"]["session_id"].as_str().unwrap().to_string();
+    assert!(
+        begin_res.error.is_none(),
+        "begin error: {:?}",
+        begin_res.error
+    );
+    let sess_id = begin_res.result.unwrap()["scope"]["session_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
 
     // 2. Record an established architectural decision
     let dec_res = dispatch(
@@ -770,12 +812,18 @@ fn test_contradictions_persisted_surfaced_in_context_and_reported_in_handoff() {
     let has_contra_warn = warnings.iter().any(|w| {
         w.get("code").and_then(serde_json::Value::as_str) == Some("contradiction_detected")
     });
-    assert!(has_contra_warn, "Record response should warn of detected contradiction: {warnings:?}");
+    assert!(
+        has_contra_warn,
+        "Record response should warn of detected contradiction: {warnings:?}"
+    );
 
     // Check edge was persisted in database with provenance = 'model'
     let conf_id = conf_val["ids"][0].as_str().unwrap();
     let edges = knox::storage::edges::get_edges_for_action(&db, &ActionId::from(conf_id)).unwrap();
-    let contra_edge = edges.iter().find(|e| e.edge_type == "contradicts").expect("Contradiction edge must be persisted in edges table");
+    let contra_edge = edges
+        .iter()
+        .find(|e| e.edge_type == "contradicts")
+        .expect("Contradiction edge must be persisted in edges table");
     assert_eq!(contra_edge.provenance.as_deref(), Some("model"));
 
     // 4. knox_context must surface Contradictions section in grouped context
@@ -789,7 +837,10 @@ fn test_contradictions_persisted_surfaced_in_context_and_reported_in_handoff() {
         &db,
     );
     assert!(ctx_res.error.is_none());
-    let ctx_md = ctx_res.result.unwrap()["markdown"].as_str().unwrap().to_string();
+    let ctx_md = ctx_res.result.unwrap()["markdown"]
+        .as_str()
+        .unwrap()
+        .to_string();
     assert!(
         ctx_md.contains("Architectural Contradictions & Conflicts"),
         "Grouped context must surface contradictions section: {ctx_md}"
@@ -806,8 +857,13 @@ fn test_contradictions_persisted_surfaced_in_context_and_reported_in_handoff() {
     );
     assert!(handoff_res.error.is_none());
     let handoff_val = handoff_res.result.unwrap();
-    let count = handoff_val["contradictions"].as_u64().expect("contradictions count");
-    assert!(count >= 1, "Session handoff must report non-zero contradiction count: {count}");
+    let count = handoff_val["contradictions"]
+        .as_u64()
+        .expect("contradictions count");
+    assert!(
+        count >= 1,
+        "Session handoff must report non-zero contradiction count: {count}"
+    );
 
     unsafe {
         std::env::remove_var("KNOX_MODEL_PROFILE");
@@ -837,7 +893,10 @@ fn test_refs_as_endpoints_in_relations_and_file_graph_query() {
         &db,
     );
     assert!(rec_res.error.is_none(), "record error: {:?}", rec_res.error);
-    let act_id = rec_res.result.unwrap()["ids"][0].as_str().unwrap().to_string();
+    let act_id = rec_res.result.unwrap()["ids"][0]
+        .as_str()
+        .unwrap()
+        .to_string();
 
     // 2. Assert external reference was auto-registered in refs table
     let ref_entry = knox::storage::edges::get_ref(&db, "file:src/database/schema.rs")
@@ -848,7 +907,8 @@ fn test_refs_as_endpoints_in_relations_and_file_graph_query() {
     assert_eq!(ref_entry.value, "src/database/schema.rs");
 
     // 3. Assert graph edge exists in edges table
-    let edges = knox::storage::edges::get_edges_for_action(&db, &ActionId::from(act_id.as_str())).unwrap();
+    let edges =
+        knox::storage::edges::get_edges_for_action(&db, &ActionId::from(act_id.as_str())).unwrap();
     assert_eq!(edges.len(), 1);
     assert_eq!(edges[0].to_id, "file:src/database/schema.rs");
     assert_eq!(edges[0].edge_type, "relates_to");
@@ -862,11 +922,23 @@ fn test_refs_as_endpoints_in_relations_and_file_graph_query() {
         }),
         &db,
     );
-    assert!(ctx_res.error.is_none(), "context error: {:?}", ctx_res.error);
+    assert!(
+        ctx_res.error.is_none(),
+        "context error: {:?}",
+        ctx_res.error
+    );
     let ctx_val = ctx_res.result.unwrap();
     let total = ctx_val["total_count"].as_u64().unwrap();
-    assert_eq!(total, 1, "Graph query on file_path should find action connected via edges table");
-    assert!(ctx_val["markdown"].as_str().unwrap().contains("Strict column-oriented schema"));
+    assert_eq!(
+        total, 1,
+        "Graph query on file_path should find action connected via edges table"
+    );
+    assert!(
+        ctx_val["markdown"]
+            .as_str()
+            .unwrap()
+            .contains("Strict column-oriented schema")
+    );
 }
 
 #[test]
@@ -1014,11 +1086,7 @@ Implement the clean removal of egui dependencies from Cargo.toml
     let doubt_res = knox::storage::queries::query_actions(&db, &doubt_filter).unwrap();
     assert_eq!(doubt_res.total_count, 1);
     assert_eq!(doubt_res.results[0].is_resolved, Some(false));
-    assert!(
-        doubt_res.results[0]
-            .summary
-            .contains("egui")
-    );
+    assert!(doubt_res.results[0].summary.contains("egui"));
 }
 
 #[test]
@@ -1031,11 +1099,9 @@ fn test_mcp_stdio_stdout_purity() {
     use std::io::{BufRead, BufReader, Write};
     use std::process::{Command, Stdio};
 
-    let exe = std::env::var("KNOX_TEST_BIN")
-        .unwrap_or_else(|_| {
-            std::env::var("CARGO_MANIFEST_DIR").unwrap()
-                + "/target/release/knox.exe"
-        });
+    let exe = std::env::var("KNOX_TEST_BIN").unwrap_or_else(|_| {
+        std::env::var("CARGO_MANIFEST_DIR").unwrap() + "/target/release/knox.exe"
+    });
     let exe_path = std::path::Path::new(&exe);
     assert!(
         exe_path.exists(),
@@ -1102,7 +1168,11 @@ fn test_mcp_stdio_stdout_purity() {
 fn test_begin_without_workspace_param() {
     let db = KnoxDb::open_memory().expect("open memory db");
     let res = dispatch("knox_begin", json!({ "actor": "gemini" }), &db);
-    assert!(res.error.is_none(), "knox_begin should succeed without workspace: {:?}", res.error);
+    assert!(
+        res.error.is_none(),
+        "knox_begin should succeed without workspace: {:?}",
+        res.error
+    );
     let scope = res.result.unwrap().get("scope").cloned().unwrap();
     assert_eq!(scope.get("actor").unwrap(), "gemini");
 }
@@ -1121,7 +1191,11 @@ fn test_context_schema_and_project_fallback() {
     knox::storage::nodes::insert_project(&db, &proj).unwrap();
 
     let res = dispatch("knox_context", json!({ "view": "context" }), &db);
-    assert!(res.error.is_none(), "knox_context should resolve workspace project fallback: {:?}", res.error);
+    assert!(
+        res.error.is_none(),
+        "knox_context should resolve workspace project fallback: {:?}",
+        res.error
+    );
 }
 
 #[test]
@@ -1136,12 +1210,20 @@ fn test_context_with_files_alias() {
     };
     knox::storage::nodes::insert_project(&db, &proj).unwrap();
 
-    let res = dispatch("knox_context", json!({
-        "project": "demo",
-        "view": "file",
-        "files": ["src/main.rs"]
-    }), &db);
-    assert!(res.error.is_none(), "knox_context must accept files alias: {:?}", res.error);
+    let res = dispatch(
+        "knox_context",
+        json!({
+            "project": "demo",
+            "view": "file",
+            "files": ["src/main.rs"]
+        }),
+        &db,
+    );
+    assert!(
+        res.error.is_none(),
+        "knox_context must accept files alias: {:?}",
+        res.error
+    );
 }
 
 #[test]
@@ -1181,118 +1263,209 @@ fn test_check_guardrails_project_isolation() {
     knox::storage::nodes::insert_action(&db, &act_a).unwrap();
 
     // Check guardrails for sensitive.rs in Project B with strict: true
-    let check_res = dispatch("knox_check", json!({
-        "project": "proj_b",
-        "files": ["sensitive.rs"],
-        "proposed_action": "modify sensitive.rs directly",
-        "strict": true
-    }), &db);
+    let check_res = dispatch(
+        "knox_check",
+        json!({
+            "project": "proj_b",
+            "files": ["sensitive.rs"],
+            "proposed_action": "modify sensitive.rs directly",
+            "strict": true
+        }),
+        &db,
+    );
 
     assert!(check_res.error.is_none());
     let val = check_res.result.unwrap();
-    assert_eq!(val.get("pass").unwrap(), true, "Project A decision must NOT leak into Project B check");
-    assert_eq!(val.get("decision_count").unwrap(), 0, "No decisions should be found in Project B scope");
+    assert_eq!(
+        val.get("pass").unwrap(),
+        true,
+        "Project A decision must NOT leak into Project B check"
+    );
+    assert_eq!(
+        val.get("decision_count").unwrap(),
+        0,
+        "No decisions should be found in Project B scope"
+    );
 }
 
 #[test]
 fn test_context_view_contract_validation() {
     let db = KnoxDb::open_memory().unwrap();
-    knox::storage::nodes::insert_project(&db, &knox::core::types::Project {
-        id: knox::core::ids::ProjectId("demo".to_string()),
-        name: "Demo".to_string(),
-        path: "d:/dummy/demo".to_string(),
-        remote: None,
-        created_at: chrono::Utc::now(),
-    }).unwrap();
+    knox::storage::nodes::insert_project(
+        &db,
+        &knox::core::types::Project {
+            id: knox::core::ids::ProjectId("demo".to_string()),
+            name: "Demo".to_string(),
+            path: "d:/dummy/demo".to_string(),
+            remote: None,
+            created_at: chrono::Utc::now(),
+        },
+    )
+    .unwrap();
 
     // 1. view = "file" without file_path or files must fail
-    let err_file = dispatch("knox_context", json!({
-        "project": "demo",
-        "view": "file"
-    }), &db);
+    let err_file = dispatch(
+        "knox_context",
+        json!({
+            "project": "demo",
+            "view": "file"
+        }),
+        &db,
+    );
     assert!(err_file.error.is_some());
-    assert!(err_file.error.unwrap().message.contains("requires 'file_path' or 'files'"));
+    assert!(
+        err_file
+            .error
+            .unwrap()
+            .message
+            .contains("requires 'file_path' or 'files'")
+    );
 
     // 2. view = "file" with file_path succeeds
-    let ok_file = dispatch("knox_context", json!({
-        "project": "demo",
-        "view": "file",
-        "file_path": "src/main.rs",
-        "format": "markdown"
-    }), &db);
+    let ok_file = dispatch(
+        "knox_context",
+        json!({
+            "project": "demo",
+            "view": "file",
+            "file_path": "src/main.rs",
+            "format": "markdown"
+        }),
+        &db,
+    );
     assert!(ok_file.error.is_none());
     let res = ok_file.result.unwrap();
     assert_eq!(res["view"], "file");
-    assert!(res["markdown"].as_str().unwrap().contains("Context for `src/main.rs`"));
+    assert!(
+        res["markdown"]
+            .as_str()
+            .unwrap()
+            .contains("Context for `src/main.rs`")
+    );
 
     // 3. view = "symbol" without symbols must fail
-    let err_sym = dispatch("knox_context", json!({
-        "project": "demo",
-        "view": "symbol",
-        "symbols": []
-    }), &db);
+    let err_sym = dispatch(
+        "knox_context",
+        json!({
+            "project": "demo",
+            "view": "symbol",
+            "symbols": []
+        }),
+        &db,
+    );
     assert!(err_sym.error.is_some());
-    assert!(err_sym.error.unwrap().message.contains("requires non-empty 'symbols'"));
+    assert!(
+        err_sym
+            .error
+            .unwrap()
+            .message
+            .contains("requires non-empty 'symbols'")
+    );
 
     // 4. view = "symbol" with symbols succeeds
-    let ok_sym = dispatch("knox_context", json!({
-        "project": "demo",
-        "view": "symbol",
-        "symbols": ["MyStruct"],
-        "format": "markdown"
-    }), &db);
+    let ok_sym = dispatch(
+        "knox_context",
+        json!({
+            "project": "demo",
+            "view": "symbol",
+            "symbols": ["MyStruct"],
+            "format": "markdown"
+        }),
+        &db,
+    );
     assert!(ok_sym.error.is_none());
     let res = ok_sym.result.unwrap();
     assert_eq!(res["view"], "symbol");
-    assert!(res["markdown"].as_str().unwrap().contains("Symbol Context for `MyStruct`"));
+    assert!(
+        res["markdown"]
+            .as_str()
+            .unwrap()
+            .contains("Symbol Context for `MyStruct`")
+    );
 
     // 5. view = "query" without query must fail
-    let err_query = dispatch("knox_context", json!({
-        "project": "demo",
-        "view": "query"
-    }), &db);
+    let err_query = dispatch(
+        "knox_context",
+        json!({
+            "project": "demo",
+            "view": "query"
+        }),
+        &db,
+    );
     assert!(err_query.error.is_some());
-    assert!(err_query.error.unwrap().message.contains("requires non-empty 'query'"));
+    assert!(
+        err_query
+            .error
+            .unwrap()
+            .message
+            .contains("requires non-empty 'query'")
+    );
 
     // 6. view = "query" with empty string must fail
-    let err_query_empty = dispatch("knox_context", json!({
-        "project": "demo",
-        "view": "query",
-        "query": "   "
-    }), &db);
+    let err_query_empty = dispatch(
+        "knox_context",
+        json!({
+            "project": "demo",
+            "view": "query",
+            "query": "   "
+        }),
+        &db,
+    );
     assert!(err_query_empty.error.is_some());
 
     // 7. view = "query" with query succeeds
-    let ok_query = dispatch("knox_context", json!({
-        "project": "demo",
-        "view": "query",
-        "query": "parser",
-        "format": "markdown"
-    }), &db);
+    let ok_query = dispatch(
+        "knox_context",
+        json!({
+            "project": "demo",
+            "view": "query",
+            "query": "parser",
+            "format": "markdown"
+        }),
+        &db,
+    );
     assert!(ok_query.error.is_none());
     let res = ok_query.result.unwrap();
     assert_eq!(res["view"], "query");
-    assert!(res["markdown"].as_str().unwrap().contains("Query Context for `parser`"));
+    assert!(
+        res["markdown"]
+            .as_str()
+            .unwrap()
+            .contains("Query Context for `parser`")
+    );
 
     // 8. Invalid view must fail
-    let err_invalid = dispatch("knox_context", json!({
-        "project": "demo",
-        "view": "bogus"
-    }), &db);
+    let err_invalid = dispatch(
+        "knox_context",
+        json!({
+            "project": "demo",
+            "view": "bogus"
+        }),
+        &db,
+    );
     assert!(err_invalid.error.is_some());
-    assert!(err_invalid.error.unwrap().message.contains("Invalid view 'bogus'"));
+    assert!(
+        err_invalid
+            .error
+            .unwrap()
+            .message
+            .contains("Invalid view 'bogus'")
+    );
 }
 
 #[test]
 fn test_trace_from_and_to_path_between() {
     let db = KnoxDb::open_memory().unwrap();
-    knox::storage::nodes::insert_project(&db, &knox::core::types::Project {
-        id: knox::core::ids::ProjectId("demo".to_string()),
-        name: "Demo".to_string(),
-        path: "d:/dummy/demo".to_string(),
-        remote: None,
-        created_at: chrono::Utc::now(),
-    }).unwrap();
+    knox::storage::nodes::insert_project(
+        &db,
+        &knox::core::types::Project {
+            id: knox::core::ids::ProjectId("demo".to_string()),
+            name: "Demo".to_string(),
+            path: "d:/dummy/demo".to_string(),
+            remote: None,
+            created_at: chrono::Utc::now(),
+        },
+    )
+    .unwrap();
 
     let act1 = knox::core::types::KnoxAction {
         id: ActionId::from("act-root"),
@@ -1331,22 +1504,30 @@ fn test_trace_from_and_to_path_between() {
     knox::storage::nodes::insert_action(&db, &act_unrelated).unwrap();
 
     // Insert causal edge from act2 to act1 (act2 caused_by act1)
-    knox::storage::edges::insert_edge(&db, &knox::core::types::Edge {
-        id: "edge-1".to_string(),
-        from_action_id: act2.id.clone(),
-        to_id: act1.id.as_str().to_string(),
-        edge_type: "caused_by".to_string(),
-        created_at: chrono::Utc::now(),
-        label: None,
-        provenance: None,
-        note: None,
-    }).unwrap();
+    knox::storage::edges::insert_edge(
+        &db,
+        &knox::core::types::Edge {
+            id: "edge-1".to_string(),
+            from_action_id: act2.id.clone(),
+            to_id: act1.id.as_str().to_string(),
+            edge_type: "caused_by".to_string(),
+            created_at: chrono::Utc::now(),
+            label: None,
+            provenance: None,
+            note: None,
+        },
+    )
+    .unwrap();
 
     // 1. Trace from root to child
-    let res = dispatch("knox_trace", json!({
-        "from": "act-root",
-        "to": "act-child"
-    }), &db);
+    let res = dispatch(
+        "knox_trace",
+        json!({
+            "from": "act-root",
+            "to": "act-child"
+        }),
+        &db,
+    );
     assert!(res.error.is_none());
     let val = res.result.unwrap();
     assert_eq!(val["direction"], "path");
@@ -1357,10 +1538,14 @@ fn test_trace_from_and_to_path_between() {
     assert_eq!(chain[1]["id"], "act-child");
 
     // 2. Trace from child to root (reverse direction discovered)
-    let res_rev = dispatch("knox_trace", json!({
-        "from": "act-child",
-        "to": "act-root"
-    }), &db);
+    let res_rev = dispatch(
+        "knox_trace",
+        json!({
+            "from": "act-child",
+            "to": "act-root"
+        }),
+        &db,
+    );
     assert!(res_rev.error.is_none());
     let val_rev = res_rev.result.unwrap();
     assert_eq!(val_rev["direction"], "path");
@@ -1368,23 +1553,29 @@ fn test_trace_from_and_to_path_between() {
     assert_eq!(chain_rev.len(), 2);
 
     // 3. Trace between disconnected actions
-    let res_disc = dispatch("knox_trace", json!({
-        "from": "act-root",
-        "to": "act-unrelated"
-    }), &db);
+    let res_disc = dispatch(
+        "knox_trace",
+        json!({
+            "from": "act-root",
+            "to": "act-unrelated"
+        }),
+        &db,
+    );
     assert!(res_disc.error.is_none());
     let val_disc = res_disc.result.unwrap();
     assert_eq!(val_disc["reason"], "no_causal_path");
     assert_eq!(val_disc["chain"].as_array().unwrap().len(), 0);
 
     // 4. Trace with nonexistent action
-    let res_none = dispatch("knox_trace", json!({
-        "from": "act-root",
-        "to": "act-nonexistent"
-    }), &db);
+    let res_none = dispatch(
+        "knox_trace",
+        json!({
+            "from": "act-root",
+            "to": "act-nonexistent"
+        }),
+        &db,
+    );
     assert!(res_none.error.is_none());
     let val_none = res_none.result.unwrap();
     assert_eq!(val_none["reason"], "to_not_found");
 }
-
-

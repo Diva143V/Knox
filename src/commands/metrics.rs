@@ -8,9 +8,9 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::commands::guardrails::match_rejected_alternative_threshold;
 use crate::core::error::KnoxResult;
 use crate::core::types::KnoxAction;
-use crate::commands::guardrails::match_rejected_alternative_threshold;
 use crate::metrics::measure_registered_tool_efficiency;
 use crate::storage::db::KnoxDb;
 use crate::storage::{
@@ -422,8 +422,14 @@ pub fn run_calibration() -> CalibrationReport {
     let dataset = calibration_dataset();
     let thresholds = [
         (0.40, "Over-sensitive: false alarms on partial collocations"),
-        (0.60, "OPTIMAL: maximum precision and recall (chosen threshold)"),
-        (0.80, "Under-sensitive: false negatives missing real restatements"),
+        (
+            0.60,
+            "OPTIMAL: maximum precision and recall (chosen threshold)",
+        ),
+        (
+            0.80,
+            "Under-sensitive: false negatives missing real restatements",
+        ),
     ];
 
     let mut rows = Vec::with_capacity(thresholds.len());
@@ -434,12 +440,9 @@ pub fn run_calibration() -> CalibrationReport {
         let mut tn = 0;
 
         for pair in &dataset {
-            let matched = match_rejected_alternative_threshold(
-                pair.proposal,
-                pair.alternative,
-                threshold,
-            )
-            .is_some();
+            let matched =
+                match_rejected_alternative_threshold(pair.proposal, pair.alternative, threshold)
+                    .is_some();
 
             match (matched, pair.is_true_violation) {
                 (true, true) => tp += 1,
@@ -527,7 +530,9 @@ pub fn cmd_metrics(
     } else {
         let n = latencies.len();
         let p50_idx = (n as f64 * 0.50).floor() as usize;
-        let p95_idx = ((n as f64 * 0.95).ceil() as usize).saturating_sub(1).min(n - 1);
+        let p95_idx = ((n as f64 * 0.95).ceil() as usize)
+            .saturating_sub(1)
+            .min(n - 1);
         (latencies[p50_idx] as f64, latencies[p95_idx] as f64)
     };
 
@@ -557,7 +562,9 @@ pub fn cmd_metrics(
         None
     } else {
         let n = semantic_latencies.len();
-        let p95_idx = ((n as f64 * 0.95).ceil() as usize).saturating_sub(1).min(n - 1);
+        let p95_idx = ((n as f64 * 0.95).ceil() as usize)
+            .saturating_sub(1)
+            .min(n - 1);
         Some(semantic_latencies[p95_idx] as f64)
     };
 
@@ -646,13 +653,11 @@ pub fn format_metrics_report(report: &MetricsReport) -> String {
     ));
     out.push_str(&format!(
         "  Latency p50 (median)          : {:.1} ms (sample: {} queries)\n",
-        report.latency_p50_ms,
-        report.total_queries
+        report.latency_p50_ms, report.total_queries
     ));
     out.push_str(&format!(
         "  Latency p95                   : {:.1} ms (sample: {} queries)\n",
-        report.latency_p95_ms,
-        report.total_queries
+        report.latency_p95_ms, report.total_queries
     ));
 
     out.push_str("\nKnowledge Graph Cohesion:\n");
@@ -702,7 +707,8 @@ pub fn format_metrics_report(report: &MetricsReport) -> String {
     } else {
         out.push_str("  Semantic Query Latency (p95)  : None recorded\n");
     }
-    let index_triggered = report.vector_count > 50_000 || report.semantic_latency_p95_ms.is_some_and(|p| p > 50.0);
+    let index_triggered =
+        report.vector_count > 50_000 || report.semantic_latency_p95_ms.is_some_and(|p| p > 50.0);
     if index_triggered {
         out.push_str("  Index Recommendation          : ⚠️ TRIGGER EXCEEDED (> 50k vectors or > 50ms p95). Adopt pure-Rust HNSW (instant-distance/hnsw_rs).\n");
     } else {
@@ -711,8 +717,12 @@ pub fn format_metrics_report(report: &MetricsReport) -> String {
 
     if let Some(ref cal) = report.calibration {
         out.push_str("\nGuardrail Overlap Score Calibration (50 Labeled Pairs):\n");
-        out.push_str("  | Threshold | TP | FP | FN | TN | Precision | Recall | F1-Score | Assessment |\n");
-        out.push_str("  |-----------|----|----|----|----|-----------|--------|----------|------------|\n");
+        out.push_str(
+            "  | Threshold | TP | FP | FN | TN | Precision | Recall | F1-Score | Assessment |\n",
+        );
+        out.push_str(
+            "  |-----------|----|----|----|----|-----------|--------|----------|------------|\n",
+        );
         for row in &cal.rows {
             out.push_str(&format!(
                 "  |   {:.2}    | {:>2} | {:>2} | {:>2} | {:>2} |   {:.3}   |  {:.3} |   {:.3}  | {} |\n",
@@ -745,7 +755,11 @@ mod tests {
         assert_eq!(report.latency_p50_ms, 0.0);
         assert_eq!(report.latency_p95_ms, 0.0);
         assert_eq!(report.tool_count, crate::core::TOOL_COUNT);
-        assert!(report.tool_definition_tokens <= 850, "tool_definition_tokens was {}", report.tool_definition_tokens);
+        assert!(
+            report.tool_definition_tokens <= 850,
+            "tool_definition_tokens was {}",
+            report.tool_definition_tokens
+        );
         assert!(report.calibration.is_none());
 
         let formatted = format_metrics_report(&report);

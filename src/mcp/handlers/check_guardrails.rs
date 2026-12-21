@@ -15,5 +15,5 @@ pub fn handle_check_guardrails(db: &KnoxDb, params: Value) -> KnoxResult<Value> 
     let input: CheckGuardrailsParams = serde_json::from_value(params)
         .map_err(|e| KnoxError::InvalidInput(format!("Invalid check_guardrails params: {e}")))?;
     let result = cmd_check_guardrails(db, input)?;
-    Ok(serde_json::to_value(result).map_err(KnoxError::Json)?)
+    serde_json::to_value(result).map_err(KnoxError::Json)
 }

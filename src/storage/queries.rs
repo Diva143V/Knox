@@ -67,9 +67,21 @@ pub fn decode_cursor(cursor: &str) -> Option<(i64, String)> {
     let mut i = 0;
     while i < chars.len() {
         let c0 = val(chars[i])?;
-        let c1 = if i + 1 < chars.len() { val(chars[i + 1])? } else { 0 };
-        let c2 = if i + 2 < chars.len() { val(chars[i + 2])? } else { 0 };
-        let c3 = if i + 3 < chars.len() { val(chars[i + 3])? } else { 0 };
+        let c1 = if i + 1 < chars.len() {
+            val(chars[i + 1])?
+        } else {
+            0
+        };
+        let c2 = if i + 2 < chars.len() {
+            val(chars[i + 2])?
+        } else {
+            0
+        };
+        let c3 = if i + 3 < chars.len() {
+            val(chars[i + 3])?
+        } else {
+            0
+        };
 
         bytes.push((c0 << 2) | (c1 >> 4));
         if i + 2 < chars.len() {
@@ -125,12 +137,9 @@ pub fn query_actions(db: &KnoxDb, filter: &QueryFilter) -> KnoxResult<QueryResul
     );
 
     let next = if has_more && !results.is_empty() {
-        results.last().map(|last| {
-            encode_cursor(
-                last.timestamp.timestamp_millis(),
-                last.id.as_str(),
-            )
-        })
+        results
+            .last()
+            .map(|last| encode_cursor(last.timestamp.timestamp_millis(), last.id.as_str()))
     } else {
         None
     };
@@ -377,7 +386,9 @@ pub fn search_actions_scoped(
     }
 
     if let Some(f) = file_path {
-        sql.push_str(" AND a.id IN (SELECT af.action_id FROM action_files af WHERE af.file_path = ?)");
+        sql.push_str(
+            " AND a.id IN (SELECT af.action_id FROM action_files af WHERE af.file_path = ?)",
+        );
         params.push(SqlParam::Text(f.to_string()));
     }
 
@@ -682,10 +693,8 @@ fn build_where_clause(db: &KnoxDb, filter: &QueryFilter) -> KnoxResult<(String, 
         append_project_filter(db, &mut clauses, &mut params, project)?;
     }
     for tag in &filter.tags {
-        clauses.push(
-            "a.id IN (SELECT at.action_id FROM action_tags at WHERE at.tag = ?)"
-                .to_string(),
-        );
+        clauses
+            .push("a.id IN (SELECT at.action_id FROM action_tags at WHERE at.tag = ?)".to_string());
         params.push(SqlParam::Text(tag.clone()));
     }
     if let Some(ref at) = filter.action_type {
@@ -714,12 +723,11 @@ fn build_where_clause(db: &KnoxDb, filter: &QueryFilter) -> KnoxResult<(String, 
     }
     if let Some(ref cur) = filter.cursor {
         let (ts, id) = decode_cursor(cur).ok_or_else(|| {
-            crate::core::error::KnoxError::InvalidInput(format!("Invalid pagination cursor: '{cur}'"))
+            crate::core::error::KnoxError::InvalidInput(format!(
+                "Invalid pagination cursor: '{cur}'"
+            ))
         })?;
-        clauses.push(
-            "(a.timestamp_ms < ? OR (a.timestamp_ms = ? AND a.id < ?))"
-                .to_string(),
-        );
+        clauses.push("(a.timestamp_ms < ? OR (a.timestamp_ms = ? AND a.id < ?))".to_string());
         params.push(SqlParam::Int(ts));
         params.push(SqlParam::Int(ts));
         params.push(SqlParam::Text(id));

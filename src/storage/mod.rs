@@ -4,6 +4,8 @@ pub mod db;
 pub mod doctor;
 pub mod edges;
 pub mod embeddings;
+pub mod fake_store;
+pub mod guards;
 pub mod handoff;
 pub mod hook;
 pub mod ingest;
@@ -13,20 +15,24 @@ pub mod nodes;
 pub mod queries;
 pub mod record;
 pub mod registry;
+pub mod relate_adapter;
+pub mod schema_cypher;
 pub mod sessions;
+pub mod sqlite_adapter;
+pub mod store;
 pub mod subgraph;
 pub mod telemetry;
 pub mod transfer;
 
 pub use db::KnoxDb;
-pub use embeddings::{
-    blob_to_vector, cosine_similarity, count_embeddings, find_similar_actions, get_embedding,
-    get_embeddings_batch, insert_embedding, insert_embedding_conn, vector_to_blob,
-};
 pub use edges::{
     ensure_ref, get_all_edges_for_actions, get_child_action_ids, get_edge_rejections,
     get_edges_for_action, get_parent_action_id, get_ref, insert_edge, insert_ref, link_follows,
     link_parent, prune_edge_rejections, record_edge_rejection,
+};
+pub use embeddings::{
+    blob_to_vector, cosine_similarity, count_embeddings, find_similar_actions, get_embedding,
+    get_embeddings_batch, insert_embedding, insert_embedding_conn, vector_to_blob,
 };
 pub use migrations::run_migrations;
 pub use nodes::{

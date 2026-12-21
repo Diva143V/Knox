@@ -14,6 +14,4 @@ pub use protocol::{
 };
 pub use server::{run_mcp_server, run_mcp_server_loop};
 pub use session_manager::{SessionManager, SessionState};
-pub use tools::{
-    LISTED_TOOL_NAMES, TOOL_COUNT, all_tools, find_tool,
-};
+pub use tools::{LISTED_TOOL_NAMES, TOOL_COUNT, all_tools, find_tool};

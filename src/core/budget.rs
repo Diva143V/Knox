@@ -67,7 +67,8 @@ mod tests {
 
     #[test]
     fn truncates_long_initial_line_sub_line() {
-        let text = "a_very_long_initial_line_that_exceeds_the_requested_budget_amount_significantly";
+        let text =
+            "a_very_long_initial_line_that_exceeds_the_requested_budget_amount_significantly";
         let (trimmed, used, truncated) = truncate_to_budget(text, 4);
         assert!(!trimmed.is_empty());
         assert!(used <= 4);

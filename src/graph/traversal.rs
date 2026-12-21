@@ -14,7 +14,14 @@ use crate::core::types::KnoxAction;
 pub(crate) fn is_causal_edge(edge_type: &str) -> bool {
     matches!(
         edge_type,
-        "caused_by" | "parent" | "supersedes" | "depends_on" | "implements" | "verifies" | "reverts" | "resolves"
+        "caused_by"
+            | "parent"
+            | "supersedes"
+            | "depends_on"
+            | "implements"
+            | "verifies"
+            | "reverts"
+            | "resolves"
     )
 }
 
@@ -71,7 +78,12 @@ pub fn causal_chain(graph: &KnoxGraph, action_id: &ActionId) -> Vec<KnoxAction> 
                 .min_by(|a, b| {
                     causal_priority(&a.weight().edge_type)
                         .cmp(&causal_priority(&b.weight().edge_type))
-                        .then_with(|| graph[a.source()].id.as_str().cmp(graph[b.source()].id.as_str()))
+                        .then_with(|| {
+                            graph[a.source()]
+                                .id
+                                .as_str()
+                                .cmp(graph[b.source()].id.as_str())
+                        })
                 })
                 .map(|e| e.source())
         });
@@ -316,7 +328,10 @@ mod tests {
 
         let chain = causal_chain(&graph, &effect.id);
         assert_eq!(
-            chain.iter().map(|action| action.id.clone()).collect::<Vec<_>>(),
+            chain
+                .iter()
+                .map(|action| action.id.clone())
+                .collect::<Vec<_>>(),
             vec![effect.id, cause.id]
         );
     }
@@ -432,8 +447,14 @@ mod tests {
         assert_eq!(desc_ids.len(), 2);
         assert!(desc_ids.contains(&write.id));
         assert!(desc_ids.contains(&test.id));
-        assert!(!desc_ids.contains(&note.id), "relates_to must never be traversed as a descendant");
-        assert!(!desc_ids.contains(&conflict.id), "contradicts must never be traversed as a descendant");
+        assert!(
+            !desc_ids.contains(&note.id),
+            "relates_to must never be traversed as a descendant"
+        );
+        assert!(
+            !desc_ids.contains(&conflict.id),
+            "contradicts must never be traversed as a descendant"
+        );
 
         // Ancestors of test: must find write and plan, but NOT note or conflict
         let anc = ancestors(&graph, &test.id);
@@ -441,23 +462,41 @@ mod tests {
         assert_eq!(anc_ids.len(), 2);
         assert!(anc_ids.contains(&write.id));
         assert!(anc_ids.contains(&plan.id));
-        assert!(!anc_ids.contains(&note.id), "relates_to must never be traversed as an ancestor");
-        assert!(!anc_ids.contains(&conflict.id), "contradicts must never be traversed as an ancestor");
+        assert!(
+            !anc_ids.contains(&note.id),
+            "relates_to must never be traversed as an ancestor"
+        );
+        assert!(
+            !anc_ids.contains(&conflict.id),
+            "contradicts must never be traversed as an ancestor"
+        );
 
         // Path between: plan -> test exists; plan -> note must be None
         let p_causal = path_between(&graph, &plan.id, &test.id);
         assert!(p_causal.is_some());
         let p_ids: Vec<ActionId> = p_causal.unwrap().into_iter().map(|a| a.id).collect();
-        assert_eq!(p_ids, vec![plan.id.clone(), write.id.clone(), test.id.clone()]);
+        assert_eq!(
+            p_ids,
+            vec![plan.id.clone(), write.id.clone(), test.id.clone()]
+        );
 
         let p_associative = path_between(&graph, &plan.id, &note.id);
-        assert!(p_associative.is_none(), "path_between must return None across non-causal relations");
+        assert!(
+            p_associative.is_none(),
+            "path_between must return None across non-causal relations"
+        );
 
         let p_contradiction = path_between(&graph, &plan.id, &conflict.id);
-        assert!(p_contradiction.is_none(), "path_between must return None across contradicts");
+        assert!(
+            p_contradiction.is_none(),
+            "path_between must return None across contradicts"
+        );
 
         // Directionality: path_between(test, plan) must be None (causes point to effects)
         let p_reverse = path_between(&graph, &test.id, &plan.id);
-        assert!(p_reverse.is_none(), "path_between must follow directed causality, not reverse");
+        assert!(
+            p_reverse.is_none(),
+            "path_between must follow directed causality, not reverse"
+        );
     }
 }

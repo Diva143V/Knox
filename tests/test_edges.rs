@@ -10,9 +10,7 @@ use knox::core::types::{ActionRelation, KnoxAction, Project, Ref, RelationType};
 use knox::graph::loader::load_full_graph;
 use knox::graph::traversal::{causal_chain, descendants};
 use knox::storage::db::KnoxDb;
-use knox::storage::edges::{
-    get_edge_rejections, get_edges_for_action, insert_edge, insert_ref,
-};
+use knox::storage::edges::{get_edge_rejections, get_edges_for_action, insert_edge, insert_ref};
 use knox::storage::nodes::{insert_action, insert_project, resolve_doubt};
 
 fn make_action(
@@ -60,7 +58,14 @@ fn test_consistency_across_fifty_actions() {
     .unwrap();
 
     // 1. Root plan
-    let root_plan = make_action("human", "plan", "Design distributed graph pipeline", None, None, None);
+    let root_plan = make_action(
+        "human",
+        "plan",
+        "Design distributed graph pipeline",
+        None,
+        None,
+        None,
+    );
     insert_action(&db, &root_plan).unwrap();
 
     let mut actions = Vec::new();
@@ -111,15 +116,36 @@ fn test_consistency_across_fifty_actions() {
     }
 
     // 3. Add 2 doubts and resolve them
-    let doubt1 = make_action("gemini", "doubt", "Is edge table performance adequate for 10k nodes?", Some(prev_id.clone()), None, None);
+    let doubt1 = make_action(
+        "gemini",
+        "doubt",
+        "Is edge table performance adequate for 10k nodes?",
+        Some(prev_id.clone()),
+        None,
+        None,
+    );
     insert_action(&db, &doubt1).unwrap();
     actions.push(doubt1.clone());
 
-    let doubt2 = make_action("cursor", "doubt", "Should polymorphic targets support symbols?", Some(prev_id.clone()), None, None);
+    let doubt2 = make_action(
+        "cursor",
+        "doubt",
+        "Should polymorphic targets support symbols?",
+        Some(prev_id.clone()),
+        None,
+        None,
+    );
     insert_action(&db, &doubt2).unwrap();
     actions.push(doubt2.clone());
 
-    let resolver = make_action("human", "decide", "Benchmark confirms sub-millisecond BFS up to 50k edges", Some(doubt1.id.clone()), None, Some("commit_abc123"));
+    let resolver = make_action(
+        "human",
+        "decide",
+        "Benchmark confirms sub-millisecond BFS up to 50k edges",
+        Some(doubt1.id.clone()),
+        None,
+        Some("commit_abc123"),
+    );
     insert_action(&db, &resolver).unwrap();
     actions.push(resolver.clone());
 
@@ -296,7 +322,10 @@ fn test_polymorphic_edge_to_refs_and_integrity_trigger() {
         note: None,
     };
     let insert_res = insert_edge(&db, &bad_edge);
-    assert!(insert_res.is_err(), "Integrity trigger must reject non-existent to_id");
+    assert!(
+        insert_res.is_err(),
+        "Integrity trigger must reject non-existent to_id"
+    );
 }
 
 #[test]
@@ -313,7 +342,14 @@ fn test_dropping_trigger_fails_consistency() {
     })
     .unwrap();
 
-    let child = make_action("gemini", "write", "Child task without trigger", Some(parent.id.clone()), None, None);
+    let child = make_action(
+        "gemini",
+        "write",
+        "Child task without trigger",
+        Some(parent.id.clone()),
+        None,
+        None,
+    );
     insert_action(&db, &child).unwrap();
 
     // Verify consistency failure: child has parent_action_id, but edges table has NO edge!
@@ -328,7 +364,10 @@ fn test_dropping_trigger_fails_consistency() {
         })
         .unwrap();
 
-    assert_eq!(edge_count, 0, "Dropping trigger caused edges table to desync from actions column as expected");
+    assert_eq!(
+        edge_count, 0,
+        "Dropping trigger caused edges table to desync from actions column as expected"
+    );
 }
 
 #[test]

@@ -18,6 +18,9 @@ import { FileNode } from "../FileNode";
 import { ProjectRootNode } from "../ProjectRootNode";
 import { CausalEdge } from "../CausalEdge";
 import { CircleNode, type CircleNodeData } from "../CircleNode";
+import { CodeNode } from "../CodeNode";
+import { SubsystemClusterNode } from "../SubsystemClusterNode";
+import { TemporalSlider, type GraphLayerMode } from "../TemporalSlider";
 import { GraphToolbars } from "../GraphToolbars";
 import { GraphLegend } from "../GraphLegend";
 import { GraphPhysicsControls } from "../GraphPhysicsControls";
@@ -45,6 +48,8 @@ const nodeTypes = {
   actionNode: ActionNode,
   fileNode: FileNode,
   circleNode: CircleNode,
+  codeNode: CodeNode,
+  subsystemClusterNode: SubsystemClusterNode,
 };
 
 const edgeTypes = {
@@ -78,6 +83,25 @@ export const KnoxGraphCanvas: React.FC = () => {
   const searchContainerRef = useRef<HTMLDivElement | null>(null);
   const hasInitialFitView = useRef<boolean>(false);
   const [showFileNodes, setShowFileNodes] = useState<boolean>(true);
+  const [layerMode, setLayerMode] = useState<GraphLayerMode>("unified");
+  const [expandedSubsystems, setExpandedSubsystems] = useState<Record<string, boolean>>({});
+  const timeBounds = useMemo(() => {
+    const stamps = actions
+      .map((a) => Date.parse(a.timestamp))
+      .filter((t) => Number.isFinite(t));
+    if (stamps.length === 0) {
+      const now = Date.now();
+      return { min: now - 86_400_000, max: now };
+    }
+    return { min: Math.min(...stamps), max: Math.max(...stamps) };
+  }, [actions]);
+  const [asOfTimestamp, setAsOfTimestamp] = useState<number>(() => Date.now());
+  useEffect(() => {
+    setAsOfTimestamp((prev) => (prev < timeBounds.min || prev < timeBounds.max ? timeBounds.max : prev));
+  }, [timeBounds.min, timeBounds.max]);
+  const handleToggleSubsystem = useCallback((name: string) => {
+    setExpandedSubsystems((prev) => ({ ...prev, [name]: !(prev[name] ?? true) }));
+  }, []);
   const [showLegend, setShowLegend] = useState<boolean>(() => {
     try {
       const saved = localStorage.getItem("knox_graph_show_legend");
@@ -336,6 +360,12 @@ export const KnoxGraphCanvas: React.FC = () => {
     const buildAndLayoutGraph = async () => {
       const buildSig = [
         viewMode,
+        layerMode,
+        asOfTimestamp,
+        Object.entries(expandedSubsystems)
+          .sort(([a], [b]) => a.localeCompare(b))
+          .map(([k, v]) => `${k}:${v ? 1 : 0}`)
+          .join(","),
         layoutEngine,
         actorFilter,
         typeFilter,
@@ -351,8 +381,9 @@ export const KnoxGraphCanvas: React.FC = () => {
       const rawNodes: Node[] = [];
       const rawEdges: Edge[] = [];
 
-      // Filter actions
       const filteredActions = actions.filter((a) => {
+        const ts = Date.parse(a.timestamp);
+        if (Number.isFinite(ts) && ts > asOfTimestamp) return false;
         if (currentOnly && !a.is_current) return false;
         if (
           actorFilter !== "all" &&
@@ -494,14 +525,55 @@ export const KnoxGraphCanvas: React.FC = () => {
           markerEnd: GRAPH_MARKERS.project,
         });
 
-        // 4a. Add File Nodes belonging to this project (if showFileNodes is true)
-        if (showFileNodes) {
+        if (showFileNodes && layerMode !== "decision") {
           const sortedFiles = Array.from(projFileCounts.entries())
             .sort((a, b) => b[1] - a[1])
             .slice(0, 15);
 
+          const subsystemCounts = new Map<string, number>();
+          sortedFiles.forEach(([filePath]) => {
+            const parts = filePath.replace(/\\/g, "/").split("/").filter(Boolean);
+            const sub = parts.length > 1 ? parts.slice(0, 2).join("/") : "root";
+            subsystemCounts.set(sub, (subsystemCounts.get(sub) ?? 0) + 1);
+          });
+
+          subsystemCounts.forEach((memberCount, subName) => {
+            const subNodeId = `subsystem:${proj.name}:${subName}`;
+            const expanded = expandedSubsystems[subName] ?? true;
+            rawNodes.push({
+              id: subNodeId,
+              type: "subsystemClusterNode",
+              position: { x: 0, y: 0 },
+              data: {
+                name: subName,
+                memberCount,
+                expanded,
+                onToggle: handleToggleSubsystem,
+              },
+            });
+            rawEdges.push({
+              id: `sub-edge-${projNodeId}->${subNodeId}`,
+              source: projNodeId,
+              target: subNodeId,
+              type: "causalEdge",
+              data: { relation: "contains" },
+              markerEnd: GRAPH_MARKERS.contains,
+            });
+          });
+
           sortedFiles.forEach(([filePath, count]) => {
+            const parts = filePath.replace(/\\/g, "/").split("/").filter(Boolean);
+            const subName = parts.length > 1 ? parts.slice(0, 2).join("/") : "root";
+            if (!(expandedSubsystems[subName] ?? true)) {
+              return;
+            }
+            const subNodeId = `subsystem:${proj.name}:${subName}`;
             const fileNodeId = `file:${proj.name}:${filePath}`;
+            const hasDirectAction = projActions.some(
+              (a) => a.files && a.files.includes(filePath)
+            );
+            const provenance = hasDirectAction ? "EXTRACTED" : "INFERRED";
+
             if (viewMode === "cosmos") {
               rawNodes.push({
                 id: fileNodeId,
@@ -510,7 +582,7 @@ export const KnoxGraphCanvas: React.FC = () => {
                 data: {
                   kind: "file",
                   title: filePath.split(/[/\\]/).pop() || filePath,
-                  subtitle: filePath,
+                  subtitle: `${filePath} (${provenance})`,
                   filePath,
                   count,
                 },
@@ -518,40 +590,46 @@ export const KnoxGraphCanvas: React.FC = () => {
             } else {
               rawNodes.push({
                 id: fileNodeId,
-                type: "fileNode",
+                type: "codeNode",
                 position: { x: 0, y: 0 },
-                data: { filePath, count },
+                data: {
+                  label: filePath.split(/[/\\]/).pop() || filePath,
+                  filePath,
+                  kind: "file",
+                  subsystem: subName,
+                  provenance,
+                  closedAt: null,
+                },
               });
             }
 
-            // Project Folder -> File ("contains")
             rawEdges.push({
-              id: `contains-${projNodeId}->${fileNodeId}`,
-              source: projNodeId,
+              id: `contains-${subNodeId}->${fileNodeId}`,
+              source: subNodeId,
               target: fileNodeId,
               type: "causalEdge",
               data: { relation: "contains" },
               markerEnd: GRAPH_MARKERS.contains,
             });
 
-            // Action -> File ("targets")
-            projActions.forEach((action) => {
-              if (action.files && action.files.includes(filePath)) {
-                rawEdges.push({
-                  id: `targets-${action.id}->${fileNodeId}`,
-                  source: action.id,
-                  target: fileNodeId,
-                  type: "causalEdge",
-                  data: { relation: "targets" },
-                  markerEnd: GRAPH_MARKERS.targets,
-                });
-              }
-            });
+            if (layerMode === "unified") {
+              projActions.forEach((action) => {
+                if (action.files && action.files.includes(filePath)) {
+                  rawEdges.push({
+                    id: `targets-${action.id}->${fileNodeId}`,
+                    source: action.id,
+                    target: fileNodeId,
+                    type: "causalEdge",
+                    data: { relation: "targets" },
+                    markerEnd: GRAPH_MARKERS.targets,
+                  });
+                }
+              });
+            }
           });
         }
 
-        // 4b. Add Action Nodes for this project
-        projActions.forEach((action) => {
+        if (layerMode !== "code") projActions.forEach((action) => {
           const isHighlighted =
             lowerSearch.length > 0 &&
             (action.summary.toLowerCase().includes(lowerSearch) ||
@@ -686,6 +764,10 @@ export const KnoxGraphCanvas: React.FC = () => {
     typeFilter,
     searchHighlight,
     showFileNodes,
+    layerMode,
+    asOfTimestamp,
+    expandedSubsystems,
+    handleToggleSubsystem,
     layoutEngine,
     applyLayout,
     setNodes,
@@ -744,7 +826,7 @@ export const KnoxGraphCanvas: React.FC = () => {
   }, [applyLayout, nodes, edges, layoutEngine, setNodes]);
 
   const actionNodeCount = nodes.filter((n) => n.type === "actionNode").length;
-  const fileNodeCount = nodes.filter((n) => n.type === "fileNode").length;
+  const fileNodeCount = nodes.filter((n) => n.type === "fileNode" || n.type === "codeNode").length;
 
   return (
     <div className="relative w-full h-full flex overflow-hidden select-none bg-background">
@@ -898,6 +980,16 @@ export const KnoxGraphCanvas: React.FC = () => {
           />
           <GraphMiniMap visible={showMinimap && nodes.length > 0} />
         </ReactFlow>
+        <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 w-[min(640px,calc(100%-160px))]">
+          <TemporalSlider
+            minTimestamp={timeBounds.min}
+            maxTimestamp={timeBounds.max}
+            value={asOfTimestamp}
+            onChange={setAsOfTimestamp}
+            layer={layerMode}
+            onLayerChange={setLayerMode}
+          />
+        </div>
       </div>
     </div>
   );

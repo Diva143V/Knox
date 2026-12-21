@@ -1,6 +1,6 @@
 //! Tests for Knox configuration and global path resolution.
 
-use knox::core::config::{default_global_db_path, KnoxConfig};
+use knox::core::config::{KnoxConfig, default_global_db_path};
 use std::path::Path;
 
 #[test]
@@ -14,6 +14,8 @@ fn test_resolve_db_path_always_global() {
 
     // resolve_db_path_for must also resolve to global database regardless of project path
     let project_dir = Path::new("/some/arbitrary/project");
-    assert_eq!(cfg.resolve_db_path_for(project_dir), default_global_db_path());
+    assert_eq!(
+        cfg.resolve_db_path_for(project_dir),
+        default_global_db_path()
+    );
 }
-

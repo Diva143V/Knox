@@ -1,8 +1,6 @@
 //! IPC adapters for recording quick thoughts and resolving doubts.
 
-use knox::commands::{
-    cmd_record_quick_thought, cmd_resolve_doubt, RecordQuickThoughtParams,
-};
+use knox::commands::{RecordQuickThoughtParams, cmd_record_quick_thought, cmd_resolve_doubt};
 use tauri::State;
 
 use crate::AppState;

@@ -102,7 +102,9 @@ fn test_consolidate_foreign_keys() {
     assert_eq!(r.actions_moved, 1);
 
     // Verify imported action in target
-    let target_action = get_action(&target_db, &a1.id).unwrap().expect("action present in target");
+    let target_action = get_action(&target_db, &a1.id)
+        .unwrap()
+        .expect("action present in target");
     assert_eq!(target_action.summary, "FK action 1");
 
     // Target database projects list contains imported project
@@ -114,7 +116,7 @@ fn test_consolidate_foreign_keys() {
 fn test_consolidate_legacy_v8_schema() {
     let temp_src = tempfile::tempdir().unwrap();
     let src_path = temp_src.path().join("legacy_v8.db");
-    
+
     // Create raw schema v8 database manually
     {
         let conn = rusqlite::Connection::open(&src_path).unwrap();
@@ -192,12 +194,15 @@ fn test_consolidate_legacy_v8_schema() {
     assert_eq!(report.edges_moved, 1);
 
     // Verify edge was mapped from 'follows' to 'caused_by'
-    let edge_type: String = target_db.with_conn(|conn| {
-        conn.query_row(
-            "SELECT edge_type FROM edges WHERE from_action_id = 'act-2' AND to_id = 'act-1'",
-            [],
-            |r| r.get(0),
-        ).map_err(|e| KnoxError::Database(e.to_string()))
-    }).unwrap();
+    let edge_type: String = target_db
+        .with_conn(|conn| {
+            conn.query_row(
+                "SELECT edge_type FROM edges WHERE from_action_id = 'act-2' AND to_id = 'act-1'",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(|e| KnoxError::Database(e.to_string()))
+        })
+        .unwrap();
     assert_eq!(edge_type, "caused_by");
 }

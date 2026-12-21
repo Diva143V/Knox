@@ -21,7 +21,12 @@ pub struct CloudAdapter {
 }
 
 impl CloudAdapter {
-    pub fn new(endpoint: &str, api_key: Option<String>, embedding_model: &str, chat_model: &str) -> Self {
+    pub fn new(
+        endpoint: &str,
+        api_key: Option<String>,
+        embedding_model: &str,
+        chat_model: &str,
+    ) -> Self {
         let clean_endpoint = endpoint.trim_end_matches('/').to_string();
         Self {
             endpoint: clean_endpoint,
@@ -34,7 +39,9 @@ impl CloudAdapter {
 
     fn post_json(&self, path: &str, body: Value) -> KnoxResult<Value> {
         let url = format!("{}{path}", self.endpoint);
-        let mut req = ureq::post(&url).timeout(self.timeout).set("Content-Type", "application/json");
+        let mut req = ureq::post(&url)
+            .timeout(self.timeout)
+            .set("Content-Type", "application/json");
 
         if let Some(ref key) = self.api_key {
             req = req.set("Authorization", &format!("Bearer {key}"));
@@ -60,7 +67,10 @@ impl EmbeddingModel for CloudAdapter {
 
         let res = self.post_json("/embeddings", payload)?;
         if let Some(arr) = res.pointer("/data/0/embedding").and_then(|v| v.as_array()) {
-            let floats: Vec<f32> = arr.iter().filter_map(|x| x.as_f64().map(|f| f as f32)).collect();
+            let floats: Vec<f32> = arr
+                .iter()
+                .filter_map(|x| x.as_f64().map(|f| f as f32))
+                .collect();
             return Ok(floats);
         }
 
@@ -84,9 +94,14 @@ impl EmbeddingModel for CloudAdapter {
         if let Some(arr) = res.get("data").and_then(|v| v.as_array()) {
             let mut results = vec![Vec::new(); texts.len()];
             for item in arr {
-                let idx = item.get("index").and_then(|i| i.as_u64()).map(|i| i as usize);
+                let idx = item
+                    .get("index")
+                    .and_then(|i| i.as_u64())
+                    .map(|i| i as usize);
                 let emb = item.get("embedding").and_then(|e| e.as_array()).map(|a| {
-                    a.iter().filter_map(|x| x.as_f64().map(|f| f as f32)).collect::<Vec<f32>>()
+                    a.iter()
+                        .filter_map(|x| x.as_f64().map(|f| f as f32))
+                        .collect::<Vec<f32>>()
                 });
                 if let (Some(idx), Some(emb)) = (idx, emb) {
                     if idx < results.len() {
@@ -122,7 +137,7 @@ impl RerankModel for CloudAdapter {
         let cand_vecs = self.embed_batch(&summaries)?;
 
         let mut scored = Vec::with_capacity(candidates.len());
-        for (candidate, cand_vec) in candidates.iter().zip(cand_vecs.into_iter()) {
+        for (candidate, cand_vec) in candidates.iter().zip(cand_vecs) {
             let sim = crate::storage::embeddings::cosine_similarity(&q_vec, &cand_vec);
             scored.push(ScoredAction {
                 action: candidate.clone(),
@@ -161,7 +176,10 @@ impl AnsweringModel for CloudAdapter {
              Answer the user's question using ONLY the provided Knox knowledge graph actions.\n\
              Cite every claim using the format [ref:ACTION_ID].";
 
-        let user_prompt = format!("Context:\n{context_summary}\n\nQuestion: {}", request.question);
+        let user_prompt = format!(
+            "Context:\n{context_summary}\n\nQuestion: {}",
+            request.question
+        );
 
         let payload = json!({
             "model": self.chat_model,
@@ -255,13 +273,19 @@ impl ContradictionModel for CloudAdapter {
             .unwrap_or("{}");
 
         let val: Value = serde_json::from_str(content).unwrap_or_default();
-        let contradicts = val.get("contradicts").and_then(|v| v.as_bool()).unwrap_or(false);
+        let contradicts = val
+            .get("contradicts")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
         let explanation = val
             .get("explanation")
             .and_then(|v| v.as_str())
             .unwrap_or("Evaluated by cloud model")
             .to_string();
-        let confidence = val.get("confidence").and_then(|v| v.as_f64()).unwrap_or(0.9);
+        let confidence = val
+            .get("confidence")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.9);
 
         Ok(ContradictionEvaluation {
             contradicts,

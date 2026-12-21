@@ -190,7 +190,9 @@ fn resolve_project_id(
         .unwrap_or(clean_path)
         .to_string();
 
-    let id = knox_md_id.map(ProjectId::from).unwrap_or_else(ProjectId::new);
+    let id = knox_md_id
+        .map(ProjectId::from)
+        .unwrap_or_else(ProjectId::new);
 
     let new_proj = Project {
         id,

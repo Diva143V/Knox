@@ -1,4 +1,5 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import {
   BarChart2,
   Users,
@@ -20,10 +21,48 @@ import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { actorBarClass, actionTypeBarClass } from "@/lib/semantics";
 import { RecentTrendChart } from "./RecentTrendChart";
+import { ActivityMeter } from "@/components/layout/ActivityMeter";
+
+const isTauriEnv =
+  typeof window !== "undefined" &&
+  ("__TAURI_INTERNALS__" in window || "__TAURI__" in window);
 
 export const StatsView: React.FC = () => {
   const { status, actions, isLoading, refreshData, setActiveTab } =
     useKnoxStore();
+  const [ledger, setLedger] = useState({
+    measuredOverheadTokens: 0,
+    avoidedFileTokensEst: 0,
+    mcpActive: false,
+  });
+
+  useEffect(() => {
+    if (!isTauriEnv) return;
+    let cancelled = false;
+    invoke<{
+      total_calls: number;
+      total_schema_tax: number;
+      total_write_tokens: number;
+      total_read_tokens: number;
+      total_avoided_file_tokens_est: number;
+    }>("get_token_ledger_summary", { profile: null })
+      .then((s) => {
+        if (!cancelled) {
+          setLedger({
+            measuredOverheadTokens:
+              (s.total_schema_tax ?? 0) +
+              (s.total_write_tokens ?? 0) +
+              (s.total_read_tokens ?? 0),
+            avoidedFileTokensEst: s.total_avoided_file_tokens_est ?? 0,
+            mcpActive: (s.total_calls ?? 0) > 0,
+          });
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [status?.total_actions]);
 
   const totalActions = status?.total_actions || 1;
   const staleCount = actions.filter((a) => !a.is_current).length;
@@ -44,16 +83,23 @@ export const StatsView: React.FC = () => {
         description="Aggregate action metrics, actor volume, type distribution, and 7-day velocity."
         icon={<BarChart2 />}
         actions={
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => refreshData()}
-            disabled={isLoading}
-            loading={isLoading}
-          >
-            {!isLoading && <RefreshCw className="size-3.5" />}
-            Refresh
-          </Button>
+          <div className="flex items-center gap-2">
+            <ActivityMeter
+              mcpActive={ledger.mcpActive}
+              measuredOverheadTokens={ledger.measuredOverheadTokens}
+              avoidedFileTokensEst={ledger.avoidedFileTokensEst}
+            />
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => refreshData()}
+              disabled={isLoading}
+              loading={isLoading}
+            >
+              {!isLoading && <RefreshCw className="size-3.5" />}
+              Refresh
+            </Button>
+          </div>
         }
       />
 

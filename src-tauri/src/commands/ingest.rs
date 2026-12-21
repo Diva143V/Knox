@@ -94,9 +94,7 @@ pub async fn detect_local_transcripts(
     project_path: Option<String>,
 ) -> Result<Vec<DetectedTranscript>, String> {
     let path_buf = project_path.map(PathBuf::from);
-    tokio::task::spawn_blocking(move || {
-        Ok(detect_transcripts_core(path_buf.as_deref()))
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    tokio::task::spawn_blocking(move || Ok(detect_transcripts_core(path_buf.as_deref())))
+        .await
+        .map_err(|e| e.to_string())?
 }

@@ -1,15 +1,15 @@
 //! Workstream A acceptance tests: honest vocabulary, tool alignment, and claims verification.
 
-use std::fs;
-use serde_json::json;
-use knox::core::types::KnoxAction;
-use knox::core::ids::ActionId;
-use knox::storage::db::KnoxDb;
-use knox::core::LISTED_TOOL_NAMES;
-use knox::core::format::format_markdown_digest;
-use knox::commands::init::render_knox_md;
 use knox::commands::check::cmd_check_from_value;
 use knox::commands::context::cmd_context_from_value;
+use knox::commands::init::render_knox_md;
+use knox::core::LISTED_TOOL_NAMES;
+use knox::core::format::format_markdown_digest;
+use knox::core::ids::ActionId;
+use knox::core::types::KnoxAction;
+use knox::storage::db::KnoxDb;
+use serde_json::json;
+use std::fs;
 
 #[test]
 fn test_check_response_has_no_confidence_field() {
@@ -42,10 +42,13 @@ fn test_check_response_has_no_confidence_field() {
     assert!(!check_res.pass);
     assert_eq!(check_res.violations_count, 1);
 
-  // Verify violation_details has overlap
+    // Verify violation_details has overlap
     assert!(!check_res.violation_details.is_empty());
     for v in &check_res.violation_details {
-        assert!(v.overlap > 0.0 && v.overlap <= 1.0, "overlap out of range: {v:?}");
+        assert!(
+            v.overlap > 0.0 && v.overlap <= 1.0,
+            "overlap out of range: {v:?}"
+        );
     }
 }
 
@@ -82,7 +85,10 @@ fn test_grouped_context_heading_and_mode() {
         "Grouped digest header was: {:?}",
         md.lines().next()
     );
-    assert!(!md.contains("Synthesized Context"), "Heading must not contain 'Synthesized Context'");
+    assert!(
+        !md.contains("Synthesized Context"),
+        "Heading must not contain 'Synthesized Context'"
+    );
 
     // 2. cmd_context mode verification
     let ctx_res = cmd_context_from_value(
@@ -108,7 +114,10 @@ fn test_readme_has_no_bare_percentages_in_prose() {
     let readme = fs::read_to_string("README.md").expect("README.md must exist");
 
     // Must not contain the ungrounded 70% claim
-    assert!(!readme.contains("70%"), "README.md must not contain the 70% claim");
+    assert!(
+        !readme.contains("70%"),
+        "README.md must not contain the 70% claim"
+    );
 
     // Scan lines to ensure no bare prose percentages exist
     let mut in_code_block = false;
@@ -286,7 +295,8 @@ fn test_readme_knowledge_graph_four_questions_and_retired_tools_absence() {
     ];
     for retired in RETIRED_TOOL_HEADERS {
         assert!(
-            !readme.contains(&format!("### `{retired}`")) && !readme.contains(&format!("### 1. `{retired}`")),
+            !readme.contains(&format!("### `{retired}`"))
+                && !readme.contains(&format!("### 1. `{retired}`")),
             "README.md must not retain header documentation for retired tool: '{retired}'"
         );
     }

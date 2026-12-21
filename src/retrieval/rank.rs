@@ -45,18 +45,21 @@ pub fn rank_actions_hybrid(
         .iter()
         .filter(|action| {
             file_path.is_some_and(|file| {
-                action.files.iter().any(|candidate| {
-                    candidate == file || candidate.starts_with(file)
-                })
-            })
-                || symbols.iter().any(|symbol| action.symbols.iter().any(|candidate| candidate == symbol))
-                || (!query_terms.is_empty() && query_terms.iter().any(|term| {
-                    action
-                        .summary
-                        .to_ascii_lowercase()
-                        .split_whitespace()
-                        .any(|word| word.contains(term))
-                }))
+                action
+                    .files
+                    .iter()
+                    .any(|candidate| candidate == file || candidate.starts_with(file))
+            }) || symbols
+                .iter()
+                .any(|symbol| action.symbols.iter().any(|candidate| candidate == symbol))
+                || (!query_terms.is_empty()
+                    && query_terms.iter().any(|term| {
+                        action
+                            .summary
+                            .to_ascii_lowercase()
+                            .split_whitespace()
+                            .any(|word| word.contains(term))
+                    }))
         })
         .map(|action| action.id.clone())
         .collect::<HashSet<_>>();
@@ -80,7 +83,7 @@ pub fn rank_actions_hybrid(
     if !missing_actions.is_empty() {
         let texts: Vec<String> = missing_actions.iter().map(|a| a.summary.clone()).collect();
         if let Ok(vecs) = router.embed_batch(&texts) {
-            for (action, vec) in missing_actions.into_iter().zip(vecs.into_iter()) {
+            for (action, vec) in missing_actions.into_iter().zip(vecs) {
                 embeddings.insert(action.id.clone(), vec.clone());
                 missing_embeddings.push((action.id.clone(), vec));
             }
@@ -105,8 +108,22 @@ pub fn rank_actions_hybrid(
 
     let ranking_actions = actions.clone();
     actions.sort_by(|left, right| {
-        let left_base = score(left, file_path, symbols, &query_terms, &anchor_ids, &ranking_actions);
-        let right_base = score(right, file_path, symbols, &query_terms, &anchor_ids, &ranking_actions);
+        let left_base = score(
+            left,
+            file_path,
+            symbols,
+            &query_terms,
+            &anchor_ids,
+            &ranking_actions,
+        );
+        let right_base = score(
+            right,
+            file_path,
+            symbols,
+            &query_terms,
+            &anchor_ids,
+            &ranking_actions,
+        );
 
         let left_sim = embeddings
             .get(&left.id)
@@ -147,28 +164,45 @@ pub fn rank_actions(
         .iter()
         .filter(|action| {
             file_path.is_some_and(|file| {
-                action.files.iter().any(|candidate| {
-                    candidate == file || candidate.starts_with(file)
-                })
-            })
-                || symbols.iter().any(|symbol| action.symbols.iter().any(|candidate| candidate == symbol))
-                || (!query_terms.is_empty() && query_terms.iter().any(|term| {
-                    action
-                        .summary
-                        .to_ascii_lowercase()
-                        .split_whitespace()
-                        .any(|word| word.contains(term))
-                }))
+                action
+                    .files
+                    .iter()
+                    .any(|candidate| candidate == file || candidate.starts_with(file))
+            }) || symbols
+                .iter()
+                .any(|symbol| action.symbols.iter().any(|candidate| candidate == symbol))
+                || (!query_terms.is_empty()
+                    && query_terms.iter().any(|term| {
+                        action
+                            .summary
+                            .to_ascii_lowercase()
+                            .split_whitespace()
+                            .any(|word| word.contains(term))
+                    }))
         })
         .map(|action| action.id.clone())
         .collect::<HashSet<_>>();
 
     let ranking_actions = actions.clone();
     actions.sort_by(|left, right| {
-        score(right, file_path, symbols, &query_terms, &anchor_ids, &ranking_actions)
-            .total_cmp(&score(left, file_path, symbols, &query_terms, &anchor_ids, &ranking_actions))
-            .then_with(|| right.timestamp.cmp(&left.timestamp))
-            .then_with(|| right.id.cmp(&left.id))
+        score(
+            right,
+            file_path,
+            symbols,
+            &query_terms,
+            &anchor_ids,
+            &ranking_actions,
+        )
+        .total_cmp(&score(
+            left,
+            file_path,
+            symbols,
+            &query_terms,
+            &anchor_ids,
+            &ranking_actions,
+        ))
+        .then_with(|| right.timestamp.cmp(&left.timestamp))
+        .then_with(|| right.id.cmp(&left.id))
     });
     actions
 }
@@ -202,7 +236,11 @@ fn score(
     let summary = action.summary.to_ascii_lowercase();
     score += query_terms
         .iter()
-        .filter(|term| summary.split_whitespace().any(|word| word.contains(term.as_str())))
+        .filter(|term| {
+            summary
+                .split_whitespace()
+                .any(|word| word.contains(term.as_str()))
+        })
         .count() as f64
         * 0.15;
     score += match action.action_type.as_str() {
@@ -237,8 +275,7 @@ fn graph_proximity(
             && (candidate.parent_action_id.as_ref() == Some(&action.id)
                 || candidate.supersedes.as_ref() == Some(&action.id)
                 || candidate.relations.iter().any(|relation| {
-                    relation.target_id == action.id
-                        && is_causal_relation(&relation.relation_type)
+                    relation.target_id == action.id && is_causal_relation(&relation.relation_type)
                 }))
     }) {
         return 0.2;

@@ -11,8 +11,12 @@ pub fn format_compact_digest(actions: &[KnoxAction]) -> String {
 pub fn format_compact_digest_with_reason(actions: &[KnoxAction], reason: Option<&str>) -> String {
     if actions.is_empty() {
         return match reason {
-            Some("no_records") => "No actions recorded in Knox yet (reason: no_records).".to_string(),
-            Some("out_of_scope") => "Target is out of project scope (reason: out_of_scope).".to_string(),
+            Some("no_records") => {
+                "No actions recorded in Knox yet (reason: no_records).".to_string()
+            }
+            Some("out_of_scope") => {
+                "Target is out of project scope (reason: out_of_scope).".to_string()
+            }
             Some("no_match") | None => "No matching Knox context (reason: no_match).".to_string(),
             Some(other) => format!("No matching Knox context (reason: {other})."),
         };
@@ -63,7 +67,9 @@ pub fn format_markdown_digest_with_reason(
             Some("no_match") | None => format!(
                 "### {title}\n*No matching actions recorded in Knox (reason: no_match). Consider broadening your search or scope.*"
             ),
-            Some(other) => format!("### {title}\n*No matching actions recorded in Knox (reason: {other}).*"),
+            Some(other) => {
+                format!("### {title}\n*No matching actions recorded in Knox (reason: {other}).*")
+            }
         };
     }
 
@@ -303,7 +309,10 @@ fn format_grouped_digest(title: &str, actions: &[KnoxAction]) -> String {
             } else {
                 String::new()
             };
-            out.push_str(&format!("- **[{}]** {}{}{}\n", w.id, w.summary, files, delta_tag));
+            out.push_str(&format!(
+                "- **[{}]** {}{}{}\n",
+                w.id, w.summary, files, delta_tag
+            ));
         }
         out.push('\n');
     }
@@ -312,7 +321,10 @@ fn format_grouped_digest(title: &str, actions: &[KnoxAction]) -> String {
     let mut related_items = Vec::new();
     for a in actions {
         for rel in &a.relations {
-            related_items.push(format!("- [{}] {} [{}]", a.id, rel.relation_type, rel.target_id));
+            related_items.push(format!(
+                "- [{}] {} [{}]",
+                a.id, rel.relation_type, rel.target_id
+            ));
         }
         if let Some(ref parent) = a.parent_action_id {
             related_items.push(format!("- [{}] caused_by [{parent}]", a.id));
@@ -351,9 +363,13 @@ pub fn format_lineage_markdown_with_reason(
 ) -> String {
     if chain.is_empty() {
         if let Some(r) = reason {
-            return format!("### Causal Lineage for `{target_label}`\n*No causal parent chain found (reason: {r}).*");
+            return format!(
+                "### Causal Lineage for `{target_label}`\n*No causal parent chain found (reason: {r}).*"
+            );
         } else {
-            return format!("### Causal Lineage for `{target_label}`\n*No causal parent chain found.*");
+            return format!(
+                "### Causal Lineage for `{target_label}`\n*No causal parent chain found.*"
+            );
         }
     }
 
@@ -397,9 +413,13 @@ pub fn format_impact_markdown_with_reason(
 ) -> String {
     if descendants.is_empty() {
         if let Some(r) = reason {
-            return format!("### Downstream Impact for `{target_label}`\n*No downstream dependent actions found (reason: {r}).*");
+            return format!(
+                "### Downstream Impact for `{target_label}`\n*No downstream dependent actions found (reason: {r}).*"
+            );
         } else {
-            return format!("### Downstream Impact for `{target_label}`\n*No downstream dependent actions found.*");
+            return format!(
+                "### Downstream Impact for `{target_label}`\n*No downstream dependent actions found.*"
+            );
         }
     }
 
@@ -412,7 +432,11 @@ pub fn format_impact_markdown_with_reason(
     let file_count = file_set.len();
     let action_count = descendants.len();
     let file_noun = if file_count == 1 { "file" } else { "files" };
-    let action_noun = if action_count == 1 { "action" } else { "actions" };
+    let action_noun = if action_count == 1 {
+        "action"
+    } else {
+        "actions"
+    };
 
     let mut out = String::with_capacity(1024);
     out.push_str(&format!(
@@ -461,10 +485,8 @@ pub fn format_impact_markdown_with_reason(
             out.push('\n');
         }
 
-        let no_file_acts: Vec<&KnoxAction> = descendants
-            .iter()
-            .filter(|a| a.files.is_empty())
-            .collect();
+        let no_file_acts: Vec<&KnoxAction> =
+            descendants.iter().filter(|a| a.files.is_empty()).collect();
         if !no_file_acts.is_empty() {
             out.push_str("#### (other downstream actions)\n");
             for act in no_file_acts {

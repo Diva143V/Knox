@@ -9,7 +9,7 @@ use crate::storage::db::KnoxDb;
 
 pub fn handle_record(db: &KnoxDb, params: Value) -> KnoxResult<Value> {
     let result = crate::commands::record::cmd_record_from_value(db, params)?;
-    Ok(serde_json::to_value(result).map_err(crate::core::error::KnoxError::Json)?)
+    serde_json::to_value(result).map_err(crate::core::error::KnoxError::Json)
 }
 
 #[cfg(test)]
@@ -19,7 +19,10 @@ mod tests {
     use serde_json::json;
 
     fn record(db: &KnoxDb, entries: Value) -> KnoxResult<Value> {
-        handle_record(db, json!({ "actor": "gemini", "project": "demo", "entries": entries }))
+        handle_record(
+            db,
+            json!({ "actor": "gemini", "project": "demo", "entries": entries }),
+        )
     }
 
     #[test]
@@ -146,10 +149,7 @@ mod tests {
     fn oversize_and_invalid_refs_are_errors() {
         let db = KnoxDb::open_memory().unwrap();
         assert!(matches!(
-            record(
-                &db,
-                json!([{"kind": "plan", "summary": "x".repeat(301)}])
-            ),
+            record(&db, json!([{"kind": "plan", "summary": "x".repeat(301)}])),
             Err(KnoxError::OversizeInput(_))
         ));
         assert!(matches!(

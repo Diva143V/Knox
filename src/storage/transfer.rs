@@ -11,10 +11,7 @@ use crate::core::error::{KnoxError, KnoxResult};
 use crate::core::ids::ActionId;
 use crate::core::types::KnoxAction;
 
-pub fn list_projects_for_export(
-    db: &KnoxDb,
-    project_id: Option<&str>,
-) -> KnoxResult<Vec<Value>> {
+pub fn list_projects_for_export(db: &KnoxDb, project_id: Option<&str>) -> KnoxResult<Vec<Value>> {
     let conn = db.conn();
     let mut stmt = conn.prepare(
         "SELECT id, name, path, created_at FROM projects
@@ -34,10 +31,7 @@ pub fn list_projects_for_export(
     .map_err(Into::into)
 }
 
-pub fn list_sessions_for_export(
-    db: &KnoxDb,
-    project_id: Option<&str>,
-) -> KnoxResult<Vec<Value>> {
+pub fn list_sessions_for_export(db: &KnoxDb, project_id: Option<&str>) -> KnoxResult<Vec<Value>> {
     let conn = db.conn();
     let mut stmt = conn.prepare(
         "SELECT id, actor, project_id, started_at, ended_at, is_open FROM sessions
@@ -119,14 +113,7 @@ pub fn import_jsonl_record_conn(
                 "INSERT OR IGNORE INTO sessions
                      (id, actor, project_id, started_at, ended_at, is_open)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                params![
-                    id,
-                    actor,
-                    project_id,
-                    started_at,
-                    ended_at,
-                    is_open as i32
-                ],
+                params![id, actor, project_id, started_at, ended_at, is_open as i32],
             )?;
             inserted_session = changes > 0;
         }
@@ -164,8 +151,8 @@ fn required_str<'a>(record: &'a Value, key: &str) -> KnoxResult<&'a str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::storage::nodes::insert_project;
     use crate::core::types::Project;
+    use crate::storage::nodes::insert_project;
     use chrono::Utc;
 
     #[test]

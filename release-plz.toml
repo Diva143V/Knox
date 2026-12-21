@@ -1,0 +1,17 @@
+[workspace]
+pr_labels = ["release"]
+semver_check = true
+changelog_update = true
+git_release_enable = true
+
+[[package]]
+name = "knox"
+publish = false
+
+[[package]]
+name = "knox-desktop"
+publish = false
+
+[[package]]
+name = "knox-gateway"
+publish = false

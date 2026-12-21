@@ -1,6 +1,6 @@
 //! IPC command handlers for Knox runtime configuration.
 
-use knox::commands::{apply_config_update, UpdateConfigParams};
+use knox::commands::{UpdateConfigParams, apply_config_update};
 use tauri::State;
 
 use crate::AppState;
@@ -84,7 +84,10 @@ mod tests {
         assert_eq!(cfg.session_timeout.as_secs(), 3600);
         assert!(cfg.global_mode);
         assert_eq!(cfg.model_profile, "local");
-        assert_eq!(cfg.model_endpoint.as_deref(), Some("http://localhost:11434"));
+        assert_eq!(
+            cfg.model_endpoint.as_deref(),
+            Some("http://localhost:11434")
+        );
         assert!(cfg.stray_db_prompted);
     }
 }

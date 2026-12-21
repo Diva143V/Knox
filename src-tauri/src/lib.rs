@@ -24,10 +24,10 @@ fn write_fatal_error(msg: &str) {
     eprintln!("{msg}");
     let temp_log = std::env::temp_dir().join("knox-desktop-error.log");
     let _ = std::fs::write(&temp_log, msg);
-    if let Ok(cwd) = std::env::current_dir() {
-        if cwd != std::env::temp_dir() {
-            let _ = std::fs::write(cwd.join("knox-desktop-error.log"), msg);
-        }
+    if let Ok(cwd) = std::env::current_dir()
+        && cwd != std::env::temp_dir()
+    {
+        let _ = std::fs::write(cwd.join("knox-desktop-error.log"), msg);
     }
 }
 
@@ -224,6 +224,7 @@ pub fn run() {
             commands::thoughts::record_quick_thought,
             commands::thoughts::resolve_doubt,
             commands::doctor::run_doctor,
+            commands::ledger::get_token_ledger_summary,
         ])
         .setup(setup_tray)
         .on_window_event(handle_window_event);

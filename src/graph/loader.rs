@@ -139,9 +139,10 @@ fn build_graph_from_actions(db: &KnoxDb, actions: Vec<KnoxAction>) -> KnoxResult
 
     for edge in edges {
         let target_action_id = ActionId::from(edge.to_id);
-        if let (Some(&cause_idx), Some(&effect_idx)) =
-            (node_map.get(&target_action_id), node_map.get(&edge.from_action_id))
-        {
+        if let (Some(&cause_idx), Some(&effect_idx)) = (
+            node_map.get(&target_action_id),
+            node_map.get(&edge.from_action_id),
+        ) {
             let knox_edge = KnoxEdge {
                 edge_type: edge.edge_type,
                 timestamp: edge.created_at,
@@ -248,7 +249,12 @@ mod tests {
         let db = KnoxDb::open_memory().unwrap();
 
         let plan = create_action("human", "plan", "Design API architecture", None);
-        let write = create_action("gemini", "write", "Implement endpoints", Some(plan.id.clone()));
+        let write = create_action(
+            "gemini",
+            "write",
+            "Implement endpoints",
+            Some(plan.id.clone()),
+        );
         let note = create_action("human", "read", "Associative research note", None);
         let conflict = create_action("cursor", "decide", "Conflicting design proposal", None);
 
@@ -288,18 +294,42 @@ mod tests {
         )
         .unwrap();
 
-        let desc_subgraph = load_subgraph_directional(&db, std::slice::from_ref(&plan.id), 3, SubgraphDirection::Descendants).unwrap();
+        let desc_subgraph = load_subgraph_directional(
+            &db,
+            std::slice::from_ref(&plan.id),
+            3,
+            SubgraphDirection::Descendants,
+        )
+        .unwrap();
         assert_eq!(desc_subgraph.node_count(), 2);
         let desc_map = build_node_index(&desc_subgraph);
         assert!(desc_map.contains_key(&plan.id));
         assert!(desc_map.contains_key(&write.id));
-        assert!(!desc_map.contains_key(&note.id), "relates_to must NOT be expanded in descendant CTE");
-        assert!(!desc_map.contains_key(&conflict.id), "contradicts must NOT be expanded in descendant CTE");
+        assert!(
+            !desc_map.contains_key(&note.id),
+            "relates_to must NOT be expanded in descendant CTE"
+        );
+        assert!(
+            !desc_map.contains_key(&conflict.id),
+            "contradicts must NOT be expanded in descendant CTE"
+        );
 
-        let anc_subgraph = load_subgraph_directional(&db, std::slice::from_ref(&write.id), 3, SubgraphDirection::Ancestors).unwrap();
+        let anc_subgraph = load_subgraph_directional(
+            &db,
+            std::slice::from_ref(&write.id),
+            3,
+            SubgraphDirection::Ancestors,
+        )
+        .unwrap();
         assert_eq!(anc_subgraph.node_count(), 2);
 
-        let both_subgraph = load_subgraph_directional(&db, std::slice::from_ref(&plan.id), 3, SubgraphDirection::Both).unwrap();
+        let both_subgraph = load_subgraph_directional(
+            &db,
+            std::slice::from_ref(&plan.id),
+            3,
+            SubgraphDirection::Both,
+        )
+        .unwrap();
         assert_eq!(both_subgraph.node_count(), 2);
     }
 }

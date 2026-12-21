@@ -67,7 +67,7 @@ pub fn cmd_export<W: Write>(
     }
 
     let action_ids = list_action_ids_for_export(db, project_id.as_deref())?;
-    let actions = get_actions_by_ids(&db, &action_ids)?;
+    let actions = get_actions_by_ids(db, &action_ids)?;
 
     for action in &actions {
         writeln!(
@@ -96,8 +96,9 @@ pub fn cmd_import<R: Read>(db: &KnoxDb, mut reader: R) -> KnoxResult<TransferRep
             if trimmed.is_empty() {
                 continue;
             }
-            let record: Value = serde_json::from_str(trimmed)
-                .map_err(|e| KnoxError::InvalidInput(format!("invalid JSONL record at import: {e}")))?;
+            let record: Value = serde_json::from_str(trimmed).map_err(|e| {
+                KnoxError::InvalidInput(format!("invalid JSONL record at import: {e}"))
+            })?;
 
             let (proj, sess, act) = import_jsonl_record_conn(conn, &record, &mut seen_actions)?;
             if proj {

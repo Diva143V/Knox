@@ -40,7 +40,9 @@ pub fn cmd_handoff(db: &KnoxDb, input: HandoffParams) -> KnoxResult<HandoffResul
     let start_instant = std::time::Instant::now();
     let session_id = input.session_id.trim();
     if session_id.is_empty() {
-        return Err(KnoxError::InvalidInput("Session ID must not be empty".to_string()));
+        return Err(KnoxError::InvalidInput(
+            "Session ID must not be empty".to_string(),
+        ));
     }
 
     let id = SessionId::from(session_id);
@@ -121,9 +123,11 @@ mod tests {
         )
         .unwrap();
         assert_eq!(result.status, "closed");
-        assert!(!crate::storage::sessions::get_session(&db, &session.id)
-            .unwrap()
-            .unwrap()
-            .is_open);
+        assert!(
+            !crate::storage::sessions::get_session(&db, &session.id)
+                .unwrap()
+                .unwrap()
+                .is_open
+        );
     }
 }

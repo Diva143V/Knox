@@ -36,7 +36,11 @@ impl MockModelBackend {
 
 impl EmbeddingModel for MockModelBackend {
     fn embed(&self, text: &str) -> KnoxResult<Vec<f32>> {
-        let dim = if self.dimension == 0 { MOCK_DIMENSION } else { self.dimension };
+        let dim = if self.dimension == 0 {
+            MOCK_DIMENSION
+        } else {
+            self.dimension
+        };
         let mut vector = vec![0.0f32; dim];
 
         let tokens: Vec<&str> = text
@@ -72,7 +76,11 @@ impl EmbeddingModel for MockModelBackend {
     }
 
     fn dimension(&self) -> usize {
-        if self.dimension == 0 { MOCK_DIMENSION } else { self.dimension }
+        if self.dimension == 0 {
+            MOCK_DIMENSION
+        } else {
+            self.dimension
+        }
     }
 
     fn model_name(&self) -> &str {
@@ -93,7 +101,11 @@ impl RerankModel for MockModelBackend {
             .iter()
             .map(|action| {
                 let mut act_tokens = HashSet::new();
-                for t in action.summary.to_ascii_lowercase().split(|c: char| !c.is_alphanumeric()) {
+                for t in action
+                    .summary
+                    .to_ascii_lowercase()
+                    .split(|c: char| !c.is_alphanumeric())
+                {
                     if t.len() > 2 {
                         act_tokens.insert(t.to_string());
                     }
@@ -161,7 +173,10 @@ impl AnsweringModel for MockModelBackend {
         let mut citations = Vec::new();
         let mut answer_lines = Vec::new();
 
-        answer_lines.push(format!("Based on Knox project memory for query \"{}\":\n", request.question));
+        answer_lines.push(format!(
+            "Based on Knox project memory for query \"{}\":\n",
+            request.question
+        ));
 
         for action in context.iter().take(5) {
             let file_hint = action.files.first().cloned();
@@ -210,7 +225,10 @@ impl ExtractionModel for MockModelBackend {
             }
 
             let lower = trimmed.to_ascii_lowercase();
-            if lower.contains("decided to") || lower.contains("decision:") || lower.contains("chosen to") {
+            if lower.contains("decided to")
+                || lower.contains("decision:")
+                || lower.contains("chosen to")
+            {
                 proposals.push(ExtractedActionProposal {
                     action_type: "decide".to_string(),
                     summary: trimmed.to_string(),
@@ -219,7 +237,10 @@ impl ExtractionModel for MockModelBackend {
                     symbols: Vec::new(),
                     confidence: 0.9,
                 });
-            } else if lower.contains("implemented") || lower.contains("created file") || lower.contains("modified") {
+            } else if lower.contains("implemented")
+                || lower.contains("created file")
+                || lower.contains("modified")
+            {
                 proposals.push(ExtractedActionProposal {
                     action_type: "write".to_string(),
                     summary: trimmed.to_string(),
@@ -248,7 +269,15 @@ impl ContradictionModel for MockModelBackend {
         let prop_lower = proposed_change.to_ascii_lowercase();
         let est_lower = established_action.summary.to_ascii_lowercase();
 
-        let negation_words = ["not", "instead", "deprecate", "replace", "revert", "abandon", "remove"];
+        let negation_words = [
+            "not",
+            "instead",
+            "deprecate",
+            "replace",
+            "revert",
+            "abandon",
+            "remove",
+        ];
         let has_negation = negation_words.iter().any(|w| prop_lower.contains(w));
 
         let est_words: Vec<&str> = est_lower
@@ -282,4 +311,3 @@ impl ContradictionModel for MockModelBackend {
         &self.model_name
     }
 }
-

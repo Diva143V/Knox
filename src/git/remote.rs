@@ -132,27 +132,60 @@ mod tests {
         let expected = "github.com/owner/repo";
 
         // SSH SCP-like
-        assert_eq!(normalize_remote_url("git@github.com:owner/repo.git"), Some(expected.to_string()));
-        assert_eq!(normalize_remote_url("git@github.com:owner/repo"), Some(expected.to_string()));
+        assert_eq!(
+            normalize_remote_url("git@github.com:owner/repo.git"),
+            Some(expected.to_string())
+        );
+        assert_eq!(
+            normalize_remote_url("git@github.com:owner/repo"),
+            Some(expected.to_string())
+        );
 
         // HTTPS
-        assert_eq!(normalize_remote_url("https://github.com/owner/repo.git"), Some(expected.to_string()));
-        assert_eq!(normalize_remote_url("https://github.com/owner/repo/"), Some(expected.to_string()));
-        assert_eq!(normalize_remote_url("https://github.com/owner/repo"), Some(expected.to_string()));
+        assert_eq!(
+            normalize_remote_url("https://github.com/owner/repo.git"),
+            Some(expected.to_string())
+        );
+        assert_eq!(
+            normalize_remote_url("https://github.com/owner/repo/"),
+            Some(expected.to_string())
+        );
+        assert_eq!(
+            normalize_remote_url("https://github.com/owner/repo"),
+            Some(expected.to_string())
+        );
 
         // HTTP
-        assert_eq!(normalize_remote_url("http://github.com/owner/repo.git"), Some(expected.to_string()));
+        assert_eq!(
+            normalize_remote_url("http://github.com/owner/repo.git"),
+            Some(expected.to_string())
+        );
 
         // SSH with protocol and port
-        assert_eq!(normalize_remote_url("ssh://git@github.com/owner/repo.git"), Some(expected.to_string()));
-        assert_eq!(normalize_remote_url("ssh://git@github.com:22/owner/repo.git"), Some(expected.to_string()));
+        assert_eq!(
+            normalize_remote_url("ssh://git@github.com/owner/repo.git"),
+            Some(expected.to_string())
+        );
+        assert_eq!(
+            normalize_remote_url("ssh://git@github.com:22/owner/repo.git"),
+            Some(expected.to_string())
+        );
 
         // Git protocol
-        assert_eq!(normalize_remote_url("git://github.com/owner/repo.git"), Some(expected.to_string()));
+        assert_eq!(
+            normalize_remote_url("git://github.com/owner/repo.git"),
+            Some(expected.to_string())
+        );
 
         // Case insensitivity
-        assert_eq!(normalize_remote_url("HTTPS://GitHub.COM/Owner/Repo.git"), Some(expected.to_string()));
-        assert_eq!(normalize_remote_url("git@GITHUB.COM:Owner/Repo.git"), Some(expected.to_string()));
+        assert_eq!(
+            normalize_remote_url("HTTPS://GitHub.COM/Owner/Repo.git"),
+            Some(expected.to_string())
+        );
+        assert_eq!(
+            normalize_remote_url("git@GITHUB.COM:Owner/Repo.git"),
+            Some(expected.to_string())
+        );
 
         // Nested GitLab group
         assert_eq!(

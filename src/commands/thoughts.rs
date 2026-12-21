@@ -75,9 +75,7 @@ pub fn cmd_record_quick_thought(
             match resolved {
                 Some(id) => Some(ProjectId::from(id)),
                 None => {
-                    return Err(KnoxError::InvalidInput(format!(
-                        "Project not found: '{p}'"
-                    )));
+                    return Err(KnoxError::InvalidInput(format!("Project not found: '{p}'")));
                 }
             }
         }
@@ -191,13 +189,7 @@ mod tests {
         assert_eq!(action.action_type, "doubt");
         assert_eq!(action.is_resolved, Some(false));
 
-        cmd_resolve_doubt(
-            &db,
-            &id,
-            "WAL mode handles concurrent readers.",
-            None,
-        )
-        .unwrap();
+        cmd_resolve_doubt(&db, &id, "WAL mode handles concurrent readers.", None).unwrap();
 
         let action = get_action(&db, &ActionId::from(id)).unwrap().unwrap();
         assert_eq!(action.is_resolved, Some(true));

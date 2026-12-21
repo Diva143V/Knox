@@ -36,7 +36,15 @@ fn test_overlap_calibration_justifies_threshold_0_6() {
     for row in &report.rows {
         eprintln!(
             "|   {:.2}    | {:>2} | {:>2} | {:>2} | {:>2} |   {:.3}   |  {:.3} |   {:.3}  | {} |",
-            row.threshold, row.tp, row.fp, row.fn_count, row.tn, row.precision, row.recall, row.f1, row.assessment
+            row.threshold,
+            row.tp,
+            row.fp,
+            row.fn_count,
+            row.tn,
+            row.precision,
+            row.recall,
+            row.f1,
+            row.assessment
         );
     }
     eprintln!("============================================================\n");

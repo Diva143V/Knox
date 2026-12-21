@@ -2204,6 +2204,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "knox-gateway"
+version = "2.1.0"
+dependencies = [
+ "knox",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

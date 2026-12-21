@@ -132,7 +132,8 @@ fn test_c1_empty_reasons_on_read_tools() {
     assert_eq!(trace_out.reason.as_deref(), Some("out_of_scope"));
 
     // 3b: no_match on nonexistent file (since db has actions)
-    let trace_no_match = cmd_trace_from_value(&db, json!({ "file_path": "src/unknown.rs" })).unwrap();
+    let trace_no_match =
+        cmd_trace_from_value(&db, json!({ "file_path": "src/unknown.rs" })).unwrap();
     assert_eq!(trace_no_match.reason.as_deref(), Some("no_match"));
 
     // 4. knox_begin empty reasons
@@ -185,7 +186,8 @@ fn test_c1_empty_reasons_on_read_tools() {
 
     // 6. knox_handoff empty reasons
     let sess = start_session(&db, "gemini", Some("demo")).unwrap();
-    let handoff_res = cmd_handoff_from_value(&db, json!({ "session_id": sess.id.to_string() })).unwrap();
+    let handoff_res =
+        cmd_handoff_from_value(&db, json!({ "session_id": sess.id.to_string() })).unwrap();
     assert_eq!(handoff_res.reason.as_deref(), Some("no_records"));
 }
 
@@ -217,7 +219,16 @@ fn test_c2_telemetry_query_log_privacy_and_recording() {
     assert_eq!(columns, expected_columns);
 
     // Verify privacy: assert NO leaked column names exist
-    let prohibited_columns = ["query", "pattern", "search", "keyword", "file_path", "path", "text", "prompt"];
+    let prohibited_columns = [
+        "query",
+        "pattern",
+        "search",
+        "keyword",
+        "file_path",
+        "path",
+        "text",
+        "prompt",
+    ];
     for col in &columns {
         for forbidden in &prohibited_columns {
             assert_ne!(
@@ -399,7 +410,12 @@ fn test_c5_project_name_vs_uuid_resolution() {
     db.with_tx(|conn| {
         conn.execute(
             "INSERT INTO projects (id, name, path, created_at) VALUES (?1, ?2, ?3, ?4)",
-            rusqlite::params![project_uuid, project_name, project_path, Utc::now().to_rfc3339()],
+            rusqlite::params![
+                project_uuid,
+                project_name,
+                project_path,
+                Utc::now().to_rfc3339()
+            ],
         )?;
         Ok(())
     })
@@ -469,5 +485,3 @@ fn test_c5_project_name_vs_uuid_resolution() {
     let doc_report = cmd_doctor(&db, Some(project_name)).unwrap();
     assert!(doc_report.bound_models.contains(&"copilot".to_string()));
 }
-
-

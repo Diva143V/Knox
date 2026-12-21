@@ -60,8 +60,11 @@ mod tests {
         };
         insert_project(&db, &project).unwrap();
 
-        for (actor, project_id) in [("alice", Some("proj_a")), ("bob", Some("other")), ("alice", None)]
-        {
+        for (actor, project_id) in [
+            ("alice", Some("proj_a")),
+            ("bob", Some("other")),
+            ("alice", None),
+        ] {
             let action = KnoxAction {
                 id: ActionId::new(),
                 actor: actor.to_string(),

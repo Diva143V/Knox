@@ -11,13 +11,11 @@ use serde_json::Value;
 use crate::core::budget::{
     DEFAULT_CONTEXT_BUDGET, MAX_CONTEXT_BUDGET, estimate_tokens, truncate_to_budget,
 };
-use crate::core::ids::SessionId;
 use crate::core::error::KnoxResult;
+use crate::core::format::{format_compact_digest_with_reason, format_markdown_digest_with_reason};
+use crate::core::ids::SessionId;
 use crate::core::types::QueryFilter;
 use crate::ingest::summary::normalize_query_file_path;
-use crate::core::format::{
-    format_compact_digest_with_reason, format_markdown_digest_with_reason,
-};
 use crate::models::router::ModelRouter;
 use crate::retrieval::pack::pack_actions;
 use crate::retrieval::rank::rank_actions_hybrid;
@@ -155,8 +153,13 @@ pub fn cmd_context(db: &KnoxDb, input: ContextParams) -> KnoxResult<ContextResul
     let project = if let Some(ref p) = input.project {
         p.clone()
     } else if let Some(ref s_id) = input.session_id {
-        if let Ok(Some(s)) = crate::storage::sessions::get_session(db, &crate::core::ids::SessionId::from(s_id.as_str())) {
-            s.project_id.map(|pid| pid.0).unwrap_or_else(|| ".".to_string())
+        if let Ok(Some(s)) = crate::storage::sessions::get_session(
+            db,
+            &crate::core::ids::SessionId::from(s_id.as_str()),
+        ) {
+            s.project_id
+                .map(|pid| pid.0)
+                .unwrap_or_else(|| ".".to_string())
         } else if let Ok(Some(p)) = crate::git::resolve_project_identifier(db, ".") {
             p
         } else {
@@ -225,14 +228,22 @@ pub fn cmd_context(db: &KnoxDb, input: ContextParams) -> KnoxResult<ContextResul
     let (packed_results, packed_truncated) = pack_actions(&result.results, budget);
 
     let title = match view_mode {
-        "file" => format!("Context for `{}`", resolved_file_path.as_deref().unwrap_or("")),
+        "file" => format!(
+            "Context for `{}`",
+            resolved_file_path.as_deref().unwrap_or("")
+        ),
         "symbol" => format!("Symbol Context for `{}`", ranking_symbols.join(", ")),
-        "query" => format!("Query Context for `{}`", ranking_query.as_deref().unwrap_or("")),
-        _ => if let Some(ref fp) = resolved_file_path {
-            format!("Context for `{fp}`")
-        } else {
-            "Active Knox Context".to_string()
-        },
+        "query" => format!(
+            "Query Context for `{}`",
+            ranking_query.as_deref().unwrap_or("")
+        ),
+        _ => {
+            if let Some(ref fp) = resolved_file_path {
+                format!("Context for `{fp}`")
+            } else {
+                "Active Knox Context".to_string()
+            }
+        }
     };
     let compact = format_compact_digest_with_reason(&packed_results, result.reason.as_deref());
 
@@ -284,9 +295,9 @@ pub fn cmd_context(db: &KnoxDb, input: ContextParams) -> KnoxResult<ContextResul
     let (md, budget_used, truncated) = truncate_to_budget(&rendered, budget);
     let truncated = truncated || packed_truncated;
     let next_cursor = if packed_truncated && !packed_results.is_empty() {
-        packed_results
-            .last()
-            .map(|a| crate::storage::queries::encode_cursor(a.timestamp.timestamp_millis(), a.id.as_str()))
+        packed_results.last().map(|a| {
+            crate::storage::queries::encode_cursor(a.timestamp.timestamp_millis(), a.id.as_str())
+        })
     } else {
         result.next.clone()
     };
@@ -428,8 +439,7 @@ mod tests {
         };
         crate::storage::nodes::insert_action(&db, &action).unwrap();
 
-        let result =
-            cmd_context_compact_from_value(&db, json!({ "project": "demo" })).unwrap();
+        let result = cmd_context_compact_from_value(&db, json!({ "project": "demo" })).unwrap();
         assert_eq!(result.budget, DEFAULT_CONTEXT_BUDGET);
         assert!(!result.markdown.as_deref().unwrap().contains("###"));
         assert!(!result.truncated);
@@ -446,13 +456,17 @@ mod tests {
     #[test]
     fn json_context_falls_back_to_bounded_output() {
         let db = KnoxDb::open_memory().unwrap();
-        crate::storage::nodes::insert_project(&db, &crate::core::types::Project {
-            id: crate::core::ids::ProjectId("demo".to_string()),
-            name: "demo".to_string(),
-            path: "demo".to_string(),
-            remote: None,
-            created_at: Utc::now(),
-        }).unwrap();
+        crate::storage::nodes::insert_project(
+            &db,
+            &crate::core::types::Project {
+                id: crate::core::ids::ProjectId("demo".to_string()),
+                name: "demo".to_string(),
+                path: "demo".to_string(),
+                remote: None,
+                created_at: Utc::now(),
+            },
+        )
+        .unwrap();
         for index in 0..10 {
             let action = KnoxAction {
                 id: ActionId::new(),

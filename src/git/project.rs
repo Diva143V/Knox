@@ -16,11 +16,7 @@ pub fn remote_hint_for_identifier(identifier: &str) -> Option<String> {
         .trim_end_matches(['\\', '/']);
     normalize_remote_url(clean_path).or_else(|| {
         let p = Path::new(clean_path);
-        if p.exists() {
-            detect_remote(p)
-        } else {
-            None
-        }
+        if p.exists() { detect_remote(p) } else { None }
     })
 }
 

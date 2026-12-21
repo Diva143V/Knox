@@ -19,6 +19,8 @@ import { APP_VERSION } from "@/lib/navigation";
 import { cn } from "@/lib/cn";
 import { folderNameFromPath, pathsEqual } from "@/lib/projectScope";
 import { ThemeSwitcher } from "@/components/ui/ThemeSwitcher";
+import { ActivityMeter } from "@/components/layout/ActivityMeter";
+import { invoke } from "@tauri-apps/api/core";
 
 const isTauri =
   typeof window !== "undefined" &&
@@ -37,7 +39,40 @@ export const CustomTitlebar: React.FC = () => {
   } = useKnoxStore();
   const [isMaximized, setIsMaximized] = useState(false);
   const [dropdownOpen, setDropdownOpen] = useState(false);
+  const [ledgerStats, setLedgerStats] = useState({
+    measuredOverheadTokens: 0,
+    avoidedFileTokensEst: 0,
+    mcpActive: false,
+  });
   const dropdownRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!isTauri) return;
+    let cancelled = false;
+    invoke<{
+      total_calls: number;
+      total_schema_tax: number;
+      total_write_tokens: number;
+      total_read_tokens: number;
+      total_avoided_file_tokens_est: number;
+    }>("get_token_ledger_summary", { profile: null })
+      .then((s) => {
+        if (!cancelled) {
+          setLedgerStats({
+            measuredOverheadTokens:
+              (s.total_schema_tax ?? 0) +
+              (s.total_write_tokens ?? 0) +
+              (s.total_read_tokens ?? 0),
+            avoidedFileTokensEst: s.total_avoided_file_tokens_est ?? 0,
+            mcpActive: (s.total_calls ?? 0) > 0,
+          });
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [status?.total_actions]);
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -283,6 +318,13 @@ export const CustomTitlebar: React.FC = () => {
             {status.total_actions} actions
           </span>
         )}
+        <div className="hidden xl:flex shrink-0">
+          <ActivityMeter
+            mcpActive={ledgerStats.mcpActive}
+            measuredOverheadTokens={ledgerStats.measuredOverheadTokens}
+            avoidedFileTokensEst={ledgerStats.avoidedFileTokensEst}
+          />
+        </div>
       </div>
 
       {/* Center: Command palette trigger */}

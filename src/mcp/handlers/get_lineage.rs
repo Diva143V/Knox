@@ -10,5 +10,5 @@ pub fn handle_get_lineage(db: &KnoxDb, params: Value) -> KnoxResult<Value> {
     let input: GetLineageParams = serde_json::from_value(params)
         .map_err(|e| KnoxError::InvalidInput(format!("Invalid get_lineage params: {e}")))?;
     let result = cmd_get_lineage(db, input)?;
-    Ok(serde_json::to_value(result).map_err(KnoxError::Json)?)
+    serde_json::to_value(result).map_err(KnoxError::Json)
 }

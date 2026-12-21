@@ -16,6 +16,7 @@ export type ViewTab =
   | "dashboard"
   | "graph"
   | "query"
+  | "agent"
   | "stats"
   | "ingest"
   | "scanner"
@@ -26,6 +27,7 @@ export const VALID_TABS: readonly ViewTab[] = [
   "dashboard",
   "graph",
   "query",
+  "agent",
   "stats",
   "ingest",
   "scanner",

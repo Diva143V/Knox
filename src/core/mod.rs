@@ -6,7 +6,10 @@ pub mod error;
 pub mod format;
 pub mod guardrails;
 pub mod ids;
+pub mod ledger;
+pub mod profile;
 pub mod remote;
+pub mod telemetry;
 pub mod tools_catalog;
 pub mod types;
 

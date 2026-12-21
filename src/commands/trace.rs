@@ -247,9 +247,8 @@ pub fn cmd_trace(db: &KnoxDb, input: TraceParams) -> KnoxResult<TraceResult> {
 /// Renders a lineage handler result as budgeted Markdown and records telemetry.
 /// JSON adapter used by CLI and MCP transport boundaries.
 pub fn cmd_trace_from_value(db: &KnoxDb, params: Value) -> KnoxResult<TraceResult> {
-    let input: TraceParams = serde_json::from_value(params).map_err(|e| {
-        KnoxError::InvalidInput(format!("trace params must be an object: {e}"))
-    })?;
+    let input: TraceParams = serde_json::from_value(params)
+        .map_err(|e| KnoxError::InvalidInput(format!("trace params must be an object: {e}")))?;
     cmd_trace(db, input)
 }
 
@@ -260,10 +259,7 @@ fn render_trace_budget(
     project: Option<String>,
     start_instant: std::time::Instant,
 ) -> KnoxResult<TraceResult> {
-    let markdown = result
-        .get("markdown")
-        .and_then(Value::as_str)
-        .unwrap_or("");
+    let markdown = result.get("markdown").and_then(Value::as_str).unwrap_or("");
     let (md, budget_used, truncated) = truncate_to_budget(markdown, budget);
     let reason = result.get("reason").and_then(Value::as_str);
 
@@ -283,7 +279,10 @@ fn render_trace_budget(
     );
 
     let budget_truncated = truncated;
-    let component_truncated = result.get("truncated").and_then(Value::as_bool).unwrap_or(false);
+    let component_truncated = result
+        .get("truncated")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     let is_truncated = budget_truncated || component_truncated;
 
     Ok(TraceResult {
@@ -335,11 +334,8 @@ mod tests {
         crate::storage::nodes::insert_action(&db, &act).unwrap();
 
         // A tiny budget should truncate the markdown.
-        let result = cmd_trace_from_value(
-            &db,
-            json!({"from": act.id.as_str(), "budget": 10}),
-        )
-        .unwrap();
+        let result =
+            cmd_trace_from_value(&db, json!({"from": act.id.as_str(), "budget": 10})).unwrap();
         assert!(result.budget_used <= 10);
     }
 }

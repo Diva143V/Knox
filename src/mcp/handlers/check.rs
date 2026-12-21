@@ -9,7 +9,7 @@ use crate::storage::db::KnoxDb;
 
 pub fn handle_check(db: &KnoxDb, params: Value) -> KnoxResult<Value> {
     let result = crate::commands::check::cmd_check_from_value(db, params)?;
-    Ok(serde_json::to_value(result).map_err(KnoxError::Json)?)
+    serde_json::to_value(result).map_err(KnoxError::Json)
 }
 
 #[cfg(test)]

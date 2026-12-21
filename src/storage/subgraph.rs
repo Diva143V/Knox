@@ -6,9 +6,9 @@ use super::db::KnoxDb;
 use crate::core::error::KnoxResult;
 use crate::core::ids::ActionId;
 
-/// SQL filter restricting recursive subgraph expansion strictly to causal edges.
-pub const CAUSAL_EDGE_SQL_FILTER: &str =
-    "e.edge_type IN ('caused_by', 'parent', 'supersedes', 'implements', 'depends_on', 'verifies', 'reverts', 'resolves')";
+/// SQL filter restricting recursive subgraph expansion strictly to causal edges
+/// permitted by the v9 `edges.edge_type` CHECK constraint.
+pub const CAUSAL_EDGE_SQL_FILTER: &str = "e.edge_type IN ('caused_by', 'supersedes', 'implements', 'depends_on', 'verifies', 'reverts', 'resolves')";
 
 /// Direction in which a subgraph should be expanded from its anchors.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

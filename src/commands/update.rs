@@ -4,11 +4,11 @@
 //! enforces file size caps and project scoping, invokes `cmd_ingest_incremental`,
 //! and returns structured `UpdateReport`.
 
-use std::path::{Path, PathBuf};
 use crate::core::error::{KnoxError, KnoxResult};
 use crate::core::types::UpdateReport;
 use crate::ingest::MAX_INGEST_FILE_BYTES;
 use crate::storage::db::KnoxDb;
+use std::path::{Path, PathBuf};
 
 /// Runs the transcript update workflow for `knox_update` and CLI `knox update`.
 pub fn cmd_update(
@@ -19,14 +19,16 @@ pub fn cmd_update(
 ) -> KnoxResult<UpdateReport> {
     // 1. Resolve project scope: explicit param -> workspace root "." -> fail closed with NoScope
     let project_id_str = if let Some(p) = project_scope {
-        crate::git::resolve_project_identifier(db, p)?
-            .or_else(|| Some(p.to_string()))
+        crate::git::resolve_project_identifier(db, p)?.or_else(|| Some(p.to_string()))
     } else {
         crate::git::resolve_project_identifier(db, ".")?
     };
 
     let Some(project_id) = project_id_str else {
-        return Err(KnoxError::NoScope("No project scope resolved. Run within a project directory or pass --project.".to_string()));
+        return Err(KnoxError::NoScope(
+            "No project scope resolved. Run within a project directory or pass --project."
+                .to_string(),
+        ));
     };
 
     // 2. Resolve transcript path
@@ -34,7 +36,10 @@ pub fn cmd_update(
         if !path.exists() {
             return Ok(UpdateReport {
                 source: path.display().to_string(),
-                markdown: format!("Transcript `{}` does not exist (0 actions imported).", path.display()),
+                markdown: format!(
+                    "Transcript `{}` does not exist (0 actions imported).",
+                    path.display()
+                ),
                 ..Default::default()
             });
         }
@@ -119,7 +124,9 @@ pub fn cmd_update(
     // 3. Resolve active session if available
     let active_session = crate::storage::sessions::list_recent_sessions(db, 10)?
         .into_iter()
-        .find(|s| s.is_open && s.project_id.as_ref().map(|p| p.as_str()) == Some(project_id.as_str()));
+        .find(|s| {
+            s.is_open && s.project_id.as_ref().map(|p| p.as_str()) == Some(project_id.as_str())
+        });
     let active_session_id = active_session.as_ref().map(|s| &s.id);
 
     // 4. Perform incremental ingest
@@ -136,8 +143,8 @@ pub fn cmd_update(
         .unwrap_or_else(|_| target.clone())
         .to_string_lossy()
         .to_string();
-    let (last_line, _) = crate::commands::ingest::get_ingest_offset(db, &path_key)?
-        .unwrap_or((0, 0));
+    let (last_line, _) =
+        crate::commands::ingest::get_ingest_offset(db, &path_key)?.unwrap_or((0, 0));
 
     let mut report = UpdateReport {
         actions_imported: ingest_report.actions_imported,
@@ -158,7 +165,11 @@ pub fn format_update_report_markdown(report: &UpdateReport) -> String {
     format!(
         "### Ingestion Update\n- **Source**: `{}`\n- **Tool Detected**: {}\n- **Actions Imported**: {}\n- **Duplicates Skipped**: {}\n- **Files Touched**: {}\n- **Line Offset**: {}\n",
         report.source,
-        if report.tool_detected.is_empty() { "unknown" } else { &report.tool_detected },
+        if report.tool_detected.is_empty() {
+            "unknown"
+        } else {
+            &report.tool_detected
+        },
         report.actions_imported,
         report.duplicates_skipped,
         report.files_touched,
@@ -171,11 +182,14 @@ pub fn format_update_report_table(report: &UpdateReport) -> String {
     format!(
         "Ingestion Update:\n  Source:             {}\n  Tool Detected:      {}\n  Actions Imported:   {}\n  Duplicates Skipped: {}\n  Files Touched:      {}\n  Line Offset:        {}",
         report.source,
-        if report.tool_detected.is_empty() { "unknown" } else { &report.tool_detected },
+        if report.tool_detected.is_empty() {
+            "unknown"
+        } else {
+            &report.tool_detected
+        },
         report.actions_imported,
         report.duplicates_skipped,
         report.files_touched,
         report.offset
     )
 }
-

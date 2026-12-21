@@ -9,12 +9,12 @@ use crate::storage::db::KnoxDb;
 
 pub fn handle_context(db: &KnoxDb, params: Value) -> KnoxResult<Value> {
     let result = crate::commands::context::cmd_context_compact_from_value(db, params)?;
-    Ok(serde_json::to_value(result).map_err(crate::core::error::KnoxError::Json)?)
+    serde_json::to_value(result).map_err(crate::core::error::KnoxError::Json)
 }
 
 pub fn handle_get_context(db: &KnoxDb, params: Value) -> KnoxResult<Value> {
     let result = crate::commands::context::cmd_context_from_value(db, params)?;
-    Ok(serde_json::to_value(result).map_err(crate::core::error::KnoxError::Json)?)
+    serde_json::to_value(result).map_err(crate::core::error::KnoxError::Json)
 }
 
 #[cfg(test)]
@@ -87,7 +87,10 @@ mod tests {
         crate::storage::nodes::insert_action(&db, &action).unwrap();
 
         let result = handle_context(&db, json!({ "project": "demo" })).unwrap();
-        assert_eq!(result["budget"], crate::core::budget::DEFAULT_CONTEXT_BUDGET);
+        assert_eq!(
+            result["budget"],
+            crate::core::budget::DEFAULT_CONTEXT_BUDGET
+        );
         assert!(!result["markdown"].as_str().unwrap().contains("###"));
         assert_eq!(result["truncated"], false);
     }
@@ -102,13 +105,17 @@ mod tests {
     #[test]
     fn test_json_context_falls_back_to_bounded_output() {
         let db = KnoxDb::open_memory().unwrap();
-        crate::storage::nodes::insert_project(&db, &crate::core::types::Project {
-            id: crate::core::ids::ProjectId("demo".to_string()),
-            name: "demo".to_string(),
-            path: "demo".to_string(),
-            remote: None,
-            created_at: chrono::Utc::now(),
-        }).unwrap();
+        crate::storage::nodes::insert_project(
+            &db,
+            &crate::core::types::Project {
+                id: crate::core::ids::ProjectId("demo".to_string()),
+                name: "demo".to_string(),
+                path: "demo".to_string(),
+                remote: None,
+                created_at: chrono::Utc::now(),
+            },
+        )
+        .unwrap();
         for index in 0..10 {
             let action = KnoxAction {
                 id: ActionId::new(),
@@ -123,7 +130,11 @@ mod tests {
             crate::storage::nodes::insert_action(&db, &action).unwrap();
         }
 
-        let result = handle_context(&db, json!({ "project": "demo", "format": "json", "budget": 20 })).unwrap();
+        let result = handle_context(
+            &db,
+            json!({ "project": "demo", "format": "json", "budget": 20 }),
+        )
+        .unwrap();
         assert_eq!(result["truncated"], true);
         assert!(result["results"].is_null());
         assert!(result["budget_used"].as_u64().unwrap() <= 20);

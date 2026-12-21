@@ -33,11 +33,7 @@ pub struct IngestExplanation {
     pub excluded: bool,
 }
 
-pub fn cmd_ingest(
-    transcript_path: &Path,
-    db: &KnoxDb,
-    explain: bool,
-) -> KnoxResult<IngestReport> {
+pub fn cmd_ingest(transcript_path: &Path, db: &KnoxDb, explain: bool) -> KnoxResult<IngestReport> {
     let (tool_detected, actions) = ingest_file_with_tool(transcript_path)?;
     if actions.is_empty() {
         return Ok(IngestReport {
@@ -49,12 +45,8 @@ pub fn cmd_ingest(
     let existing_projects = crate::storage::list_projects(db).unwrap_or_default();
     let inferred_project = infer_project_path(transcript_path, &actions, &existing_projects);
 
-    let report = persist_actions_with_session(
-        actions,
-        tool_detected,
-        inferred_project.as_deref(),
-        db,
-    )?;
+    let report =
+        persist_actions_with_session(actions, tool_detected, inferred_project.as_deref(), db)?;
 
     if explain {
         eprintln!("{}", rules::rule_table_summary());
@@ -204,21 +196,15 @@ pub fn persist_actions_to_db(
     let mut actions_imported = 0;
     let mut duplicates_skipped = 0;
 
-    let conn = db.conn();
-
     let project_id = if let Some(scope) = project_scope {
-        crate::git::resolve_project_identifier(db, scope)?
-            .map(crate::core::ids::ProjectId::from)
+        crate::git::resolve_project_identifier(db, scope)?.map(crate::core::ids::ProjectId::from)
     } else {
         None
     };
 
     let config = crate::core::config::KnoxConfig::from_env();
-    let router = ModelRouter::for_project(
-        &config,
-        Some(db),
-        project_id.as_ref().map(|p| p.as_str()),
-    );
+    let router =
+        ModelRouter::for_project(&config, Some(db), project_id.as_ref().map(|p| p.as_str()));
 
     for (offset, action) in actions.iter_mut().enumerate() {
         let source_hash = ingest_source_hash(
@@ -261,8 +247,8 @@ pub fn persist_actions_to_db(
 
         if router.is_enabled() {
             if let Ok(vec) = router.embed(&action.summary) {
-                if let Err(e) = crate::storage::embeddings::insert_embedding_conn(
-                    conn,
+                if let Err(e) = crate::storage::embeddings::insert_embedding(
+                    db,
                     &current_id,
                     &vec,
                     &router.profile.embedding_model,
@@ -448,10 +434,7 @@ fn classify_action(action: &KnoxAction, _offset: usize) -> Option<rules::RuleMat
             Some(rules::RuleMatch {
                 rule_id: "R05".to_string(),
                 confidence,
-                reason: format!(
-                    "explicit decision phrasing (file refs: {})",
-                    has_files
-                ),
+                reason: format!("explicit decision phrasing (file refs: {})", has_files),
                 action_type: Some("decide".to_string()),
                 excluded: false,
             })

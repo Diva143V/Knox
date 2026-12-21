@@ -13,17 +13,17 @@
 
 use serde_json::json;
 
+use chrono::Utc;
 use knox::core::budget::estimate_tokens;
-use knox::core::types::KnoxAction;
 use knox::core::ids::ActionId;
+use knox::core::types::KnoxAction;
 use knox::mcp::handlers::dispatch;
 use knox::mcp::protocol::ToolDescription;
-use knox::mcp::tools::{all_tools, LISTED_TOOL_NAMES, TOOL_COUNT};
+use knox::mcp::tools::{LISTED_TOOL_NAMES, TOOL_COUNT, all_tools};
 use knox::metrics::measure_token_efficiency;
 use knox::storage::db::KnoxDb;
 use knox::storage::nodes::insert_action;
-use knox::storage::sessions::{start_session, end_session};
-use chrono::Utc;
+use knox::storage::sessions::{end_session, start_session};
 
 /// A labelled query with expected top-5 action IDs for recall@5 measurement.
 #[derive(Debug, Clone, serde::Deserialize)]
@@ -45,13 +45,17 @@ struct BenchResult {
 /// Seed the database with fixture-derived actions for benchmarking.
 fn seed_benchmark_db(db: &KnoxDb) -> Vec<ActionId> {
     let session = start_session(db, "bench-agent", Some("demo")).unwrap();
-    knox::storage::nodes::insert_project(db, &knox::core::types::Project {
-        id: knox::core::ids::ProjectId("demo".to_string()),
-        name: "demo".to_string(),
-        path: "demo".to_string(),
-        remote: None,
-        created_at: Utc::now(),
-    }).unwrap();
+    knox::storage::nodes::insert_project(
+        db,
+        &knox::core::types::Project {
+            id: knox::core::ids::ProjectId("demo".to_string()),
+            name: "demo".to_string(),
+            path: "demo".to_string(),
+            remote: None,
+            created_at: Utc::now(),
+        },
+    )
+    .unwrap();
     let mut ids = Vec::new();
 
     let actions: Vec<KnoxAction> = vec![
@@ -256,7 +260,8 @@ fn seed_benchmark_db(db: &KnoxDb) -> Vec<ActionId> {
     db.with_tx(|conn| {
         conn.execute("INSERT INTO actions_fts(actions_fts) VALUES('rebuild')", [])?;
         Ok(())
-    }).ok();
+    })
+    .ok();
 
     let _ = end_session(db, &session.id);
     ids
@@ -292,8 +297,16 @@ fn test_tune_and_eval_queries_have_zero_overlap() {
     let tune_names: std::collections::HashSet<_> = tune.iter().map(|q| &q.name).collect();
     let eval_names: std::collections::HashSet<_> = eval.iter().map(|q| &q.name).collect();
 
-    assert_eq!(tune_names.len(), tune.len(), "duplicate query names found inside tune.json");
-    assert_eq!(eval_names.len(), eval.len(), "duplicate query names found inside eval.json");
+    assert_eq!(
+        tune_names.len(),
+        tune.len(),
+        "duplicate query names found inside tune.json"
+    );
+    assert_eq!(
+        eval_names.len(),
+        eval.len(),
+        "duplicate query names found inside eval.json"
+    );
 
     let name_overlap: Vec<_> = tune_names.intersection(&eval_names).collect();
     assert!(
@@ -324,7 +337,10 @@ fn run_query(db: &KnoxDb, query: &LabelledQuery) -> BenchResult {
     // All seeded actions belong to project "demo"; inject it so queries match.
     let mut params = query.params.clone();
     if params.get("project").is_none() {
-        params.as_object_mut().unwrap().insert("project".to_string(), json!("demo"));
+        params
+            .as_object_mut()
+            .unwrap()
+            .insert("project".to_string(), json!("demo"));
     }
     let res = dispatch("knox_context", params, db);
     let result = res.result.expect("query should return a result");
@@ -372,7 +388,11 @@ fn bench_tool_list_token_cost() {
 
     assert_eq!(tools.len(), TOOL_COUNT);
     assert_eq!(tools.len(), LISTED_TOOL_NAMES.len());
-    assert!(tokens <= 850, "tools/list token cost {} exceeds target 850", tokens);
+    assert!(
+        tokens <= 850,
+        "tools/list token cost {} exceeds target 850",
+        tokens
+    );
 }
 
 #[test]
@@ -394,12 +414,19 @@ fn bench_metrics_tool_efficiency() {
     eprintln!("Tool count: {}", report.tool_count);
     eprintln!("Tool definition tokens: {}", report.tool_definition_tokens);
     eprintln!("Compact context tokens: {}", report.compact_context_tokens);
-    eprintln!("Markdown context tokens: {}", report.markdown_context_tokens);
+    eprintln!(
+        "Markdown context tokens: {}",
+        report.markdown_context_tokens
+    );
     eprintln!("JSON context tokens: {}", report.json_context_tokens);
 
     assert_eq!(report.tool_count, TOOL_COUNT);
     assert!(report.tool_definition_tokens > 0);
-    assert!(report.tool_definition_tokens <= 850, "tool definition tokens {} exceed target 850", report.tool_definition_tokens);
+    assert!(
+        report.tool_definition_tokens <= 850,
+        "tool definition tokens {} exceed target 850",
+        report.tool_definition_tokens
+    );
     assert!(report.compact_context_tokens < report.json_context_tokens);
     assert!(report.compact_savings_percent() > 0);
 }
@@ -426,7 +453,10 @@ fn bench_recall_at_5() {
         }
         let mut count_params = query.params.clone();
         if count_params.get("project").is_none() {
-            count_params.as_object_mut().unwrap().insert("project".to_string(), json!("demo"));
+            count_params
+                .as_object_mut()
+                .unwrap()
+                .insert("project".to_string(), json!("demo"));
         }
         let results_count = dispatch("knox_context", count_params, &db)
             .result
@@ -495,10 +525,18 @@ fn bench_budget_enforcement() {
         let res = dispatch("knox_context", params, &db);
         let result = res.result.unwrap();
         // Budget is enforced on the rendered markdown field, not the full JSON envelope.
-        let markdown = result.get("markdown").and_then(|m| m.as_str()).unwrap_or("");
+        let markdown = result
+            .get("markdown")
+            .and_then(|m| m.as_str())
+            .unwrap_or("");
         let tokens = estimate_tokens(markdown);
 
-        eprintln!("budget={} tokens={} within={}", budget, tokens, tokens <= budget);
+        eprintln!(
+            "budget={} tokens={} within={}",
+            budget,
+            tokens,
+            tokens <= budget
+        );
         assert!(
             tokens <= budget,
             "budget enforcement failed: {} markdown tokens > {} budget",

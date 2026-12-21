@@ -23,4 +23,3 @@ pub use traits::{
     AnsweringModel, AskRequest, AskResponse, Citation, ContradictionEvaluation, ContradictionModel,
     EmbeddingModel, ExtractedActionProposal, ExtractionModel, RerankModel, ScoredAction,
 };
-

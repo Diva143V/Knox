@@ -118,9 +118,8 @@ pub fn insert_ref(db: &KnoxDb, ref_entry: &Ref) -> KnoxResult<()> {
 /// Looks up an external reference in the `refs` table by ID.
 pub fn get_ref(db: &KnoxDb, id: &str) -> KnoxResult<Option<Ref>> {
     let conn = db.conn();
-    let mut stmt = conn.prepare(
-        "SELECT id, kind, value, project_id, created_at FROM refs WHERE id = ?1",
-    )?;
+    let mut stmt =
+        conn.prepare("SELECT id, kind, value, project_id, created_at FROM refs WHERE id = ?1")?;
     let ref_opt = stmt
         .query_row(params![id], |row| {
             let created_at_str: String = row.get(4)?;
@@ -152,13 +151,7 @@ pub fn ensure_ref(
     db.conn().execute(
         "INSERT OR IGNORE INTO refs (id, kind, value, project_id, created_at)
          VALUES (?1, ?2, ?3, ?4, ?5)",
-        params![
-            id,
-            kind,
-            value,
-            project_id.map(|p| p.as_str()),
-            now,
-        ],
+        params![id, kind, value, project_id.map(|p| p.as_str()), now,],
     )?;
     Ok(())
 }
@@ -258,8 +251,9 @@ pub fn get_parent_action_id(db: &KnoxDb, id: &ActionId) -> KnoxResult<Option<Act
 /// Retrieves all direct children (actions that declare this action as their parent).
 pub fn get_child_action_ids(db: &KnoxDb, id: &ActionId) -> KnoxResult<Vec<ActionId>> {
     let conn = db.conn();
-    let mut stmt =
-        conn.prepare("SELECT id FROM actions WHERE parent_action_id = ?1 ORDER BY COALESCE(timestamp_ms, 0) ASC")?;
+    let mut stmt = conn.prepare(
+        "SELECT id FROM actions WHERE parent_action_id = ?1 ORDER BY COALESCE(timestamp_ms, 0) ASC",
+    )?;
     let rows = stmt.query_map(params![id.as_str()], |r| {
         r.get::<_, String>(0).map(ActionId::from)
     })?;

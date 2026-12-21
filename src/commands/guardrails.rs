@@ -100,9 +100,7 @@ pub fn match_rejected_alternative_threshold(
     }
 
     // If the proposal negates the match ("do not use X"), it is not a violation.
-    let first_match = proposal_tokens
-        .iter()
-        .position(|t| matched.contains(&t));
+    let first_match = proposal_tokens.iter().position(|t| matched.contains(&t));
     if let Some(idx) = first_match {
         const NEGATIONS: &[&str] = &[
             "not", "no", "never", "without", "avoid", "dont", "doesnt", "isnt", "wont", "nor",
@@ -231,10 +229,8 @@ pub fn cmd_check_guardrails(
     db: &KnoxDb,
     input: CheckGuardrailsParams,
 ) -> KnoxResult<CheckGuardrailsResult> {
-
     let query_project: Option<String> = if let Some(ref project) = input.project {
-        crate::git::resolve_project_identifier(db, project)?
-            .or_else(|| Some(project.clone()))
+        crate::git::resolve_project_identifier(db, project)?.or_else(|| Some(project.clone()))
     } else {
         crate::git::resolve_project_identifier(db, ".")?
     };
@@ -247,7 +243,9 @@ pub fn cmd_check_guardrails(
     } else {
         Some(
             std::env::current_dir()
-                .map_err(|e| KnoxError::InvalidInput(format!("Unable to resolve current project root: {e}")))?
+                .map_err(|e| {
+                    KnoxError::InvalidInput(format!("Unable to resolve current project root: {e}"))
+                })?
                 .to_string_lossy()
                 .to_string(),
         )
@@ -302,9 +300,7 @@ pub fn cmd_check_guardrails(
     if let Some(ref prop) = input.proposed_action {
         for d in &active_decisions {
             for alt in guardrail_patterns(db, d)? {
-                if let Some((overlap, matched_span)) =
-                    match_rejected_alternative(prop, &alt)
-                {
+                if let Some((overlap, matched_span)) = match_rejected_alternative(prop, &alt) {
                     let message = format!(
                         "Proposed action matches rejected alternative '{}' in decision `{}` ('{}')",
                         alt, d.id, d.summary
@@ -330,9 +326,7 @@ pub fn cmd_check_guardrails(
     let pass = if strict {
         violations.is_empty()
     } else {
-        !violation_details
-            .iter()
-            .any(|v| v.overlap >= HIGH_OVERLAP)
+        !violation_details.iter().any(|v| v.overlap >= HIGH_OVERLAP)
     };
     let decision_count = active_decisions.len();
     let empty_reason = if decision_count == 0 {
@@ -424,12 +418,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(res.active_constraints_count, 1);
-        assert!(
-            res.markdown
-                .as_deref()
-                .unwrap_or("")
-                .contains("rusqlite")
-        );
+        assert!(res.markdown.as_deref().unwrap_or("").contains("rusqlite"));
     }
 
     #[test]
@@ -462,9 +451,7 @@ mod tests {
 
         assert!(!res.pass);
         assert_eq!(res.violations_count, 1);
-        assert!(
-            res.violations[0].contains("libsqlite3-sys dynamic linking")
-        );
+        assert!(res.violations[0].contains("libsqlite3-sys dynamic linking"));
     }
 
     #[test]

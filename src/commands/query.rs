@@ -155,10 +155,7 @@ pub fn cmd_query_actions(db: &KnoxDb, params: &QueryActionsParams) -> KnoxResult
         .map(str::to_string);
 
     let filter = QueryFilter {
-        file_path: params
-            .file_path
-            .clone()
-            .filter(|s| !s.trim().is_empty()),
+        file_path: params.file_path.clone().filter(|s| !s.trim().is_empty()),
         actor: params.actor.clone().filter(|s| !s.trim().is_empty()),
         action_type: clean_action_type.clone(),
         query: clean_search.clone(),

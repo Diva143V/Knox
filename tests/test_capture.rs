@@ -22,7 +22,10 @@ use knox::storage::db::KnoxDb;
 use knox::storage::queries::query_actions;
 
 fn setup_git_repo(path: &Path) {
-    let _ = Command::new("git").args(["init"]).current_dir(path).output();
+    let _ = Command::new("git")
+        .args(["init"])
+        .current_dir(path)
+        .output();
     let _ = Command::new("git")
         .args(["config", "user.name", "Knox Tester"])
         .current_dir(path)
@@ -153,7 +156,8 @@ fn test_g1_transcript_incremental_offset_tracking() {
             "source": "USER_EXPLICIT",
             "type": "USER_INPUT",
             "content": "Add telemetry exporter"
-        }).to_string(),
+        })
+        .to_string(),
         json!({
             "step_index": 1,
             "source": "MODEL",
@@ -165,7 +169,8 @@ fn test_g1_transcript_incremental_offset_tracking() {
                     "Content": "pub fn export() {}"
                 }
             }]
-        }).to_string(),
+        })
+        .to_string(),
     ];
     fs::write(&transcript_path, lines_phase1.join("\n") + "\n").unwrap();
 
@@ -205,7 +210,8 @@ fn test_g1_transcript_incremental_offset_tracking() {
             "source": "USER_EXPLICIT",
             "type": "USER_INPUT",
             "content": "Add Prometheus metrics endpoint"
-        }).to_string(),
+        })
+        .to_string(),
         json!({
             "step_index": 3,
             "source": "MODEL",
@@ -217,7 +223,8 @@ fn test_g1_transcript_incremental_offset_tracking() {
                     "Content": "pub fn metrics() {}"
                 }
             }]
-        }).to_string(),
+        })
+        .to_string(),
     ];
     let mut file = fs::OpenOptions::new()
         .append(true)
@@ -315,7 +322,11 @@ fn test_g2_hook_records_commit_message_scoped() {
         "Commit body must appear in the action rationale"
     );
     assert!(
-        !action.rationale.as_ref().unwrap().contains("# Ignored git comment"),
+        !action
+            .rationale
+            .as_ref()
+            .unwrap()
+            .contains("# Ignored git comment"),
         "Git comments must be stripped from the record"
     );
     assert!(
@@ -403,11 +414,19 @@ fn test_g2_hook_enriches_recent_staged_action_without_duplication() {
     .unwrap();
     assert_eq!(staged_actions.results.len(), 1);
     let original_id = staged_actions.results[0].id.clone();
-    assert!(staged_actions.results[0].tags.contains(&"staged".to_string()));
+    assert!(
+        staged_actions.results[0]
+            .tags
+            .contains(&"staged".to_string())
+    );
 
     // 3. User commits with git commit
     let _ = Command::new("git")
-        .args(["commit", "-m", "refactor(worker): optimize worker event loop\n\nReduces CPU polling overhead."])
+        .args([
+            "commit",
+            "-m",
+            "refactor(worker): optimize worker event loop\n\nReduces CPU polling overhead.",
+        ])
         .current_dir(&repo_dir)
         .output();
 
@@ -432,13 +451,23 @@ fn test_g2_hook_enriches_recent_staged_action_without_duplication() {
     .unwrap();
 
     assert_eq!(
-        updated_actions.results.len(), 1,
+        updated_actions.results.len(),
+        1,
         "No duplicate action rows should exist after pre-commit scan and post-commit hook"
     );
 
     let action = &updated_actions.results[0];
-    assert_eq!(action.summary, "refactor(worker): optimize worker event loop");
-    assert!(action.rationale.as_ref().unwrap().contains("Reduces CPU polling overhead."));
+    assert_eq!(
+        action.summary,
+        "refactor(worker): optimize worker event loop"
+    );
+    assert!(
+        action
+            .rationale
+            .as_ref()
+            .unwrap()
+            .contains("Reduces CPU polling overhead.")
+    );
     assert!(action.tags.contains(&"commit".to_string()));
     assert!(action.commit_sha.is_some());
 }

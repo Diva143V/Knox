@@ -10,6 +10,7 @@ pub mod claude;
 pub mod cursor;
 pub mod generic;
 pub mod git_log;
+pub mod graphify;
 pub mod mapper;
 pub mod openai;
 pub mod pipeline;

@@ -7,6 +7,8 @@ on:
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 env:
   CARGO_TERM_COLOR: always
@@ -124,6 +126,11 @@ jobs:
           "$installerHash  $installerName" | Out-File -Encoding utf8 -FilePath "$installerName.sha256"
           "INSTALLER_EXE=$installerName" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "INSTALLER_SHA=$installerName.sha256" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: ${{ matrix.archive }}
 
       - name: Upload release assets
         uses: softprops/action-gh-release@v2

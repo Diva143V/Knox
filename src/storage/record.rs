@@ -112,6 +112,15 @@ pub fn find_dedupe_candidate_conn(
     Ok(None)
 }
 
+/// Resolves which project a relation target belongs to, using the storage handle directly.
+pub fn resolve_target_project(
+    db: &KnoxDb,
+    target: &ActionId,
+    current_project: Option<&ProjectId>,
+) -> KnoxResult<Option<Option<String>>> {
+    resolve_target_project_conn(db.conn(), target, current_project)
+}
+
 /// Resolves which project a relation target belongs to, registering ref rows when needed.
 pub fn resolve_target_project_conn(
     conn: &rusqlite::Connection,
@@ -144,7 +153,15 @@ pub fn resolve_target_project_conn(
     if let Some((kind, val)) = target_str.split_once(':') {
         if matches!(
             kind,
-            "file" | "symbol" | "commit" | "doc" | "url" | "ref" | "requirement" | "defect" | "issue"
+            "file"
+                | "symbol"
+                | "commit"
+                | "doc"
+                | "url"
+                | "ref"
+                | "requirement"
+                | "defect"
+                | "issue"
         ) && !val.is_empty()
         {
             let now = Utc::now().to_rfc3339();
@@ -161,18 +178,22 @@ pub fn resolve_target_project_conn(
     Ok(None)
 }
 
+/// Returns an action's `action_type` using the storage handle directly.
+pub fn get_action_type(db: &KnoxDb, target: &ActionId) -> KnoxResult<Option<String>> {
+    get_action_type_conn(db.conn(), target)
+}
+
 pub fn get_action_type_conn(
     conn: &rusqlite::Connection,
     target: &ActionId,
 ) -> KnoxResult<Option<String>> {
-    conn
-        .query_row(
-            "SELECT action_type FROM actions WHERE id = ?1",
-            params![target.as_str()],
-            |r| r.get(0),
-        )
-        .optional()
-        .map_err(Into::into)
+    conn.query_row(
+        "SELECT action_type FROM actions WHERE id = ?1",
+        params![target.as_str()],
+        |r| r.get(0),
+    )
+    .optional()
+    .map_err(Into::into)
 }
 
 pub fn bump_dedupe_seen_conn(
@@ -209,10 +230,7 @@ pub fn store_idempotency_response_conn(
     Ok(())
 }
 
-pub fn load_idempotent_response(
-    db: &KnoxDb,
-    key: &str,
-) -> KnoxResult<Option<(String, Value)>> {
+pub fn load_idempotent_response(db: &KnoxDb, key: &str) -> KnoxResult<Option<(String, Value)>> {
     let row: Option<(String, String)> = db
         .conn()
         .query_row(

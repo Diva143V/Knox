@@ -5,4 +5,3 @@ pub mod local;
 
 pub use cloud::CloudAdapter;
 pub use local::LocalAdapter;
-

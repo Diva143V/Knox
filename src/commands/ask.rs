@@ -235,8 +235,9 @@ pub fn format_ask_response(val: &AskResultDto) -> String {
 
 /// JSON-shaped CLI helper: deserializes params then runs [`cmd_ask`].
 pub fn cmd_ask_from_value(db: &KnoxDb, params: Value) -> KnoxResult<AskResultDto> {
-    let input: AskParams = serde_json::from_value(params)
-        .map_err(|e| KnoxError::InvalidInput(format!("Failed to parse knox_ask parameters: {e}")))?;
+    let input: AskParams = serde_json::from_value(params).map_err(|e| {
+        KnoxError::InvalidInput(format!("Failed to parse knox_ask parameters: {e}"))
+    })?;
     cmd_ask(db, input)
 }
 

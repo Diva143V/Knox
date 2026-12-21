@@ -9,7 +9,7 @@ use crate::storage::db::KnoxDb;
 
 pub fn handle_begin(db: &KnoxDb, params: Value) -> KnoxResult<Value> {
     let result = crate::commands::begin::cmd_begin_from_value(db, params)?;
-    Ok(serde_json::to_value(result).map_err(crate::core::error::KnoxError::Json)?)
+    serde_json::to_value(result).map_err(crate::core::error::KnoxError::Json)
 }
 
 #[cfg(test)]
@@ -47,11 +47,8 @@ mod tests {
         let db = KnoxDb::open_memory().unwrap();
         let first = handle_begin(&db, json!({"actor": "gemini", "workspace": "demo"})).unwrap();
         let first_id = first["scope"]["session_id"].as_str().unwrap().to_string();
-        crate::commands::handoff::cmd_handoff_from_value(
-            &db,
-            json!({"session_id": first_id}),
-        )
-        .unwrap();
+        crate::commands::handoff::cmd_handoff_from_value(&db, json!({"session_id": first_id}))
+            .unwrap();
 
         let second = handle_begin(&db, json!({"actor": "gemini", "workspace": "demo"})).unwrap();
         assert_eq!(second["scope"]["resumed"], false);

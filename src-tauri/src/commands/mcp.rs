@@ -2,8 +2,8 @@
 //! Filesystem probing and JSON parsing live in `knox::commands::mcp`.
 
 use knox::commands::mcp::{
-    cmd_deep_scan_mcp_configs, cmd_detect_mcp_configs, cmd_inject_mcp_config,
-    cmd_inspect_custom_mcp_config, cmd_remove_mcp_config, DetectedMcpApp, McpScanLog,
+    DetectedMcpApp, McpScanLog, cmd_deep_scan_mcp_configs, cmd_detect_mcp_configs,
+    cmd_inject_mcp_config, cmd_inspect_custom_mcp_config, cmd_remove_mcp_config,
 };
 use tauri::Emitter;
 

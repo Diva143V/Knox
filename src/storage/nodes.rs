@@ -89,7 +89,13 @@ pub(crate) fn insert_action_conn(
                     "INSERT INTO edges (id, from_action_id, to_id, edge_type, created_at, note)
                      VALUES (?1, ?2, ?3, 'resolves', ?4, ?5)
                      ON CONFLICT(id) DO UPDATE SET note = excluded.note",
-                    params![edge_id, action.id.as_str(), rel.target_id.as_str(), now, note],
+                    params![
+                        edge_id,
+                        action.id.as_str(),
+                        rel.target_id.as_str(),
+                        now,
+                        note
+                    ],
                 )?;
             }
         }
@@ -177,9 +183,19 @@ fn insert_action_files_and_tags(
     for file in files {
         stmt_files.execute(params![id.as_str(), file.as_str()])?;
         let ref_id = format!("file:{file}");
-        stmt_ref.execute(params![ref_id.as_str(), file.as_str(), id.as_str(), now.as_str()])?;
+        stmt_ref.execute(params![
+            ref_id.as_str(),
+            file.as_str(),
+            id.as_str(),
+            now.as_str()
+        ])?;
         let edge_id = format!("{}:{}:relates_to", id, ref_id);
-        stmt_edge.execute(params![edge_id.as_str(), id.as_str(), ref_id.as_str(), now.as_str()])?;
+        stmt_edge.execute(params![
+            edge_id.as_str(),
+            id.as_str(),
+            ref_id.as_str(),
+            now.as_str()
+        ])?;
     }
 
     let mut stmt_tags =
@@ -306,7 +322,8 @@ pub fn insert_project(db: &KnoxDb, project: &Project) -> KnoxResult<ProjectId> {
 /// Retrieves a project record by its unique identifier.
 pub fn get_project(db: &KnoxDb, id: &ProjectId) -> KnoxResult<Option<Project>> {
     let conn = db.conn();
-    let mut stmt = conn.prepare("SELECT id, name, path, remote, created_at FROM projects WHERE id = ?1")?;
+    let mut stmt =
+        conn.prepare("SELECT id, name, path, remote, created_at FROM projects WHERE id = ?1")?;
     let mut rows = stmt.query(params![id.as_str()])?;
 
     if let Some(row) = rows.next()? {
@@ -340,8 +357,9 @@ pub fn get_project_by_path(db: &KnoxDb, path: &str) -> KnoxResult<Option<Project
     let verbatim = format!(r"\\?\{clean}");
 
     let conn = db.conn();
-    let mut stmt = conn
-        .prepare("SELECT id, name, path, remote, created_at FROM projects WHERE path = ?1 OR path = ?2")?;
+    let mut stmt = conn.prepare(
+        "SELECT id, name, path, remote, created_at FROM projects WHERE path = ?1 OR path = ?2",
+    )?;
     let mut rows = stmt.query(params![clean, verbatim])?;
 
     if let Some(row) = rows.next()? {
@@ -406,8 +424,9 @@ pub fn get_project_by_remote(db: &KnoxDb, remote: &str) -> KnoxResult<Option<Pro
 /// Normalizes paths by stripping Windows verbatim prefix `\\?\` if present.
 pub fn list_projects(db: &KnoxDb) -> KnoxResult<Vec<Project>> {
     let conn = db.conn();
-    let mut stmt =
-        conn.prepare("SELECT id, name, path, remote, created_at FROM projects ORDER BY created_at ASC")?;
+    let mut stmt = conn.prepare(
+        "SELECT id, name, path, remote, created_at FROM projects ORDER BY created_at ASC",
+    )?;
     let mut rows = stmt.query([])?;
     let mut projects = Vec::new();
 
@@ -467,7 +486,13 @@ pub fn resolve_doubt(
             "INSERT INTO edges (id, from_action_id, to_id, edge_type, created_at, note)
              VALUES (?1, ?2, ?3, 'resolves', ?4, ?5)
              ON CONFLICT(id) DO UPDATE SET note = excluded.note",
-            params![edge_id, resolver_id.as_str(), doubt_id.as_str(), now, resolution_note],
+            params![
+                edge_id,
+                resolver_id.as_str(),
+                doubt_id.as_str(),
+                now,
+                resolution_note
+            ],
         )?;
     }
 
@@ -511,7 +536,7 @@ pub fn update_action(db: &KnoxDb, params: &UpdateActionParams) -> KnoxResult<Kno
     let is_resolved_bool = params
         .is_resolved
         .or(existing.is_resolved)
-        .unwrap_or_else(|| !matches!(action_type, "doubt" | "question"));
+        .unwrap_or(!matches!(action_type, "doubt" | "question"));
     let is_resolved_int = if is_resolved_bool { 1 } else { 0 };
 
     let resolution_note = params
@@ -1059,7 +1084,9 @@ mod tests {
             &db,
             &UpdateActionParams {
                 id: doubt_id,
-                summary: Some("Is SQLite WAL checkpointing concurrency safe across threads?".to_string()),
+                summary: Some(
+                    "Is SQLite WAL checkpointing concurrency safe across threads?".to_string(),
+                ),
                 ..Default::default()
             },
         )

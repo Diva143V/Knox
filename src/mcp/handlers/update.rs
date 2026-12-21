@@ -1,8 +1,8 @@
 //! MCP tool handler for `knox_update`.
 
-use std::path::Path;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::path::Path;
 
 use crate::core::error::{KnoxError, KnoxResult};
 use crate::storage::db::KnoxDb;
@@ -31,12 +31,7 @@ pub fn handle_update(db: &KnoxDb, params: Value) -> KnoxResult<Value> {
     let path = input.transcript_path.as_deref().map(Path::new);
     let discover = input.discover.unwrap_or(true);
 
-    let report = crate::commands::update::cmd_update(
-        db,
-        path,
-        input.project.as_deref(),
-        discover,
-    )?;
+    let report = crate::commands::update::cmd_update(db, path, input.project.as_deref(), discover)?;
 
     Ok(json!({
         "actions_imported": report.actions_imported,
@@ -62,4 +57,3 @@ mod tests {
         assert!(p.project.is_none());
     }
 }
-

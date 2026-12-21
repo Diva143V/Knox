@@ -65,14 +65,11 @@ impl ModelProfile {
     /// Resolves model profile from KnoxConfig.
     pub fn from_config(config: &KnoxConfig) -> Self {
         let kind = ModelProfileKind::from_str_loose(&config.model_profile);
-        let endpoint = config
-            .model_endpoint
-            .clone()
-            .unwrap_or_else(|| match kind {
-                ModelProfileKind::Local => "http://localhost:11434".to_string(),
-                ModelProfileKind::Cloud => "https://api.openai.com/v1".to_string(),
-                _ => String::new(),
-            });
+        let endpoint = config.model_endpoint.clone().unwrap_or_else(|| match kind {
+            ModelProfileKind::Local => "http://localhost:11434".to_string(),
+            ModelProfileKind::Cloud => "https://api.openai.com/v1".to_string(),
+            _ => String::new(),
+        });
 
         let embedding_model = config
             .embedding_model
@@ -84,15 +81,12 @@ impl ModelProfile {
                 ModelProfileKind::Off => "none".to_string(),
             });
 
-        let chat_model = config
-            .chat_model
-            .clone()
-            .unwrap_or_else(|| match kind {
-                ModelProfileKind::Local => "llama3.2".to_string(),
-                ModelProfileKind::Cloud => "gpt-4o-mini".to_string(),
-                ModelProfileKind::Mock => "mock-grounded-v1".to_string(),
-                ModelProfileKind::Off => "none".to_string(),
-            });
+        let chat_model = config.chat_model.clone().unwrap_or_else(|| match kind {
+            ModelProfileKind::Local => "llama3.2".to_string(),
+            ModelProfileKind::Cloud => "gpt-4o-mini".to_string(),
+            ModelProfileKind::Mock => "mock-grounded-v1".to_string(),
+            ModelProfileKind::Off => "none".to_string(),
+        });
 
         Self {
             kind,
@@ -128,4 +122,3 @@ impl ModelProfile {
         }
     }
 }
-

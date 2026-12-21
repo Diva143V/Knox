@@ -39,11 +39,7 @@ pub fn cosine_similarity(a: &[f32], b: &[f32]) -> f32 {
     }
 
     let denom = norm_a.sqrt() * norm_b.sqrt();
-    if denom == 0.0 {
-        0.0
-    } else {
-        dot / denom
-    }
+    if denom == 0.0 { 0.0 } else { dot / denom }
 }
 
 /// Inserts or replaces a vector embedding for an action using an existing connection.
@@ -64,13 +60,7 @@ pub fn insert_embedding_conn(
              dimension = excluded.dimension,
              model = excluded.model,
              created_at = excluded.created_at",
-        params![
-            action_id.as_str(),
-            blob,
-            vector.len() as i64,
-            model,
-            now
-        ],
+        params![action_id.as_str(), blob, vector.len() as i64, model, now],
     )?;
     Ok(())
 }
@@ -87,7 +77,9 @@ pub fn insert_embedding(
 
 /// Retrieves the float vector embedding for an action, if present.
 pub fn get_embedding(db: &KnoxDb, action_id: &ActionId) -> KnoxResult<Option<Vec<f32>>> {
-    let mut stmt = db.conn().prepare("SELECT vector FROM embeddings WHERE action_id = ?1")?;
+    let mut stmt = db
+        .conn()
+        .prepare("SELECT vector FROM embeddings WHERE action_id = ?1")?;
     let mut rows = stmt.query(params![action_id.as_str()])?;
 
     if let Some(row) = rows.next()? {
@@ -123,13 +115,17 @@ pub fn get_embeddings_batch(
     }
     for chunk in action_ids.chunks(50) {
         let placeholders = chunk.iter().map(|_| "?").collect::<Vec<_>>().join(",");
-        let sql = format!("SELECT action_id, vector FROM embeddings WHERE action_id IN ({placeholders})");
+        let sql =
+            format!("SELECT action_id, vector FROM embeddings WHERE action_id IN ({placeholders})");
         let mut stmt = db.conn().prepare(&sql)?;
-        let rows = stmt.query_map(rusqlite::params_from_iter(chunk.iter().map(|id| id.as_str())), |row| {
-            let id_str: String = row.get(0)?;
-            let blob: Vec<u8> = row.get(1)?;
-            Ok((ActionId::from(id_str), blob_to_vector(&blob)))
-        })?;
+        let rows = stmt.query_map(
+            rusqlite::params_from_iter(chunk.iter().map(|id| id.as_str())),
+            |row| {
+                let id_str: String = row.get(0)?;
+                let blob: Vec<u8> = row.get(1)?;
+                Ok((ActionId::from(id_str), blob_to_vector(&blob)))
+            },
+        )?;
         for row in rows {
             let (id, vec) = row?;
             map.insert(id, vec);
@@ -218,7 +214,9 @@ pub fn find_similar_actions(
             }
         }
     } else {
-        let mut stmt = db.conn().prepare("SELECT action_id, vector FROM embeddings")?;
+        let mut stmt = db
+            .conn()
+            .prepare("SELECT action_id, vector FROM embeddings")?;
         let rows = stmt.query_map([], |row| {
             let id_str: String = row.get(0)?;
             let blob: Vec<u8> = row.get(1)?;
@@ -239,4 +237,3 @@ pub fn find_similar_actions(
     matches.truncate(limit);
     Ok(matches)
 }
-

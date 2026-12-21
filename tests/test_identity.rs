@@ -16,9 +16,9 @@ use knox::core::config::KnoxConfig;
 use knox::core::ids::ProjectId;
 use knox::core::types::Project;
 use knox::git::normalize_remote_url;
+use knox::git::resolve_project_identifier;
 use knox::storage::db::KnoxDb;
 use knox::storage::nodes::insert_project;
-use knox::git::resolve_project_identifier;
 use knox::storage::sessions::start_session;
 
 /// Helper to write a mock `.git/config` with the given remote URL.
@@ -288,12 +288,8 @@ fn test_e4_same_remote_different_path_shared_memory() {
     let db = KnoxDb::open(&shared_db_path).unwrap();
 
     // 1. Record an architectural decision from clone 1
-    let session_clone1 = start_session(
-        &db,
-        "developer_alpha",
-        Some(&clone1.to_string_lossy()),
-    )
-    .unwrap();
+    let session_clone1 =
+        start_session(&db, "developer_alpha", Some(&clone1.to_string_lossy())).unwrap();
 
     let record_res = cmd_record_from_value(
         &db,
@@ -349,12 +345,8 @@ fn test_e4_same_remote_different_path_shared_memory() {
     );
 
     // 4. Start session from clone 2 and verify project ID matches
-    let session_clone2 = start_session(
-        &db,
-        "developer_beta",
-        Some(&clone2.to_string_lossy()),
-    )
-    .unwrap();
+    let session_clone2 =
+        start_session(&db, "developer_beta", Some(&clone2.to_string_lossy())).unwrap();
 
     assert_eq!(
         session_clone1.project_id, session_clone2.project_id,

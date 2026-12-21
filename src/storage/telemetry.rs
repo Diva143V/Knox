@@ -38,10 +38,9 @@ pub fn record_query_log_best_effort(db: &KnoxDb, entry: &QueryLogEntry) {
 /// Prunes query log entries older than `max_age_days` days to prevent unbounded database growth.
 pub fn prune_query_log(db: &KnoxDb, max_age_days: i64) -> KnoxResult<usize> {
     let cutoff_ms = chrono::Utc::now().timestamp_millis() - (max_age_days * 86_400_000);
-    let deleted = db.conn().execute(
-        "DELETE FROM query_log WHERE ts_ms < ?1",
-        params![cutoff_ms],
-    )?;
+    let deleted = db
+        .conn()
+        .execute("DELETE FROM query_log WHERE ts_ms < ?1", params![cutoff_ms])?;
     Ok(deleted)
 }
 
@@ -68,7 +67,10 @@ pub struct QueryTelemetryStats {
 }
 
 /// Retrieves aggregated query log metrics, optionally scoped to a project.
-pub fn get_query_log_stats(db: &KnoxDb, project_id: Option<&str>) -> KnoxResult<QueryTelemetryStats> {
+pub fn get_query_log_stats(
+    db: &KnoxDb,
+    project_id: Option<&str>,
+) -> KnoxResult<QueryTelemetryStats> {
     let conn = db.conn();
     let resolved_id = project_id.and_then(|p| {
         crate::storage::sessions::resolve_project_identifier(
@@ -76,10 +78,12 @@ pub fn get_query_log_stats(db: &KnoxDb, project_id: Option<&str>) -> KnoxResult<
             p,
             crate::core::remote::normalize_remote_url(p).as_deref(),
         )
-            .ok()
-            .flatten()
+        .ok()
+        .flatten()
     });
-    let target_id = resolved_id.as_deref().unwrap_or_else(|| project_id.unwrap_or(""));
+    let target_id = resolved_id
+        .as_deref()
+        .unwrap_or_else(|| project_id.unwrap_or(""));
 
     let (total, empty, no_records, no_match, out_of_scope): (i64, i64, i64, i64, i64) = conn
         .query_row(
@@ -92,7 +96,15 @@ pub fn get_query_log_stats(db: &KnoxDb, project_id: Option<&str>) -> KnoxResult<
              FROM query_log
              WHERE (?1 IS NULL OR project_id = ?1 OR project_id = ?2)",
             params![project_id, target_id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            },
         )?;
 
     let total_queries = total as usize;
@@ -122,10 +134,12 @@ pub fn get_query_latencies(db: &KnoxDb, project_id: Option<&str>) -> KnoxResult<
             p,
             crate::core::remote::normalize_remote_url(p).as_deref(),
         )
-            .ok()
-            .flatten()
+        .ok()
+        .flatten()
     });
-    let target_id = resolved_id.as_deref().unwrap_or_else(|| project_id.unwrap_or(""));
+    let target_id = resolved_id
+        .as_deref()
+        .unwrap_or_else(|| project_id.unwrap_or(""));
 
     let mut stmt = conn.prepare(
         "SELECT latency_ms FROM query_log
@@ -162,10 +176,12 @@ pub fn get_successful_query_token_stats(
             p,
             crate::core::remote::normalize_remote_url(p).as_deref(),
         )
-            .ok()
-            .flatten()
+        .ok()
+        .flatten()
     });
-    let target_id = resolved_id.as_deref().unwrap_or_else(|| project_id.unwrap_or(""));
+    let target_id = resolved_id
+        .as_deref()
+        .unwrap_or_else(|| project_id.unwrap_or(""));
 
     let (hits, tokens): (i64, i64) = conn.query_row(
         "SELECT COUNT(*), COALESCE(SUM(tokens), 0)
@@ -190,10 +206,12 @@ pub fn get_action_duplicate_stats(
             p,
             crate::core::remote::normalize_remote_url(p).as_deref(),
         )
-            .ok()
-            .flatten()
+        .ok()
+        .flatten()
     });
-    let target_id = resolved_id.as_deref().unwrap_or_else(|| project_id.unwrap_or(""));
+    let target_id = resolved_id
+        .as_deref()
+        .unwrap_or_else(|| project_id.unwrap_or(""));
 
     let total: i64 = conn.query_row(
         "SELECT COUNT(*) FROM actions
@@ -282,14 +300,18 @@ pub fn determine_empty_reason(
             clean_proj,
             crate::core::remote::normalize_remote_url(clean_proj).as_deref(),
         )
-            .ok()
-            .flatten();
+        .ok()
+        .flatten();
 
-        let is_registered: bool = resolved_id.is_some() || db.conn().query_row(
-            "SELECT 1 FROM projects WHERE id = ?1 OR name = ?1 OR path = ?1",
-            params![clean_proj],
-            |_| Ok(()),
-        ).is_ok();
+        let is_registered: bool = resolved_id.is_some()
+            || db
+                .conn()
+                .query_row(
+                    "SELECT 1 FROM projects WHERE id = ?1 OR name = ?1 OR path = ?1",
+                    params![clean_proj],
+                    |_| Ok(()),
+                )
+                .is_ok();
 
         let target_id = resolved_id.as_deref().unwrap_or(clean_proj);
 
@@ -309,11 +331,10 @@ pub fn determine_empty_reason(
 
         "no_match"
     } else {
-        let total_actions: i64 = db.conn().query_row(
-            "SELECT COUNT(*) FROM actions",
-            [],
-            |r| r.get(0),
-        ).unwrap_or(0);
+        let total_actions: i64 = db
+            .conn()
+            .query_row("SELECT COUNT(*) FROM actions", [], |r| r.get(0))
+            .unwrap_or(0);
 
         if total_actions == 0 {
             "no_records"
@@ -457,4 +478,3 @@ mod tests {
         assert_eq!(after_stats.total_queries, 1);
     }
 }
-

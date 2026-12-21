@@ -9,7 +9,7 @@ use crate::storage::db::KnoxDb;
 
 pub fn handle_trace(db: &KnoxDb, params: Value) -> KnoxResult<Value> {
     let result = crate::commands::trace::cmd_trace_from_value(db, params)?;
-    Ok(serde_json::to_value(result).map_err(crate::core::error::KnoxError::Json)?)
+    serde_json::to_value(result).map_err(crate::core::error::KnoxError::Json)
 }
 
 #[cfg(test)]

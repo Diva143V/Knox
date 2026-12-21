@@ -137,7 +137,12 @@ fn test_ingest_actions_persist_to_storage() {
             .iter()
             .all(|action| action.files.contains(&"src/parser.rs".to_string()))
     );
-    assert!(result.results.iter().any(|action| action.action_type == "write"));
+    assert!(
+        result
+            .results
+            .iter()
+            .any(|action| action.action_type == "write")
+    );
 
     // Full-text search for clippy
     let search_filter = QueryFilter {

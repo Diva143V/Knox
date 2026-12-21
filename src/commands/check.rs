@@ -59,24 +59,15 @@ pub fn cmd_check(db: &KnoxDb, params: CheckParams) -> KnoxResult<CheckResult> {
     let start_instant = std::time::Instant::now();
     let budget = params.budget.unwrap_or(DEFAULT_CHECK_BUDGET);
 
-    if params.files.is_empty()
-        || params
-            .files
-            .iter()
-            .any(|path| path.trim().is_empty())
-    {
+    if params.files.is_empty() || params.files.iter().any(|path| path.trim().is_empty()) {
         return Err(KnoxError::InvalidInput(
             "check requires at least one non-empty file path".to_string(),
         ));
     }
 
-    let proposed_action = params
-        .proposed_action
-        .or(params.intent);
+    let proposed_action = params.proposed_action.or(params.intent);
 
-    let format = params
-        .format
-        .unwrap_or_else(|| "markdown".to_string());
+    let format = params.format.unwrap_or_else(|| "markdown".to_string());
 
     let guardrails = cmd_check_guardrails(
         db,
@@ -131,9 +122,8 @@ pub fn cmd_check(db: &KnoxDb, params: CheckParams) -> KnoxResult<CheckResult> {
 
 /// JSON adapter used by CLI and MCP transport boundaries.
 pub fn cmd_check_from_value(db: &KnoxDb, params: Value) -> KnoxResult<CheckResult> {
-    let mut input: CheckParams = serde_json::from_value(params).map_err(|e| {
-        KnoxError::InvalidInput(format!("check params must be an object: {e}"))
-    })?;
+    let mut input: CheckParams = serde_json::from_value(params)
+        .map_err(|e| KnoxError::InvalidInput(format!("check params must be an object: {e}")))?;
     if input.proposed_action.is_none() {
         if let Some(intent) = input.intent.take() {
             input.proposed_action = Some(intent);
@@ -163,11 +153,8 @@ mod tests {
     #[test]
     fn truncates_to_budget() {
         let db = KnoxDb::open_memory().unwrap();
-        let result = cmd_check_from_value(
-            &db,
-            json!({"files": ["src/parser.rs"], "budget": 10}),
-        )
-        .unwrap();
+        let result =
+            cmd_check_from_value(&db, json!({"files": ["src/parser.rs"], "budget": 10})).unwrap();
         assert!(result.budget_used <= 10);
     }
 }

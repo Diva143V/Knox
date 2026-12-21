@@ -1,9 +1,8 @@
 //! IPC adapters for model connectivity tests and local daemon probing.
 
-use knox::commands::ask::{execute_ask, AskResultDto};
+use knox::commands::ask::{AskResultDto, execute_ask};
 use knox::commands::{
-    probe_local_daemons, test_model_connection as run_model_connection_test,
-    LocalDaemonProbeConfig,
+    LocalDaemonProbeConfig, probe_local_daemons, test_model_connection as run_model_connection_test,
 };
 pub use knox::commands::{LocalDaemonStatus, ModelSettingsDto, ModelTestResultDto};
 use tauri::State;

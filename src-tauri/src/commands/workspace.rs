@@ -3,8 +3,8 @@
 use std::path::{Path, PathBuf};
 
 use knox::commands::{
-    cmd_hook_install, cmd_hook_status, cmd_hook_uninstall, cmd_init,
-    list_projects_with_egress, set_project_egress_flag,
+    cmd_hook_install, cmd_hook_status, cmd_hook_uninstall, cmd_init, list_projects_with_egress,
+    set_project_egress_flag,
 };
 use serde::{Deserialize, Serialize};
 use tauri::State;
@@ -81,18 +81,14 @@ pub async fn get_knox_md(path: String) -> Result<Option<String>, String> {
 #[tauri::command]
 pub async fn get_hook_status(path: String) -> Result<bool, String> {
     let path_buf = PathBuf::from(path);
-    tokio::task::spawn_blocking(move || {
-        cmd_hook_status(&path_buf).map_err(|e| e.to_string())
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    tokio::task::spawn_blocking(move || cmd_hook_status(&path_buf).map_err(|e| e.to_string()))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// Fetches all tracked projects from the database with egress permission state.
 #[tauri::command]
-pub async fn get_projects(
-    state: State<'_, AppState>,
-) -> Result<Vec<ProjectDto>, String> {
+pub async fn get_projects(state: State<'_, AppState>) -> Result<Vec<ProjectDto>, String> {
     let db = state.db.clone();
     tokio::task::spawn_blocking(move || {
         let db = db.blocking_lock();
@@ -125,8 +121,7 @@ pub async fn set_project_egress(
     let db = state.db.clone();
     tokio::task::spawn_blocking(move || {
         let db = db.blocking_lock();
-        set_project_egress_flag(&db, &project_id, allowed)
-            .map_err(|e| e.to_string())
+        set_project_egress_flag(&db, &project_id, allowed).map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?

@@ -2,6 +2,7 @@
 
 pub mod ask;
 pub mod begin;
+pub mod broker;
 pub mod check;
 pub mod context;
 pub mod desktop;
@@ -9,6 +10,7 @@ pub mod doctor;
 pub mod guardrails;
 pub mod handoff;
 pub mod hook;
+pub mod import;
 pub mod ingest;
 pub mod init;
 pub mod lineage;
@@ -16,6 +18,7 @@ pub mod mcp;
 pub mod metrics;
 pub mod migrate;
 pub mod model;
+pub mod profile_sync;
 pub mod query;
 pub mod record;
 pub mod scan;

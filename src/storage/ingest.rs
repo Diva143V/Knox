@@ -164,6 +164,9 @@ mod tests {
         let db = KnoxDb::open_memory().unwrap();
         assert!(get_ingest_offset(&db, "/tmp/t.jsonl").unwrap().is_none());
         set_ingest_offset(&db, "/tmp/t.jsonl", 10, 4096).unwrap();
-        assert_eq!(get_ingest_offset(&db, "/tmp/t.jsonl").unwrap(), Some((10, 4096)));
+        assert_eq!(
+            get_ingest_offset(&db, "/tmp/t.jsonl").unwrap(),
+            Some((10, 4096))
+        );
     }
 }

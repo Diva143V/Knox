@@ -356,12 +356,28 @@ fn test_query_flags_scoped() {
     knox::storage::nodes::insert_action(&db, &act_b).unwrap();
 
     // Query scoped to proj_a
-    let res_a = cmd_query("Query test", &db, None, Some("proj_a".to_string()), None, Some(10)).unwrap();
+    let res_a = cmd_query(
+        "Query test",
+        &db,
+        None,
+        Some("proj_a".to_string()),
+        None,
+        Some(10),
+    )
+    .unwrap();
     assert_eq!(res_a.results.len(), 1);
     assert_eq!(res_a.results[0].id, act_a.id);
 
     // Query scoped to file_b.rs
-    let res_b = cmd_query("Query test", &db, None, None, Some("file_b.rs".to_string()), Some(10)).unwrap();
+    let res_b = cmd_query(
+        "Query test",
+        &db,
+        None,
+        None,
+        Some("file_b.rs".to_string()),
+        Some(10),
+    )
+    .unwrap();
     assert_eq!(res_b.results.len(), 1);
     assert_eq!(res_b.results[0].id, act_b.id);
 }
@@ -395,15 +411,20 @@ fn test_retention_sweeps_prune_tables() {
     assert_eq!(doc_report.integrity_check, "ok");
 
     // Verify old rows pruned and recent rows preserved
-    let idemp_count: i64 = db.with_tx(|conn| {
-        let count = conn.query_row("SELECT COUNT(*) FROM idempotency_keys", [], |r| r.get(0))?;
-        Ok(count)
-    }).unwrap();
+    let idemp_count: i64 = db
+        .with_tx(|conn| {
+            let count =
+                conn.query_row("SELECT COUNT(*) FROM idempotency_keys", [], |r| r.get(0))?;
+            Ok(count)
+        })
+        .unwrap();
     assert_eq!(idemp_count, 1, "Only recent idempotency key should survive");
 
-    let edge_count: i64 = db.with_tx(|conn| {
-        let count = conn.query_row("SELECT COUNT(*) FROM edge_rejections", [], |r| r.get(0))?;
-        Ok(count)
-    }).unwrap();
+    let edge_count: i64 = db
+        .with_tx(|conn| {
+            let count = conn.query_row("SELECT COUNT(*) FROM edge_rejections", [], |r| r.get(0))?;
+            Ok(count)
+        })
+        .unwrap();
     assert_eq!(edge_count, 1, "Only recent edge rejection should survive");
 }

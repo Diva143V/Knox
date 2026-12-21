@@ -2,11 +2,11 @@
 //! Validates the complete user and agent workflow:
 //! init -> ingest -> query -> status -> MCP interaction -> scan.
 
+use chrono::Utc;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
-use chrono::Utc;
 use tempfile::tempdir;
 
 use knox::commands::*;
@@ -88,7 +88,11 @@ fn test_e2e_init_ingest_query_status_walkthrough() {
 }
 
 fn record_e2e_mcp_action(db: &KnoxDb) {
-    let start_res = dispatch("knox_begin", json!({"actor": "e2e-agent", "workspace": "demo"}), db);
+    let start_res = dispatch(
+        "knox_begin",
+        json!({"actor": "e2e-agent", "workspace": "demo"}),
+        db,
+    );
     let session_id = start_res.result.unwrap()["scope"]["session_id"]
         .as_str()
         .unwrap()
@@ -132,13 +136,17 @@ fn test_e2e_mcp_context_and_human_scan_flow() {
     let db = KnoxDb::open(&db_path).unwrap();
 
     // Register project "demo" so ingest and context queries can scope to it
-    knox::storage::nodes::insert_project(&db, &knox::core::types::Project {
-        id: knox::core::ids::ProjectId("demo".to_string()),
-        name: "demo".to_string(),
-        path: "demo".to_string(),
-        remote: None,
-        created_at: Utc::now(),
-    }).unwrap();
+    knox::storage::nodes::insert_project(
+        &db,
+        &knox::core::types::Project {
+            id: knox::core::ids::ProjectId("demo".to_string()),
+            name: "demo".to_string(),
+            path: "demo".to_string(),
+            remote: None,
+            created_at: Utc::now(),
+        },
+    )
+    .unwrap();
 
     cmd_ingest(&fixture_transcript_path(), &db, false).unwrap();
 

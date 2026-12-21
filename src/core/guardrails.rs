@@ -71,9 +71,13 @@ pub fn scrub_secrets(input: &str) -> String {
 
     for pattern in SECRET_PATTERNS.iter() {
         if pattern.as_str().starts_with("(Bearer") {
-            sanitized = pattern.replace_all(&sanitized, "$1[REDACTED_SECRET]").into_owned();
+            sanitized = pattern
+                .replace_all(&sanitized, "$1[REDACTED_SECRET]")
+                .into_owned();
         } else {
-            sanitized = pattern.replace_all(&sanitized, "[REDACTED_SECRET]").into_owned();
+            sanitized = pattern
+                .replace_all(&sanitized, "[REDACTED_SECRET]")
+                .into_owned();
         }
     }
 
@@ -206,7 +210,17 @@ mod tests {
         };
 
         sanitize_delta(&mut delta);
-        assert!(delta.diff_hunk.unwrap().contains("[diff truncated: exceeded byte limit]"));
-        assert!(delta.deleted_code.unwrap().contains("[deleted code snippet truncated: exceeded byte limit]"));
+        assert!(
+            delta
+                .diff_hunk
+                .unwrap()
+                .contains("[diff truncated: exceeded byte limit]")
+        );
+        assert!(
+            delta
+                .deleted_code
+                .unwrap()
+                .contains("[deleted code snippet truncated: exceeded byte limit]")
+        );
     }
 }

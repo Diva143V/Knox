@@ -3,8 +3,8 @@
 use serde::Serialize;
 
 use crate::core::budget::estimate_tokens;
-use crate::core::types::KnoxAction;
 use crate::core::format::{format_compact_digest, format_markdown_digest};
+use crate::core::types::KnoxAction;
 use crate::mcp::protocol::ToolDescription;
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]

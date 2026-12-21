@@ -3,17 +3,19 @@
 use anyhow::Context;
 
 use crate::cli::args::{
-    AskArgs, CheckArgs, Commands, DoctorArgs, ExportArgs, HookAction, HookArgs, ImportArgs, IngestArgs, InitArgs, KnoxCli,
-    MetricsArgs, MigrationAction, MigrationArgs, ModelArgs, ModelSubcommand, QueryArgs, ScanArgs, StatusArgs, TraceArgs,
-    UpdateArgs,
+    AskArgs, BrokerArgs, BrokerSubcommand, CheckArgs, Commands, DoctorArgs, ExportArgs,
+    ExportSubcommand, HookAction, HookArgs, ImportArgs, ImportSubcommand, IngestArgs, InitArgs,
+    KnoxCli, MetricsArgs, MigrationAction, MigrationArgs, ModelArgs, ModelSubcommand, QueryArgs,
+    ScanArgs, StatusArgs, TraceArgs, UpdateArgs,
 };
 use crate::commands::{
-    cmd_ask_from_value, cmd_check_from_value, cmd_doctor, cmd_export, cmd_hook_install, cmd_hook_uninstall, cmd_ingest,
-    cmd_init, cmd_metrics,
-    cmd_query, cmd_scan, cmd_status, cmd_trace_from_value, export_to_file, format_ask_response, format_doctor_report, format_ingest_report,
-    format_metrics_report, format_query_results_json, format_query_results_table,
-    format_scan_report, format_status_json, format_status_report, import_from_file,
-    migration_apply, migration_check, migration_consolidate, migration_restore, migration_split,
+    cmd_ask_from_value, cmd_check_from_value, cmd_doctor, cmd_export, cmd_hook_install,
+    cmd_hook_uninstall, cmd_ingest, cmd_init, cmd_metrics, cmd_query, cmd_scan, cmd_status,
+    cmd_trace_from_value, export_to_file, format_ask_response, format_doctor_report,
+    format_ingest_report, format_metrics_report, format_query_results_json,
+    format_query_results_table, format_scan_report, format_status_json, format_status_report,
+    import_from_file, migration_apply, migration_check, migration_consolidate, migration_restore,
+    migration_split,
 };
 use crate::core::config::KnoxConfig;
 use crate::open_knox_db;
@@ -50,6 +52,7 @@ pub fn dispatch(cli: KnoxCli, config: &KnoxConfig) -> anyhow::Result<()> {
         Some(Commands::Check(args)) => handle_check(args, &open_db(config)?),
         Some(Commands::Trace(args)) => handle_trace(args, &open_db(config)?),
         Some(Commands::Update(args)) => handle_update(args, &open_db(config)?),
+        Some(Commands::Broker(args)) => handle_broker(args),
         Some(Commands::Serve(_args)) => handle_serve(config),
     }
 }
@@ -188,6 +191,14 @@ pub fn handle_migrate(args: MigrationArgs, config: &KnoxConfig) -> anyhow::Resul
             let report = migration_consolidate(&target_db, &source_path)?;
             println!("{}", serde_json::to_string_pretty(&report)?);
         }
+        MigrationAction::Relate { profile } => {
+            let profile_paths = crate::core::profile::ProfilePaths::resolve(
+                crate::core::profile::ProfileId::sanitize(&profile),
+            );
+            let report =
+                crate::commands::profile_sync::migrate_sqlite_to_relate(&path, &profile_paths)?;
+            println!("{}", serde_json::to_string_pretty(&report)?);
+        }
     }
     Ok(())
 }
@@ -204,6 +215,35 @@ pub fn handle_init(args: InitArgs, config: &KnoxConfig) -> anyhow::Result<()> {
 }
 
 pub fn handle_export(args: ExportArgs, db: &KnoxDb) -> anyhow::Result<()> {
+    if let Some(ExportSubcommand::Decisions { repo, project }) = args.action {
+        let mut all_actions = Vec::new();
+        let mut cursor = None;
+        loop {
+            let filter = crate::core::types::QueryFilter {
+                project: project.clone(),
+                limit: 1000,
+                cursor,
+                ..Default::default()
+            };
+            let res = crate::storage::queries::query_actions(db, &filter)?;
+            if res.results.is_empty() {
+                break;
+            }
+            all_actions.extend(res.results);
+            if res.next.is_none() {
+                break;
+            }
+            cursor = res.next;
+        }
+        let count =
+            crate::commands::profile_sync::export_shared_decisions_jsonl(&repo, &all_actions)?;
+        println!(
+            "Exported {} shared decisions to {}",
+            count,
+            repo.join(".knox/shared-decisions.jsonl").display()
+        );
+        return Ok(());
+    }
     match args.output {
         Some(path) => {
             let report = export_to_file(db, args.project.as_deref(), &path)
@@ -231,8 +271,60 @@ pub fn handle_export(args: ExportArgs, db: &KnoxDb) -> anyhow::Result<()> {
 }
 
 pub fn handle_import(args: ImportArgs, db: &KnoxDb) -> anyhow::Result<()> {
-    let report = import_from_file(db, &args.input)
-        .with_context(|| format!("Failed to import {}", args.input.display()))?;
+    if let Some(action) = args.action {
+        match action {
+            ImportSubcommand::Graphify {
+                path,
+                project,
+                profile,
+            } => {
+                let profile_paths = crate::core::profile::ProfilePaths::resolve(
+                    crate::core::profile::ProfileId::sanitize(&profile),
+                );
+                profile_paths.ensure_dirs()?;
+                let adapter = crate::storage::relate_adapter::RelateAdapter::open(
+                    crate::storage::relate_adapter::RelateConfig::new(
+                        &profile_paths.store_dir,
+                        crate::storage::relate_adapter::OpenMode::ReadWrite,
+                    ),
+                )?;
+                let receipt = crate::commands::import::import_graphify_file(
+                    &adapter,
+                    &path,
+                    &project,
+                    &std::collections::HashSet::new(),
+                )?;
+                println!("{}", serde_json::to_string_pretty(&receipt)?);
+                return Ok(());
+            }
+            ImportSubcommand::Decisions {
+                repo,
+                profile,
+                actor,
+            } => {
+                let profile_paths = crate::core::profile::ProfilePaths::resolve(
+                    crate::core::profile::ProfileId::sanitize(&profile),
+                );
+                profile_paths.ensure_dirs()?;
+                let adapter = crate::storage::relate_adapter::RelateAdapter::open(
+                    crate::storage::relate_adapter::RelateConfig::new(
+                        &profile_paths.store_dir,
+                        crate::storage::relate_adapter::OpenMode::ReadWrite,
+                    ),
+                )?;
+                let count = crate::commands::profile_sync::import_shared_decisions_jsonl(
+                    &repo, &adapter, &actor,
+                )?;
+                println!("Imported {} shared decisions", count);
+                return Ok(());
+            }
+        }
+    }
+    let input = args
+        .input
+        .ok_or_else(|| anyhow::anyhow!("Missing JSONL input path. Use `knox import <file>` or a subcommand (`graphify`, `decisions`)."))?;
+    let report = import_from_file(db, &input)
+        .with_context(|| format!("Failed to import {}", input.display()))?;
     println!(
         "Imported {} projects, {} sessions, {} actions ({} already present)",
         report.projects, report.sessions, report.actions, report.skipped
@@ -308,10 +400,7 @@ pub fn handle_hook(args: HookArgs, config: &KnoxConfig) -> anyhow::Result<()> {
             cmd_hook_install(&args.project).with_context(|| {
                 format!("Failed to install git hooks in {}", args.project.display())
             })?;
-            println!(
-                "Installed Knox git hooks in {}",
-                args.project.display()
-            );
+            println!("Installed Knox git hooks in {}", args.project.display());
         }
         HookAction::Uninstall => {
             cmd_hook_uninstall(&args.project).with_context(|| {
@@ -320,10 +409,7 @@ pub fn handle_hook(args: HookArgs, config: &KnoxConfig) -> anyhow::Result<()> {
                     args.project.display()
                 )
             })?;
-            println!(
-                "Uninstalled Knox git hooks from {}",
-                args.project.display()
-            );
+            println!("Uninstalled Knox git hooks from {}", args.project.display());
         }
         HookAction::RecordCommit => {
             let db = open_db(config)?;
@@ -332,9 +418,9 @@ pub fn handle_hook(args: HookArgs, config: &KnoxConfig) -> anyhow::Result<()> {
                 &db,
                 args.message_file.as_deref(),
                 args.message.as_deref(),
-            ).with_context(|| {
-                format!("Failed to record commit in {}", args.project.display())
-            })? {
+            )
+            .with_context(|| format!("Failed to record commit in {}", args.project.display()))?
+            {
                 println!("Recorded commit into action {}", id);
             }
         }
@@ -354,6 +440,26 @@ pub fn handle_update(args: UpdateArgs, db: &KnoxDb) -> anyhow::Result<()> {
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {
         println!("{}", crate::commands::format_update_report_table(&report));
+    }
+    Ok(())
+}
+
+pub fn handle_broker(args: BrokerArgs) -> anyhow::Result<()> {
+    match args.action {
+        BrokerSubcommand::Start {
+            profile,
+            idle_timeout_secs,
+        } => {
+            crate::commands::broker::run_broker_start(&profile, idle_timeout_secs)?;
+        }
+        BrokerSubcommand::Status { profile } => {
+            let resp = crate::commands::broker::run_broker_status(&profile)?;
+            println!("{}", serde_json::to_string_pretty(&resp)?);
+        }
+        BrokerSubcommand::Stop { profile } => {
+            let resp = crate::commands::broker::run_broker_stop(&profile)?;
+            println!("{}", serde_json::to_string_pretty(&resp)?);
+        }
     }
     Ok(())
 }

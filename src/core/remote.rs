@@ -41,8 +41,12 @@ pub fn normalize_remote_url(raw: &str) -> Option<String> {
             let rest = &after_user[colon_idx + 1..];
             if let Some(port_slash) = rest.find('/') {
                 let port_candidate = &rest[..port_slash];
-                if !port_candidate.is_empty() && port_candidate.chars().all(|c| c.is_ascii_digit()) {
-                    format!("{host_part}/{}", rest[port_slash + 1..].trim_start_matches('/'))
+                if !port_candidate.is_empty() && port_candidate.chars().all(|c| c.is_ascii_digit())
+                {
+                    format!(
+                        "{host_part}/{}",
+                        rest[port_slash + 1..].trim_start_matches('/')
+                    )
                 } else {
                     format!("{host_part}/{}", rest.trim_start_matches('/'))
                 }
