@@ -191,4 +191,8 @@ pub trait KnoxStore: Send + Sync {
 
     /// Returns storage health and size metrics.
     fn health(&self) -> KnoxResult<StorageStats>;
+
+    fn compact(&self) -> KnoxResult<u64> {
+        Ok(0)
+    }
 }

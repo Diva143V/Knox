@@ -127,7 +127,7 @@ pub struct MigratedGuardrail {
     pub active: bool,
 }
 
-#[derive(Default)]
+#[derive(Default, Serialize, Deserialize)]
 struct GraphState {
     actions: HashMap<String, KnoxAction>,
     authors: HashMap<String, String>,
@@ -144,6 +144,8 @@ struct GraphState {
     guardrail_rules: HashMap<String, MigratedGuardrail>,
     closed_sessions: HashSet<String>,
     wal_offset: u64,
+    #[serde(skip)]
+    snapshot_mtime: Option<std::time::SystemTime>,
 }
 
 impl GraphState {
@@ -287,7 +289,7 @@ impl RelateAdapter {
             OpenMode::Follow => None,
         };
 
-        let mut state = GraphState::default();
+        let mut state = Self::load_snapshot(&config.store_dir)?;
         if let Some(ref overlay) = config.overlay_dir {
             let overlay_wal = Self::wal_path_for(overlay);
             if overlay_wal.exists() {
@@ -326,6 +328,24 @@ impl RelateAdapter {
         dir.join("wal.jsonl")
     }
 
+    fn snapshot_path_for(dir: &Path) -> PathBuf {
+        dir.join("snapshot.json")
+    }
+
+    fn load_snapshot(dir: &Path) -> KnoxResult<GraphState> {
+        let path = Self::snapshot_path_for(dir);
+        if !path.is_file() {
+            return Ok(GraphState::default());
+        }
+        let mtime = fs::metadata(&path).and_then(|m| m.modified()).ok();
+        let file = File::open(&path)?;
+        let reader = BufReader::new(file);
+        let mut state: GraphState = serde_json::from_reader(reader)?;
+        state.wal_offset = 0;
+        state.snapshot_mtime = mtime;
+        Ok(state)
+    }
+
     fn ensure_writable(&self) -> KnoxResult<()> {
         if self.config.mode != OpenMode::ReadWrite {
             return Err(KnoxError::DatabaseBusy(
@@ -337,6 +357,16 @@ impl RelateAdapter {
 
     fn follow_latest(&self, state: &mut GraphState) -> KnoxResult<()> {
         let wal_path = self.wal_path();
+        let snap_path = Self::snapshot_path_for(&self.config.store_dir);
+        let wal_len = fs::metadata(&wal_path).map(|m| m.len()).unwrap_or(0);
+        let snap_mtime = fs::metadata(&snap_path).and_then(|m| m.modified()).ok();
+        if wal_len < state.wal_offset || snap_mtime != state.snapshot_mtime {
+            *state = Self::load_snapshot(&self.config.store_dir)?;
+            if wal_path.exists() {
+                state.wal_offset = replay_wal(&wal_path, 0, state)?;
+            }
+            return Ok(());
+        }
         if wal_path.exists() {
             state.wal_offset = replay_wal(&wal_path, state.wal_offset, state)?;
         }
@@ -946,11 +976,66 @@ impl KnoxStore for RelateAdapter {
             schema_version: 12,
         })
     }
+
+    fn compact(&self) -> KnoxResult<u64> {
+        self.ensure_writable()?;
+        let mut g = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        let wal_path = self.wal_path();
+        let reclaimed = fs::metadata(&wal_path).map(|m| m.len()).unwrap_or(0);
+        let snap_path = Self::snapshot_path_for(&self.config.store_dir);
+        let tmp_path = self.config.store_dir.join("snapshot.json.tmp");
+        let file = File::create(&tmp_path)?;
+        serde_json::to_writer(file, &*g)?;
+        fs::rename(&tmp_path, &snap_path)?;
+        if wal_path.exists() {
+            OpenOptions::new()
+                .write(true)
+                .truncate(true)
+                .open(&wal_path)?;
+        }
+        g.wal_offset = 0;
+        g.snapshot_mtime = fs::metadata(&snap_path).and_then(|m| m.modified()).ok();
+        Ok(reclaimed)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_compact_reclaims_wal_and_preserves_state_across_reopen() {
+        let dir = tempfile::tempdir().unwrap();
+        let writer =
+            RelateAdapter::open(RelateConfig::new(dir.path(), OpenMode::ReadWrite)).unwrap();
+        let reader = RelateAdapter::open(RelateConfig::new(dir.path(), OpenMode::Follow)).unwrap();
+        let receipt = writer
+            .record_batch(WriteBatch {
+                actor: "agent".to_string(),
+                actions: vec![KnoxAction {
+                    actor: "agent".to_string(),
+                    action_type: "decision".to_string(),
+                    summary: "Compact WAL into snapshot".to_string(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(receipt.committed_ids.len(), 1);
+        let reclaimed = writer.compact().unwrap();
+        assert!(reclaimed > 0);
+        assert_eq!(fs::metadata(writer.wal_path()).unwrap().len(), 0);
+        let ctx_reader = reader.read_context(ContextScope::default(), 800).unwrap();
+        assert_eq!(ctx_reader.actions.len(), 1);
+        drop(writer);
+        drop(reader);
+
+        let reopened =
+            RelateAdapter::open(RelateConfig::new(dir.path(), OpenMode::ReadWrite)).unwrap();
+        let ctx = reopened.read_context(ContextScope::default(), 800).unwrap();
+        assert_eq!(ctx.actions.len(), 1);
+        assert_eq!(ctx.actions[0].summary, "Compact WAL into snapshot");
+    }
 
     #[test]
     fn test_active_code_keys_drives_soft_invalidation_on_removal() {

@@ -66,6 +66,15 @@ impl GraphifyJsonAdapter {
         previous_keys: &HashSet<String>,
     ) -> KnoxResult<CodeDelta> {
         let parsed: GraphifyFile = serde_json::from_str(raw)?;
+        self.convert_parsed(parsed, project, previous_keys)
+    }
+
+    fn convert_parsed(
+        &self,
+        parsed: GraphifyFile,
+        project: &str,
+        previous_keys: &HashSet<String>,
+    ) -> KnoxResult<CodeDelta> {
         let mut files = Vec::new();
         let mut symbols = Vec::new();
         let mut seen_keys = HashSet::new();
@@ -149,8 +158,10 @@ impl CodeGraphImporter for GraphifyJsonAdapter {
         project: &str,
         previous_keys: &HashSet<String>,
     ) -> KnoxResult<CodeDelta> {
-        let raw = fs::read_to_string(path)?;
-        self.parse_str(&raw, project, previous_keys)
+        let file = fs::File::open(path)?;
+        let reader = std::io::BufReader::new(file);
+        let parsed: GraphifyFile = serde_json::from_reader(reader)?;
+        self.convert_parsed(parsed, project, previous_keys)
     }
 }
 

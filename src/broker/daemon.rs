@@ -73,6 +73,13 @@ impl BrokerDaemon {
             }
         }
 
+        if fs::metadata(self.store.wal_path())
+            .map(|m| m.len())
+            .unwrap_or(0)
+            > 1024 * 1024
+        {
+            let _ = self.store.compact();
+        }
         let _ = fs::remove_file(&self.paths.broker_state_path);
         Ok(())
     }
