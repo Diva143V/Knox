@@ -1,4 +1,7 @@
-use std::collections::{HashMap, HashSet};
+pub mod auth;
+pub mod sync;
+
+use std::collections::HashSet;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::Arc;
@@ -6,11 +9,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+pub use auth::{AuthVerifier, JwtClaimsVerifier, Principal, Scope, TokenVerifier};
 use knox::core::types::KnoxAction;
 use knox::kernel::KnoxKernel;
 use knox::storage::store::{ContextScope, GuardrailCheck, TraceAnchor, TraceOpts, WriteBatch};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+pub use sync::{
+    InMemorySyncAdapter, JsonlSyncAdapter, SyncDecision, SyncPullResponse, SyncPushReceipt,
+    SyncStore,
+};
 
 pub const MCP_SPEC_VERSION: &str = "2026-07-28";
 pub const TOOL_NAMES: &[&str] = &[
@@ -23,40 +31,6 @@ pub const TOOL_NAMES: &[&str] = &[
     "knox_ask",
     "knox_update",
 ];
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum Scope {
-    Read,
-    Write,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Principal {
-    pub subject: String,
-    pub org: String,
-    pub scopes: HashSet<Scope>,
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct AuthVerifier {
-    tokens: HashMap<String, Principal>,
-}
-
-impl AuthVerifier {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn register_token(&mut self, token: impl Into<String>, principal: Principal) {
-        self.tokens.insert(token.into(), principal);
-    }
-
-    pub fn verify_bearer(&self, auth_header: Option<&str>) -> Option<&Principal> {
-        let header = auth_header?.trim();
-        let token = header.strip_prefix("Bearer ")?.trim();
-        self.tokens.get(token)
-    }
-}
 
 #[derive(Clone, Debug)]
 pub struct GatewayConfig {
@@ -104,21 +78,37 @@ pub struct HttpResponse {
 
 pub struct KnoxGateway {
     config: GatewayConfig,
-    auth: AuthVerifier,
+    auth: Arc<dyn TokenVerifier>,
     kernel: Option<Arc<KnoxKernel>>,
+    sync_store: Arc<dyn SyncStore>,
 }
 
 impl KnoxGateway {
     pub fn new(config: GatewayConfig, auth: AuthVerifier) -> Self {
         Self {
             config,
+            auth: Arc::new(auth),
+            kernel: None,
+            sync_store: Arc::new(InMemorySyncAdapter::new()),
+        }
+    }
+
+    pub fn with_verifier(config: GatewayConfig, auth: Arc<dyn TokenVerifier>) -> Self {
+        Self {
+            config,
             auth,
             kernel: None,
+            sync_store: Arc::new(InMemorySyncAdapter::new()),
         }
     }
 
     pub fn with_kernel(mut self, kernel: Arc<KnoxKernel>) -> Self {
         self.kernel = Some(kernel);
+        self
+    }
+
+    pub fn with_sync_store(mut self, sync_store: Arc<dyn SyncStore>) -> Self {
+        self.sync_store = sync_store;
         self
     }
 
@@ -135,7 +125,7 @@ impl KnoxGateway {
             };
         }
 
-        let Some(principal) = self.auth.verify_bearer(req.authorization.as_deref()) else {
+        let Some(principal) = self.auth.verify(req.authorization.as_deref()) else {
             return HttpResponse {
                 status: 401,
                 content_type: "application/json".to_string(),
@@ -143,7 +133,13 @@ impl KnoxGateway {
             };
         };
 
-        match (req.method.as_str(), req.path.as_str()) {
+        let (route, query) = req
+            .path
+            .split_once('?')
+            .map(|(p, q)| (p, Some(q)))
+            .unwrap_or((req.path.as_str(), None));
+
+        match (req.method.as_str(), route) {
             ("POST", "/mcp") => {
                 if !principal.scopes.contains(&Scope::Read) {
                     return HttpResponse {
@@ -152,7 +148,7 @@ impl KnoxGateway {
                         body: json!({ "error": "insufficient_scope" }).to_string(),
                     };
                 }
-                let payload = self.dispatch_mcp_body(&req.body, principal);
+                let payload = self.dispatch_mcp_body(&req.body, &principal);
                 if req.accept_sse {
                     HttpResponse {
                         status: 200,
@@ -186,10 +182,51 @@ impl KnoxGateway {
                         body: json!({ "error": "write_scope_required" }).to_string(),
                     };
                 }
-                HttpResponse {
-                    status: 200,
-                    content_type: "application/json".to_string(),
-                    body: json!({ "status": "synced", "org": principal.org }).to_string(),
+                let items = parse_sync_items(&req.body, &principal);
+                match self.sync_store.push_decisions(&principal.org, items) {
+                    Ok(receipt) => HttpResponse {
+                        status: 200,
+                        content_type: "application/json".to_string(),
+                        body: serde_json::to_string(&receipt).unwrap_or_else(|_| "{}".to_string()),
+                    },
+                    Err(e) => HttpResponse {
+                        status: 500,
+                        content_type: "application/json".to_string(),
+                        body: json!({ "error": e.to_string() }).to_string(),
+                    },
+                }
+            }
+            ("GET", "/sync/decisions") => {
+                if !self.config.egress_enabled {
+                    return HttpResponse {
+                        status: 403,
+                        content_type: "application/json".to_string(),
+                        body: json!({
+                            "error": "egress_disabled",
+                            "message": "Outbound delta sync blocked because projects.egress = 0"
+                        })
+                        .to_string(),
+                    };
+                }
+                if !principal.scopes.contains(&Scope::Read) {
+                    return HttpResponse {
+                        status: 403,
+                        content_type: "application/json".to_string(),
+                        body: json!({ "error": "insufficient_scope" }).to_string(),
+                    };
+                }
+                let cursor = parse_cursor_param(query);
+                match self.sync_store.pull_decisions(&principal.org, cursor) {
+                    Ok(resp) => HttpResponse {
+                        status: 200,
+                        content_type: "application/json".to_string(),
+                        body: serde_json::to_string(&resp).unwrap_or_else(|_| "{}".to_string()),
+                    },
+                    Err(e) => HttpResponse {
+                        status: 500,
+                        content_type: "application/json".to_string(),
+                        body: json!({ "error": e.to_string() }).to_string(),
+                    },
                 }
             }
             _ => HttpResponse {
@@ -406,6 +443,56 @@ impl Drop for RunningGateway {
     }
 }
 
+fn parse_cursor_param(query: Option<&str>) -> usize {
+    let Some(q) = query else {
+        return 0;
+    };
+    for pair in q.split('&') {
+        if let Some((k, v)) = pair.split_once('=')
+            && k == "cursor"
+        {
+            return v.parse::<usize>().unwrap_or(0);
+        }
+    }
+    0
+}
+
+fn parse_sync_items(body: &str, principal: &Principal) -> Vec<SyncDecision> {
+    let Ok(val) = serde_json::from_str::<Value>(body) else {
+        return Vec::new();
+    };
+    let arr = val
+        .get("items")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_else(|| {
+            if val.is_array() {
+                val.as_array().cloned().unwrap_or_default()
+            } else if val.is_object() && val.get("summary").is_some() {
+                vec![val]
+            } else {
+                Vec::new()
+            }
+        });
+    arr.into_iter()
+        .filter_map(|item| {
+            let summary = item.get("summary").and_then(Value::as_str)?.to_string();
+            let id = item
+                .get("id")
+                .and_then(Value::as_str)
+                .map(ToString::to_string)
+                .unwrap_or_else(|| format!("{}-{}", principal.org, summary.len()));
+            Some(SyncDecision {
+                id,
+                org: principal.org.clone(),
+                actor: principal.subject.clone(),
+                summary,
+                payload: item,
+            })
+        })
+        .collect()
+}
+
 pub fn spawn_http_gateway(
     gateway: Arc<KnoxGateway>,
     addr: &str,
@@ -423,11 +510,14 @@ pub fn spawn_http_gateway(
                     if stop_bg.load(Ordering::SeqCst) {
                         break;
                     }
-                    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-                    if let Some(req) = read_http_request(&mut stream) {
-                        let resp = gateway.handle(&req);
-                        let _ = write_http_response(&mut stream, &resp);
-                    }
+                    let gw = gateway.clone();
+                    thread::spawn(move || {
+                        let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+                        if let Some(req) = read_http_request(&mut stream) {
+                            let resp = gw.handle(&req);
+                            let _ = write_http_response(&mut stream, &resp);
+                        }
+                    });
                 }
                 Err(_) => break,
             }
@@ -600,5 +690,108 @@ mod tests {
         });
         assert_eq!(resp.status, 403);
         assert!(resp.body.contains("egress_disabled"));
+    }
+
+    #[test]
+    fn test_jsonl_sync_push_pull_persists_across_reopen() {
+        let dir = std::env::temp_dir().join(format!("knox-gw-sync-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let sync = JsonlSyncAdapter::new(&dir);
+        let push = sync
+            .push_decisions(
+                "acme",
+                vec![SyncDecision {
+                    id: "d1".to_string(),
+                    org: "acme".to_string(),
+                    actor: "alice".to_string(),
+                    summary: "Use KnoxStore seam".to_string(),
+                    payload: json!({}),
+                }],
+            )
+            .unwrap();
+        assert_eq!(push.accepted, 1);
+        assert_eq!(push.cursor, 1);
+
+        let reopened = JsonlSyncAdapter::new(&dir);
+        let pull = reopened.pull_decisions("acme", 0).unwrap();
+        assert_eq!(pull.items.len(), 1);
+        assert_eq!(pull.next_cursor, 1);
+        assert_eq!(pull.items[0].summary, "Use KnoxStore seam");
+        let empty = reopened.pull_decisions("acme", 1).unwrap();
+        assert!(empty.items.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_jwt_claims_verifier_validates_iss_aud_exp_and_scopes() {
+        fn b64url(s: &str) -> String {
+            const TBL: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+            let bytes = s.as_bytes();
+            let mut out = String::new();
+            let mut i = 0;
+            while i < bytes.len() {
+                let b0 = bytes[i] as u32;
+                let b1 = if i + 1 < bytes.len() {
+                    bytes[i + 1] as u32
+                } else {
+                    0
+                };
+                let b2 = if i + 2 < bytes.len() {
+                    bytes[i + 2] as u32
+                } else {
+                    0
+                };
+                let n = (b0 << 16) | (b1 << 8) | b2;
+                out.push(TBL[((n >> 18) & 63) as usize] as char);
+                out.push(TBL[((n >> 12) & 63) as usize] as char);
+                if i + 1 < bytes.len() {
+                    out.push(TBL[((n >> 6) & 63) as usize] as char);
+                }
+                if i + 2 < bytes.len() {
+                    out.push(TBL[(n & 63) as usize] as char);
+                }
+                i += 3;
+            }
+            out
+        }
+
+        let future = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            + 3600;
+        let verifier = JwtClaimsVerifier::new("https://token.github.com", "knox-gw", "default");
+        let good_payload = format!(
+            r#"{{"iss":"https://token.github.com","aud":"knox-gw","exp":{future},"sub":"bob","org":"acme","scope":"knox:read knox:write"}}"#
+        );
+        let good = format!(
+            "Bearer {}.{}.sig",
+            b64url(r#"{"alg":"none"}"#),
+            b64url(&good_payload)
+        );
+        let p = verifier.verify(Some(&good)).unwrap();
+        assert_eq!(p.subject, "bob");
+        assert_eq!(p.org, "acme");
+        assert!(p.scopes.contains(&Scope::Read));
+        assert!(p.scopes.contains(&Scope::Write));
+
+        let expired_payload =
+            r#"{"iss":"https://token.github.com","aud":"knox-gw","exp":1,"sub":"bob"}"#;
+        let expired = format!(
+            "Bearer {}.{}.sig",
+            b64url(r#"{"alg":"none"}"#),
+            b64url(expired_payload)
+        );
+        assert!(verifier.verify(Some(&expired)).is_none());
+
+        let bad_aud_payload = format!(
+            r#"{{"iss":"https://token.github.com","aud":"other","exp":{future},"sub":"bob"}}"#
+        );
+        let bad_aud = format!(
+            "Bearer {}.{}.sig",
+            b64url(r#"{"alg":"none"}"#),
+            b64url(&bad_aud_payload)
+        );
+        assert!(verifier.verify(Some(&bad_aud)).is_none());
     }
 }
