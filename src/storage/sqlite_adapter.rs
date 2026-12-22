@@ -1,4 +1,4 @@
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use crate::commands::context::{ContextParams, cmd_context};
 use crate::commands::guardrails::{CheckGuardrailsParams, cmd_check_guardrails};
@@ -15,21 +15,28 @@ use crate::storage::store::{
 };
 
 pub struct SqliteAdapter {
-    db: Mutex<KnoxDb>,
+    db: Arc<Mutex<KnoxDb>>,
     read_only_migration_mode: bool,
 }
 
 impl SqliteAdapter {
     pub fn new(db: KnoxDb) -> Self {
         Self {
-            db: Mutex::new(db),
+            db: Arc::new(Mutex::new(db)),
+            read_only_migration_mode: false,
+        }
+    }
+
+    pub fn from_shared(db: Arc<Mutex<KnoxDb>>) -> Self {
+        Self {
+            db,
             read_only_migration_mode: false,
         }
     }
 
     pub fn read_only(db: KnoxDb) -> Self {
         Self {
-            db: Mutex::new(db),
+            db: Arc::new(Mutex::new(db)),
             read_only_migration_mode: true,
         }
     }

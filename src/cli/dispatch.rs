@@ -277,6 +277,10 @@ pub fn handle_import(args: ImportArgs, db: &KnoxDb) -> anyhow::Result<()> {
                 path,
                 project,
                 profile,
+                run,
+                repo,
+                force,
+                no_cluster,
             } => {
                 let profile_paths = crate::core::profile::ProfilePaths::resolve(
                     crate::core::profile::ProfileId::sanitize(&profile),
@@ -288,13 +292,31 @@ pub fn handle_import(args: ImportArgs, db: &KnoxDb) -> anyhow::Result<()> {
                         crate::storage::relate_adapter::OpenMode::ReadWrite,
                     ),
                 )?;
-                let receipt = crate::commands::import::import_graphify_file(
-                    &adapter,
-                    &path,
-                    &project,
-                    &std::collections::HashSet::new(),
-                )?;
-                println!("{}", serde_json::to_string_pretty(&receipt)?);
+                if run {
+                    let lock_path = profile_paths.telemetry_dir.join("graphify_import.lock");
+                    let prev = crate::storage::store::KnoxStore::active_code_keys(&adapter)?;
+                    match crate::commands::import::run_and_import_graphify(
+                        &adapter,
+                        crate::commands::import::GraphifyRunOpts {
+                            repo_root: &repo,
+                            project: &project,
+                            previous_keys: &prev,
+                            lock_path: &lock_path,
+                            debounce: std::time::Duration::from_secs(2),
+                            force,
+                            no_cluster,
+                        },
+                    )? {
+                        Some(receipt) => println!("{}", serde_json::to_string_pretty(&receipt)?),
+                        None => println!("Skipped graphify update (debounce active)"),
+                    }
+                } else {
+                    let prev = crate::storage::store::KnoxStore::active_code_keys(&adapter)?;
+                    let receipt = crate::commands::import::import_graphify_file(
+                        &adapter, &path, &project, &prev,
+                    )?;
+                    println!("{}", serde_json::to_string_pretty(&receipt)?);
+                }
                 return Ok(());
             }
             ImportSubcommand::Decisions {
@@ -344,6 +366,49 @@ pub fn handle_ingest(args: IngestArgs, db: &KnoxDb) -> anyhow::Result<()> {
 }
 
 pub fn handle_scan(args: ScanArgs, db: &KnoxDb) -> anyhow::Result<()> {
+    if args.code {
+        let project_name = args
+            .project
+            .canonicalize()
+            .ok()
+            .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
+            .unwrap_or_else(|| "default".to_string());
+        let profile_id = crate::core::profile::ProfileId::from_repo(&args.project, None);
+        let paths = crate::core::profile::ProfilePaths::resolve(profile_id);
+        paths.ensure_dirs()?;
+        let lock_path = paths.telemetry_dir.join("code_scan.lock");
+        let Some(_guard) = crate::commands::import::HookDebounceGuard::try_acquire(
+            &lock_path,
+            std::time::Duration::from_secs(2),
+        )?
+        else {
+            println!("Skipped code scan (debounce active)");
+            return Ok(());
+        };
+        let store = crate::storage::relate_adapter::RelateAdapter::open(
+            crate::storage::relate_adapter::RelateConfig::new(
+                &paths.store_dir,
+                crate::storage::relate_adapter::OpenMode::ReadWrite,
+            ),
+        )?;
+        let prev = crate::storage::store::KnoxStore::active_code_keys(&store)?;
+        let receipt = crate::commands::import::scan_code_repo(
+            &store,
+            &args.project,
+            &project_name,
+            &prev,
+            args.cluster,
+        )?;
+        println!(
+            "Code scan complete: {} nodes, {} edges, {} extracted bridge edges, {} inferred bridge edges, {} soft-invalidated",
+            receipt.nodes_upserted,
+            receipt.edges_upserted,
+            receipt.bridge_edges_extracted,
+            receipt.bridge_edges_inferred,
+            receipt.soft_invalidated
+        );
+        return Ok(());
+    }
     let report = cmd_scan(&args.project, db).with_context(|| {
         format!(
             "Failed to scan staged git files in {}",

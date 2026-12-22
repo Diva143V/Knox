@@ -182,6 +182,10 @@ pub trait KnoxStore: Send + Sync {
     /// Applies an incremental Code Layer delta, linking Bridge Edges and soft-invalidating removals.
     fn import_code_graph(&self, delta: CodeDelta) -> KnoxResult<ImportReceipt>;
 
+    fn active_code_keys(&self) -> KnoxResult<std::collections::HashSet<String>> {
+        Ok(std::collections::HashSet::new())
+    }
+
     /// Closes a session and returns a compact handoff digest.
     fn close_session(&self, session_id: &SessionId, budget: usize) -> KnoxResult<HandoffDigest>;
 

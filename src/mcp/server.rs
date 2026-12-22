@@ -85,7 +85,7 @@ where
     let egress_enabled = std::env::var("KNOX_ALLOW_CLOUD_EGRESS")
         .map(|v| matches!(v.as_str(), "1" | "true" | "TRUE"))
         .unwrap_or(false);
-    let kernel_store = Arc::new(SqliteAdapter::new(KnoxDb::open_memory()?));
+    let kernel_store = Arc::new(SqliteAdapter::from_shared(shared_db.clone()));
     let mut kernel = KnoxKernel::new(kernel_store, ledger, profile_id, egress_enabled);
     if let Some(writer) = span_writer {
         kernel = kernel.with_span_writer(writer);

@@ -123,6 +123,10 @@ pub struct ScanArgs {
     /// Project workspace directory to scan (defaults to current directory).
     #[arg(default_value = ".")]
     pub project: PathBuf,
+    #[arg(long)]
+    pub code: bool,
+    #[arg(long)]
+    pub cluster: bool,
 }
 
 /// Action to perform for git hook management.
@@ -252,11 +256,20 @@ pub struct ImportArgs {
 #[derive(Subcommand, Clone, Debug, PartialEq, Eq)]
 pub enum ImportSubcommand {
     Graphify {
+        #[arg(default_value = "graphify-out/graph.json")]
         path: PathBuf,
         #[arg(long, default_value = "default")]
         project: String,
         #[arg(long, default_value = "default")]
         profile: String,
+        #[arg(long)]
+        run: bool,
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+        #[arg(long)]
+        force: bool,
+        #[arg(long)]
+        no_cluster: bool,
     },
     Decisions {
         #[arg(long, default_value = ".")]
@@ -559,6 +572,10 @@ mod tests {
                     path: PathBuf::from("graph.json"),
                     project: "knox".to_string(),
                     profile: "prof1".to_string(),
+                    run: false,
+                    repo: PathBuf::from("."),
+                    force: false,
+                    no_cluster: false,
                 })
             ),
             _ => panic!("Expected Import Graphify command"),

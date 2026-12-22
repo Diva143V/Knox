@@ -397,7 +397,59 @@ pub fn cmd_hook_record_commit(
     };
 
     crate::storage::nodes::insert_action(db, &action)?;
+    refresh_code_layer_best_effort(project_path);
     Ok(Some(action_id))
+}
+
+fn refresh_code_layer_best_effort(project_path: &Path) {
+    use crate::storage::store::KnoxStore;
+
+    let project_name = project_path
+        .canonicalize()
+        .ok()
+        .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
+        .unwrap_or_else(|| "default".to_string());
+    let profile_id = crate::core::profile::ProfileId::from_repo(project_path, None);
+    let paths = crate::core::profile::ProfilePaths::resolve(profile_id);
+    if paths.ensure_dirs().is_err() {
+        return;
+    }
+    let lock_path = paths.telemetry_dir.join("post_commit_code.lock");
+    let Ok(adapter) = crate::storage::relate_adapter::RelateAdapter::open(
+        crate::storage::relate_adapter::RelateConfig::new(
+            &paths.store_dir,
+            crate::storage::relate_adapter::OpenMode::ReadWrite,
+        ),
+    ) else {
+        return;
+    };
+    let prev = adapter.active_code_keys().unwrap_or_default();
+    let status = crate::commands::import::detect_local_graphify();
+    if status.found {
+        let _ = crate::commands::import::run_and_import_graphify(
+            &adapter,
+            crate::commands::import::GraphifyRunOpts {
+                repo_root: project_path,
+                project: &project_name,
+                previous_keys: &prev,
+                lock_path: &lock_path,
+                debounce: std::time::Duration::from_secs(5),
+                force: false,
+                no_cluster: false,
+            },
+        );
+    } else if let Ok(Some(_guard)) = crate::commands::import::HookDebounceGuard::try_acquire(
+        &lock_path,
+        std::time::Duration::from_secs(5),
+    ) {
+        let _ = crate::commands::import::scan_code_repo(
+            &adapter,
+            project_path,
+            &project_name,
+            &prev,
+            false,
+        );
+    }
 }
 
 #[cfg(test)]

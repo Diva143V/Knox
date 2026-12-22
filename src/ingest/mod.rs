@@ -16,6 +16,7 @@ pub mod openai;
 pub mod pipeline;
 pub mod rules;
 pub mod summary;
+pub mod treesitter;
 
 pub use action_group::*;
 pub use antigravity::*;

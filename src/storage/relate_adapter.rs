@@ -567,6 +567,25 @@ fn normalize_path(path: &str) -> String {
     path.replace('\\', "/").trim_start_matches("./").to_string()
 }
 
+fn matches_word_boundary(haystack: &str, needle: &str) -> bool {
+    if needle.is_empty() || needle.len() < 5 {
+        return false;
+    }
+    let bytes = haystack.as_bytes();
+    let mut start = 0;
+    while let Some(pos) = haystack[start..].find(needle) {
+        let abs = start + pos;
+        let end = abs + needle.len();
+        let left_ok = abs == 0 || !bytes[abs - 1].is_ascii_alphanumeric();
+        let right_ok = end == bytes.len() || !bytes[end].is_ascii_alphanumeric();
+        if left_ok && right_ok {
+            return true;
+        }
+        start = abs + 1;
+    }
+    false
+}
+
 fn estimate_tokens(text: &str) -> usize {
     (text.len() / 4).max(1)
 }
@@ -830,10 +849,10 @@ impl KnoxStore for RelateAdapter {
                         exact = true;
                     }
                 }
-                if !exact {
+                if !exact && s.len() >= 5 {
                     let needle = s.to_ascii_lowercase();
                     for (key, name) in &symbol_index {
-                        if name.to_ascii_lowercase().contains(&needle) {
+                        if matches_word_boundary(&name.to_ascii_lowercase(), &needle) {
                             records.push(WalRecord::AddBridgeEdge {
                                 action_id: action_id.clone(),
                                 target_key: key.clone(),
@@ -858,6 +877,23 @@ impl KnoxStore for RelateAdapter {
 
         self.append_wal(&records, &mut g)?;
         Ok(receipt)
+    }
+
+    fn active_code_keys(&self) -> KnoxResult<HashSet<String>> {
+        let mut g = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        self.follow_latest(&mut g)?;
+        let mut keys = HashSet::new();
+        for k in g.code_files.keys() {
+            if !g.closed_at.contains_key(k) {
+                keys.insert(k.clone());
+            }
+        }
+        for k in g.code_symbols.keys() {
+            if !g.closed_at.contains_key(k) {
+                keys.insert(k.clone());
+            }
+        }
+        Ok(keys)
     }
 
     fn close_session(&self, session_id: &SessionId, budget: usize) -> KnoxResult<HandoffDigest> {
@@ -915,6 +951,62 @@ impl KnoxStore for RelateAdapter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_active_code_keys_drives_soft_invalidation_on_removal() {
+        let store_dir = tempfile::tempdir().unwrap();
+        let repo_dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(repo_dir.path().join("src")).unwrap();
+        fs::write(
+            repo_dir.path().join("src").join("a.rs"),
+            "pub fn keep_me() {}\npub fn drop_me() {}\n",
+        )
+        .unwrap();
+
+        let adapter =
+            RelateAdapter::open(RelateConfig::new(store_dir.path(), OpenMode::ReadWrite)).unwrap();
+        let prev1 = adapter.active_code_keys().unwrap();
+        assert!(prev1.is_empty());
+        let r1 = crate::commands::import::scan_code_repo(
+            &adapter,
+            repo_dir.path(),
+            "demo",
+            &prev1,
+            false,
+        )
+        .unwrap();
+        assert!(r1.nodes_upserted >= 3);
+        assert_eq!(r1.soft_invalidated, 0);
+
+        fs::write(
+            repo_dir.path().join("src").join("a.rs"),
+            "pub fn keep_me() {}\n",
+        )
+        .unwrap();
+        let prev2 = adapter.active_code_keys().unwrap();
+        assert!(prev2.contains("src/a.rs::drop_me"));
+        let r2 = crate::commands::import::scan_code_repo(
+            &adapter,
+            repo_dir.path(),
+            "demo",
+            &prev2,
+            false,
+        )
+        .unwrap();
+        assert_eq!(r2.soft_invalidated, 1);
+        assert!(adapter.is_closed("src/a.rs::drop_me").unwrap());
+        assert!(!adapter.is_closed("src/a.rs::keep_me").unwrap());
+    }
+
+    #[test]
+    fn test_word_boundary_prevents_short_symbol_false_positives() {
+        assert!(!matches_word_boundary("parse_id_token", "id"));
+        assert!(!matches_word_boundary("run_loop", "run"));
+        assert!(!matches_word_boundary("configure_app", "config"));
+        assert!(matches_word_boundary("parse_config_file", "config"));
+        assert!(matches_word_boundary("config_loader", "config"));
+        assert!(matches_word_boundary("load_config", "config"));
+    }
 
     #[test]
     fn test_single_writer_and_follow_reader_live_visibility() {

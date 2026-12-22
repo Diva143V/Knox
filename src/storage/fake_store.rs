@@ -429,6 +429,22 @@ impl KnoxStore for FakeStore {
         Ok(receipt)
     }
 
+    fn active_code_keys(&self) -> KnoxResult<HashSet<String>> {
+        let g = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        let mut keys = HashSet::new();
+        for k in g.code_files.keys() {
+            if !g.closed_at.contains_key(k) {
+                keys.insert(k.clone());
+            }
+        }
+        for k in g.code_symbols.keys() {
+            if !g.closed_at.contains_key(k) {
+                keys.insert(k.clone());
+            }
+        }
+        Ok(keys)
+    }
+
     fn close_session(&self, session_id: &SessionId, budget: usize) -> KnoxResult<HandoffDigest> {
         let mut g = self.inner.lock().unwrap_or_else(|p| p.into_inner());
         g.closed_sessions.insert(session_id.0.clone());

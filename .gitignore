@@ -10,6 +10,7 @@ target/
 
 # Knox & Agent local state
 .knox/
+graphify-out/
 .agents/
 .vscode/
 .freebuff/

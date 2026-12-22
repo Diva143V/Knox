@@ -79,6 +79,8 @@ pub struct DoctorReport {
     /// Status and staleness check of workspace `knox.md` protocol instructions.
     #[serde(default)]
     pub knox_md_status: Option<KnoxMdStatus>,
+    #[serde(default)]
+    pub graphify_status: Option<crate::commands::import::GraphifyStatus>,
 }
 
 /// Checks the workspace `knox.md` file for tool census and staleness against current crate definitions.
@@ -252,6 +254,7 @@ pub fn cmd_doctor(db: &KnoxDb, project: Option<&str>) -> KnoxResult<DoctorReport
         relation_coverage,
         bound_models,
         knox_md_status: Some(check_knox_md(project)),
+        graphify_status: Some(crate::commands::import::detect_local_graphify()),
     })
 }
 
@@ -325,6 +328,21 @@ pub fn format_doctor_report(report: &DoctorReport) -> String {
     out.push_str("\nBound / Active Models:\n");
     for m in &report.bound_models {
         out.push_str(&format!("  - {}\n", m));
+    }
+
+    if let Some(ref g) = report.graphify_status {
+        out.push_str("\nLocal Graphify CLI:\n");
+        if g.found {
+            out.push_str(&format!(
+                "  Status: FOUND ({})\n",
+                g.path.as_deref().unwrap_or("graphify")
+            ));
+        } else {
+            out.push_str(&format!(
+                "  Status: NOT FOUND\n  Hint: {}\n",
+                g.install_hint
+            ));
+        }
     }
 
     if let Some(ref md_status) = report.knox_md_status {
