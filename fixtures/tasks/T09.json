@@ -1,0 +1,63 @@
+{
+  "id": "T09",
+  "category": "adr_guardrail",
+  "title": "Verify ADR-0003 gateway crate isolation and egress gate",
+  "prompt": "Check knox-gateway HTTP transport, OAuth/token auth verifier, sync adapter, remote URL normalization, and ADR-0003 to confirm remote server code stays out of the local knox binary.",
+  "files": [
+    "crates/knox-gateway/src/lib.rs",
+    "crates/knox-gateway/src/auth.rs",
+    "crates/knox-gateway/src/sync.rs",
+    "src/core/remote.rs",
+    "docs/adr/0003-separate-knox-gateway-crate.md"
+  ],
+  "symbols": [
+    "GatewayConfig",
+    "HttpRequest",
+    "HttpResponse",
+    "CompositeVerifier",
+    "SyncStore",
+    "InMemorySyncAdapter",
+    "normalize_remote_url"
+  ],
+  "target_query": "remote",
+  "writes_in_band": false,
+  "seed_decisions": [
+    {
+      "id": "t09-d1",
+      "action_type": "guardrail",
+      "actor": "architect",
+      "summary": "Keep HTTP server, OAuth 2.1, and sync engine strictly inside crates/knox-gateway",
+      "rationale": "ADR-0003 keeps local knox.exe small and free of remote network/auth dependencies for offline users.",
+      "files": [
+        "crates/knox-gateway/src/lib.rs",
+        "crates/knox-gateway/src/auth.rs",
+        "docs/adr/0003-separate-knox-gateway-crate.md"
+      ],
+      "symbols": [
+        "GatewayConfig",
+        "CompositeVerifier"
+      ],
+      "rejected_alternatives": [
+        "Embed HTTP/OAuth server directly inside local knox binary"
+      ]
+    },
+    {
+      "id": "t09-d2",
+      "action_type": "guardrail",
+      "actor": "architect",
+      "summary": "Gate all remote traffic behind per-project projects.egress = 1 and canonical remote URLs",
+      "rationale": "Ensures local-first privacy boundary is opt-in per repository with normalized remote identifiers.",
+      "files": [
+        "crates/knox-gateway/src/sync.rs",
+        "src/core/remote.rs",
+        "docs/adr/0003-separate-knox-gateway-crate.md"
+      ],
+      "symbols": [
+        "SyncStore",
+        "normalize_remote_url"
+      ],
+      "relation_type": "depends_on",
+      "related_to": "t09-d1"
+    }
+  ]
+}

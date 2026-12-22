@@ -149,17 +149,17 @@ fn fetch_numstats(project_path: &Path) -> HashMap<String, (usize, usize)> {
         .output()
         .ok();
 
-    if let Some(out) = output {
-        if out.status.success() {
-            let stdout = String::from_utf8_lossy(&out.stdout);
-            for line in stdout.lines() {
-                let parts: Vec<&str> = line.split('\t').collect();
-                if parts.len() >= 3 {
-                    let ins = parts[0].parse::<usize>().unwrap_or(0);
-                    let del = parts[1].parse::<usize>().unwrap_or(0);
-                    let path = normalize_file_path(parts[2]);
-                    map.insert(path, (ins, del));
-                }
+    if let Some(out) = output
+        && out.status.success()
+    {
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        for line in stdout.lines() {
+            let parts: Vec<&str> = line.split('\t').collect();
+            if parts.len() >= 3 {
+                let ins = parts[0].parse::<usize>().unwrap_or(0);
+                let del = parts[1].parse::<usize>().unwrap_or(0);
+                let path = normalize_file_path(parts[2]);
+                map.insert(path, (ins, del));
             }
         }
     }

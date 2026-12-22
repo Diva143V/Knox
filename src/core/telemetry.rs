@@ -8,8 +8,10 @@ use uuid::Uuid;
 
 use crate::core::error::KnoxResult;
 
+/// Default maximum byte size before the span JSONL log rotates to `.jsonl.1`.
 pub const DEFAULT_SPAN_ROTATE_BYTES: u64 = 5 * 1024 * 1024;
 
+/// A single OpenTelemetry-style performance and token span for a Knox tool call.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct OtelSpan {
     pub trace_id: String,
@@ -28,6 +30,7 @@ pub struct OtelSpan {
 }
 
 impl OtelSpan {
+    /// Creates a new span with generated trace/span IDs stamped at the current UTC time.
     pub fn new(tool: impl Into<String>, profile_id: impl Into<String>) -> Self {
         Self {
             trace_id: Uuid::new_v4().simple().to_string(),
@@ -47,6 +50,7 @@ impl OtelSpan {
     }
 }
 
+/// Aggregated latency, error, and token statistics over a slice of [`OtelSpan`] records.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct SpanSummary {
     pub total_spans: usize,
@@ -59,6 +63,7 @@ pub struct SpanSummary {
 }
 
 impl SpanSummary {
+    /// Computes percentile latencies and token totals from `spans`, counting entries above `slow_threshold_ms`.
     pub fn from_spans(spans: &[OtelSpan], slow_threshold_ms: f64) -> Self {
         if spans.is_empty() {
             return Self::default();
@@ -94,6 +99,7 @@ fn percentile(sorted: &[f64], p: f64) -> f64 {
     sorted[idx.min(sorted.len() - 1)]
 }
 
+/// Append-only JSONL writer with single-file size-based rotation for [`OtelSpan`] records.
 #[derive(Clone, Debug)]
 pub struct SpanWriter {
     path: PathBuf,
@@ -101,6 +107,7 @@ pub struct SpanWriter {
 }
 
 impl SpanWriter {
+    /// Creates a writer targeting `path` with [`DEFAULT_SPAN_ROTATE_BYTES`].
     pub fn new(path: impl Into<PathBuf>) -> Self {
         Self {
             path: path.into(),
@@ -108,15 +115,18 @@ impl SpanWriter {
         }
     }
 
+    /// Overrides the rotation threshold in bytes (clamped to at least 1024 bytes).
     pub fn with_max_bytes(mut self, max_bytes: u64) -> Self {
         self.max_bytes = max_bytes.max(1024);
         self
     }
 
+    /// Returns the filesystem path of the active span log file.
     pub fn path(&self) -> &Path {
         &self.path
     }
 
+    /// Appends `span` to the log file, rotating to `.jsonl.1` when the size limit is reached.
     pub fn record(&self, span: &OtelSpan) -> KnoxResult<()> {
         if let Some(parent) = self.path.parent() {
             fs::create_dir_all(parent)?;
@@ -125,8 +135,23 @@ impl SpanWriter {
             && meta.len() >= self.max_bytes
         {
             let rotated = self.path.with_extension("jsonl.1");
-            let _ = fs::remove_file(&rotated);
-            let _ = fs::rename(&self.path, rotated);
+            if let Err(err) = fs::remove_file(&rotated)
+                && err.kind() != std::io::ErrorKind::NotFound
+            {
+                tracing::warn!(
+                    path = %rotated.display(),
+                    error = %err,
+                    "Failed to remove previous rotated telemetry log"
+                );
+            }
+            if let Err(err) = fs::rename(&self.path, &rotated) {
+                tracing::warn!(
+                    from = %self.path.display(),
+                    to = %rotated.display(),
+                    error = %err,
+                    "Failed to rotate telemetry span log"
+                );
+            }
         }
         let mut file = OpenOptions::new()
             .create(true)
@@ -136,6 +161,7 @@ impl SpanWriter {
         Ok(())
     }
 
+    /// Reads and deserializes all valid span entries from the active log file.
     pub fn read_all(&self) -> KnoxResult<Vec<OtelSpan>> {
         if !self.path.exists() {
             return Ok(Vec::new());
@@ -156,10 +182,91 @@ impl SpanWriter {
         Ok(spans)
     }
 
+    /// Reads all recorded spans and summarizes them against `slow_threshold_ms`.
     pub fn summarize(&self, slow_threshold_ms: f64) -> KnoxResult<SpanSummary> {
         let spans = self.read_all()?;
         Ok(SpanSummary::from_spans(&spans, slow_threshold_ms))
     }
+}
+
+/// Optional OTLP/HTTP JSON span exporter strictly gated by explicit opt-in and Egress Gate.
+///
+/// Never performs outbound network traffic unless `egress_enabled` is `true` and an endpoint
+/// is explicitly provided (or set via `KNOX_OTLP_ENDPOINT`).
+pub fn export_span_otlp_json(
+    span: &OtelSpan,
+    endpoint: Option<&str>,
+    egress_enabled: bool,
+) -> KnoxResult<bool> {
+    if !egress_enabled {
+        return Ok(false);
+    }
+    let env_endpoint = std::env::var("KNOX_OTLP_ENDPOINT").ok();
+    let Some(url) = endpoint
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            env_endpoint
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        })
+    else {
+        return Ok(false);
+    };
+    let nanos = span
+        .timestamp
+        .timestamp_nanos_opt()
+        .unwrap_or(0)
+        .max(0)
+        .to_string();
+    let payload = serde_json::json!({
+        "resourceSpans": [{
+            "resource": {
+                "attributes": [{
+                    "key": "service.name",
+                    "value": { "stringValue": "knox" }
+                }]
+            },
+            "scopeSpans": [{
+                "scope": { "name": "knox.telemetry" },
+                "spans": [{
+                    "traceId": span.trace_id,
+                    "spanId": span.span_id,
+                    "name": span.tool,
+                    "startTimeUnixNano": nanos,
+                    "endTimeUnixNano": nanos,
+                    "attributes": [
+                        { "key": "knox.profile_id", "value": { "stringValue": span.profile_id } },
+                        { "key": "knox.latency_ms", "value": { "doubleValue": span.latency_ms } },
+                        { "key": "knox.query_plan_ms", "value": { "doubleValue": span.query_plan_ms } },
+                        { "key": "knox.rows_returned", "value": { "intValue": span.rows_returned.to_string() } },
+                        { "key": "knox.schema_tax", "value": { "intValue": span.schema_tax.to_string() } },
+                        { "key": "knox.write_tokens", "value": { "intValue": span.write_tokens.to_string() } },
+                        { "key": "knox.read_tokens", "value": { "intValue": span.read_tokens.to_string() } },
+                        { "key": "knox.cache_hit", "value": { "boolValue": span.cache_hit } }
+                    ],
+                    "status": {
+                        "code": if span.error.is_some() { 2 } else { 1 },
+                        "message": span.error.clone().unwrap_or_default()
+                    }
+                }]
+            }]
+        }]
+    });
+    let agent = ureq::AgentBuilder::new()
+        .timeout(std::time::Duration::from_secs(3))
+        .build();
+    agent
+        .post(url)
+        .set("Content-Type", "application/json")
+        .send_json(payload)
+        .map_err(|err| {
+            crate::core::error::KnoxError::Io(std::io::Error::other(format!(
+                "OTLP export failed: {err}"
+            )))
+        })?;
+    Ok(true)
 }
 
 #[cfg(test)]
@@ -183,5 +290,14 @@ mod tests {
         assert_eq!(summary.p50_latency_ms, 30.0);
         assert_eq!(summary.p95_latency_ms, 120.0);
         assert_eq!(summary.total_read_tokens, 500);
+    }
+
+    #[test]
+    fn test_otlp_export_respects_egress_gate_and_opt_in() {
+        let span = OtelSpan::new("knox_context", "repo-a");
+        assert!(
+            !export_span_otlp_json(&span, Some("http://127.0.0.1:1/v1/traces"), false).unwrap()
+        );
+        assert!(!export_span_otlp_json(&span, None, true).unwrap());
     }
 }

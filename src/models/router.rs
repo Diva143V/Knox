@@ -40,14 +40,12 @@ impl ModelRouter {
         project_id: Option<&str>,
     ) -> Self {
         let mut resolved_config = config.clone();
-        if !resolved_config.allow_cloud_egress {
-            if let (Some(db), Some(pid)) = (db, project_id) {
-                if let Ok(allowed) = crate::storage::is_project_egress_allowed(db, pid) {
-                    if allowed {
-                        resolved_config.allow_cloud_egress = true;
-                    }
-                }
-            }
+        if !resolved_config.allow_cloud_egress
+            && let (Some(db), Some(pid)) = (db, project_id)
+            && let Ok(allowed) = crate::storage::is_project_egress_allowed(db, pid)
+            && allowed
+        {
+            resolved_config.allow_cloud_egress = true;
         }
         let profile = ModelProfile::from_config(&resolved_config);
         Self::from_profile(profile)

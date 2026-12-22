@@ -1,0 +1,80 @@
+{
+  "id": "T05",
+  "category": "refactor_blast_radius",
+  "title": "Centralize token budget clamping inside KnoxKernel",
+  "prompt": "Map all callers and invariants impacted by unifying token budget clamping and schema_tax accounting across KnoxKernel, budget primitives, context, trace, and check commands.",
+  "files": [
+    "src/kernel.rs",
+    "src/core/budget.rs",
+    "src/commands/context.rs",
+    "src/commands/trace.rs",
+    "src/commands/check.rs"
+  ],
+  "symbols": [
+    "KnoxKernel",
+    "DEFAULT_CONTEXT_BUDGET",
+    "DEFAULT_TRACE_BUDGET",
+    "MAX_CONTEXT_BUDGET",
+    "truncate_to_budget",
+    "cmd_context",
+    "cmd_trace",
+    "cmd_check"
+  ],
+  "target_query": "budget",
+  "writes_in_band": true,
+  "seed_decisions": [
+    {
+      "id": "t05-d1",
+      "action_type": "decide",
+      "actor": "architect",
+      "summary": "Share budget constants in src/core/budget.rs across CLI, MCP handlers, and KnoxKernel",
+      "rationale": "Prevents inconsistent hard ceilings between cmd_context, cmd_trace, and cmd_check.",
+      "files": [
+        "src/core/budget.rs",
+        "src/kernel.rs"
+      ],
+      "symbols": [
+        "DEFAULT_CONTEXT_BUDGET",
+        "DEFAULT_TRACE_BUDGET",
+        "MAX_CONTEXT_BUDGET",
+        "KnoxKernel"
+      ]
+    },
+    {
+      "id": "t05-d2",
+      "action_type": "guardrail",
+      "actor": "architect",
+      "summary": "Reject budget=0 and budget > MAX_CONTEXT_BUDGET early before querying storage",
+      "rationale": "Fails fast on invalid caller inputs and keeps query telemetry accurate.",
+      "files": [
+        "src/commands/context.rs",
+        "src/core/budget.rs"
+      ],
+      "symbols": [
+        "cmd_context",
+        "MAX_CONTEXT_BUDGET"
+      ],
+      "relation_type": "implements",
+      "related_to": "t05-d1"
+    },
+    {
+      "id": "t05-d3",
+      "action_type": "decide",
+      "actor": "agent",
+      "summary": "Truncate Markdown responses on line boundaries via truncate_to_budget with sub-line fallback",
+      "rationale": "Avoids breaking Markdown formatting mid-bullet while strictly respecting caller budgets.",
+      "files": [
+        "src/core/budget.rs",
+        "src/commands/trace.rs",
+        "src/commands/check.rs"
+      ],
+      "symbols": [
+        "truncate_to_budget",
+        "cmd_trace",
+        "cmd_check"
+      ],
+      "relation_type": "depends_on",
+      "related_to": "t05-d1"
+    }
+  ]
+}

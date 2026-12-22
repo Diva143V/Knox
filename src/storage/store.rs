@@ -161,6 +161,52 @@ pub struct HandoffDigest {
     pub truncated: bool,
 }
 
+/// Serialized Code Layer file node for desktop graph visualization.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CodeLayerFile {
+    pub path: String,
+    pub subsystem: Option<String>,
+    pub closed_at: Option<String>,
+}
+
+/// Serialized Code Layer symbol node for desktop graph visualization.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CodeLayerSymbol {
+    pub key: String,
+    pub file_path: String,
+    pub name: String,
+    pub kind: String,
+    pub subsystem: Option<String>,
+    pub closed_at: Option<String>,
+}
+
+/// Serialized Code Layer edge (`CALLS`, `IMPORTS`, `IN_SUBSYSTEM`).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CodeLayerEdge {
+    pub from_key: String,
+    pub to_key: String,
+    pub edge_type: String,
+    pub provenance: Provenance,
+}
+
+/// Serialized cross-layer Bridge Edge (`DECIDED_ON`, `AFFECTS_SYMBOL`).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct BridgeLayerEdge {
+    pub action_id: String,
+    pub target_key: String,
+    pub edge_type: String,
+    pub provenance: Provenance,
+}
+
+/// Snapshot of the persisted Code Layer and cross-layer bridge edges.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct CodeLayerSnapshot {
+    pub files: Vec<CodeLayerFile>,
+    pub symbols: Vec<CodeLayerSymbol>,
+    pub code_edges: Vec<CodeLayerEdge>,
+    pub bridge_edges: Vec<BridgeLayerEdge>,
+}
+
 /// Primary deep-module storage seam for Knox.
 pub trait KnoxStore: Send + Sync {
     /// Atomically persists a batch of actions, enforcing write guards and soft noise filtering.
@@ -174,7 +220,7 @@ pub trait KnoxStore: Send + Sync {
         &self,
         anchor: TraceAnchor,
         opts: TraceOpts,
-    ) -> KnoxResult<crate::commands::trace::TraceResult>;
+    ) -> KnoxResult<crate::core::types::TraceResult>;
 
     /// Checks proposed changes against active guardrails.
     fn check_guardrails(&self, req: GuardrailCheck) -> KnoxResult<GuardrailReport>;

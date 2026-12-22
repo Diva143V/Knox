@@ -23,6 +23,12 @@ import type {
   LocalDaemonStatus,
   AskResultDto,
   DoctorReport,
+  LedgerSummary,
+  OtelSpan,
+  ImportReceipt,
+  CodeLayerSnapshot,
+  ExplainResult,
+  TracePathResult,
 } from "@/types/knox";
 import type { QueryActionsInput, UpdateConfigInput } from "../api";
 import type { KnoxTransport } from "./types";
@@ -395,6 +401,86 @@ export const tauriAdapter: KnoxTransport = {
       resolution_note: params.resolutionNote,
       resolverActionId: params.resolverActionId || null,
       resolver_action_id: params.resolverActionId || null,
+    });
+  },
+
+  async getTokenLedgerSummary(
+    profile?: string | null,
+    repoPath?: string | null
+  ): Promise<LedgerSummary> {
+    ensureRuntime("getTokenLedgerSummary");
+    return invoke<LedgerSummary>("get_token_ledger_summary", {
+      profile: profile ?? null,
+      repoPath: repoPath ?? null,
+      repo_path: repoPath ?? null,
+    });
+  },
+
+  async getRecentSpans(
+    profile?: string | null,
+    limit?: number,
+    repoPath?: string | null
+  ): Promise<OtelSpan[]> {
+    ensureRuntime("getRecentSpans");
+    return invoke<OtelSpan[]>("get_recent_spans", {
+      profile: profile ?? null,
+      limit: limit ?? 20,
+      repoPath: repoPath ?? null,
+      repo_path: repoPath ?? null,
+    });
+  },
+
+  async scanCodeLayer(
+    repoPath: string,
+    profile?: string | null,
+    cluster?: boolean
+  ): Promise<ImportReceipt> {
+    ensureRuntime("scanCodeLayer");
+    return invoke<ImportReceipt>("scan_code_layer", {
+      repoPath,
+      repo_path: repoPath,
+      profile: profile ?? null,
+      cluster: cluster ?? false,
+    });
+  },
+
+  async getCodeLayerGraph(
+    profile?: string | null,
+    repoPath?: string | null,
+    maxNodes?: number
+  ): Promise<CodeLayerSnapshot> {
+    ensureRuntime("getCodeLayerGraph");
+    return invoke<CodeLayerSnapshot>("get_code_layer_graph", {
+      profile: profile ?? null,
+      repoPath: repoPath ?? null,
+      repo_path: repoPath ?? null,
+      maxNodes: maxNodes ?? 400,
+      max_nodes: maxNodes ?? 400,
+    });
+  },
+
+  async explainNode(target: string, maxNodes?: number): Promise<ExplainResult> {
+    ensureRuntime("explainNode");
+    return invoke<ExplainResult>("explain_node", {
+      target,
+      maxNodes: maxNodes ?? 200,
+      max_nodes: maxNodes ?? 200,
+    });
+  },
+
+  async tracePath(
+    from: string,
+    to: string,
+    depth?: number,
+    maxNodes?: number
+  ): Promise<TracePathResult> {
+    ensureRuntime("tracePath");
+    return invoke<TracePathResult>("trace_path", {
+      from,
+      to,
+      depth: depth ?? 10,
+      maxNodes: maxNodes ?? 200,
+      max_nodes: maxNodes ?? 200,
     });
   },
 };

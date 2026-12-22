@@ -245,21 +245,20 @@ pub fn persist_actions_to_db(
         let current_id = insert_action(db, action)?;
         actions_imported += 1;
 
-        if router.is_enabled() {
-            if let Ok(vec) = router.embed(&action.summary) {
-                if let Err(e) = crate::storage::embeddings::insert_embedding(
-                    db,
-                    &current_id,
-                    &vec,
-                    &router.profile.embedding_model,
-                ) {
-                    tracing::warn!(
-                        error = %e,
-                        action_id = %current_id,
-                        "failed to persist embedding for ingested action"
-                    );
-                }
-            }
+        if router.is_enabled()
+            && let Ok(vec) = router.embed(&action.summary)
+            && let Err(e) = crate::storage::embeddings::insert_embedding(
+                db,
+                &current_id,
+                &vec,
+                &router.profile.embedding_model,
+            )
+        {
+            tracing::warn!(
+                error = %e,
+                action_id = %current_id,
+                "failed to persist embedding for ingested action"
+            );
         }
         record_ingest_log_imported(
             db,
@@ -303,14 +302,14 @@ pub fn cmd_ingest_incremental(
         return Ok(IngestReport::default());
     }
 
-    if let Ok(meta) = std::fs::metadata(transcript_path) {
-        if meta.len() > crate::ingest::MAX_INGEST_FILE_BYTES {
-            return Err(crate::core::error::KnoxError::InvalidInput(format!(
-                "Transcript file exceeds maximum allowed size ({} MB limit): {}",
-                crate::ingest::MAX_INGEST_FILE_BYTES / (1024 * 1024),
-                transcript_path.display()
-            )));
-        }
+    if let Ok(meta) = std::fs::metadata(transcript_path)
+        && meta.len() > crate::ingest::MAX_INGEST_FILE_BYTES
+    {
+        return Err(crate::core::error::KnoxError::InvalidInput(format!(
+            "Transcript file exceeds maximum allowed size ({} MB limit): {}",
+            crate::ingest::MAX_INGEST_FILE_BYTES / (1024 * 1024),
+            transcript_path.display()
+        )));
     }
 
     let path_key = transcript_path
@@ -348,11 +347,11 @@ pub fn cmd_ingest_incremental(
             if let Ok((detected, full_actions)) = ingest_bytes_with_tool(&full_bytes) {
                 let mut found_actions = Vec::new();
                 for mapper in crate::ingest::all_mappers() {
-                    if mapper.tool_name().eq_ignore_ascii_case(&detected) {
-                        if let Ok(mapped) = mapper.map(new_lines_bytes) {
-                            found_actions = mapped;
-                            break;
-                        }
+                    if mapper.tool_name().eq_ignore_ascii_case(&detected)
+                        && let Ok(mapped) = mapper.map(new_lines_bytes)
+                    {
+                        found_actions = mapped;
+                        break;
                     }
                 }
                 if found_actions.is_empty() && last_line_offset > 0 {
@@ -494,16 +493,16 @@ fn infer_project_path(
     for action in actions {
         for file in &action.files {
             let p = Path::new(file);
-            if p.is_absolute() {
-                if let Some(parent) = p.parent() {
-                    let parent_str = parent.to_string_lossy().to_string();
-                    let clean = parent_str
-                        .strip_prefix(r"\\?\")
-                        .unwrap_or(&parent_str)
-                        .to_string();
-                    if !clean.is_empty() {
-                        return Some(clean);
-                    }
+            if p.is_absolute()
+                && let Some(parent) = p.parent()
+            {
+                let parent_str = parent.to_string_lossy().to_string();
+                let clean = parent_str
+                    .strip_prefix(r"\\?\")
+                    .unwrap_or(&parent_str)
+                    .to_string();
+                if !clean.is_empty() {
+                    return Some(clean);
                 }
             }
         }

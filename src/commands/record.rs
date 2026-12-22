@@ -272,15 +272,15 @@ fn would_cycle(
 
 /// Rewrites parent, supersession and relation targets through a dedupe map.
 fn remap_action_refs(action: &mut KnoxAction, remap: &HashMap<ActionId, ActionId>) {
-    if let Some(parent) = action.parent_action_id.as_ref() {
-        if let Some(replacement) = remap.get(parent) {
-            action.parent_action_id = Some(replacement.clone());
-        }
+    if let Some(parent) = action.parent_action_id.as_ref()
+        && let Some(replacement) = remap.get(parent)
+    {
+        action.parent_action_id = Some(replacement.clone());
     }
-    if let Some(supersedes) = action.supersedes.as_ref() {
-        if let Some(replacement) = remap.get(supersedes) {
-            action.supersedes = Some(replacement.clone());
-        }
+    if let Some(supersedes) = action.supersedes.as_ref()
+        && let Some(replacement) = remap.get(supersedes)
+    {
+        action.supersedes = Some(replacement.clone());
     }
     for relation in &mut action.relations {
         if let Some(replacement) = remap.get(&relation.target_id) {
@@ -341,15 +341,14 @@ pub fn validate_record_input(
         ));
     }
 
-    if let Some(key) = input.idem.as_deref() {
-        if let Some((stored_hash, response)) =
+    if let Some(key) = input.idem.as_deref()
+        && let Some((stored_hash, response)) =
             crate::storage::record::load_idempotent_response(db, key)?
-        {
-            if stored_hash == payload_hash {
-                return Ok((input, payload_hash, Some(response)));
-            }
-            return Err(KnoxError::IdemConflict(key.to_string()));
+    {
+        if stored_hash == payload_hash {
+            return Ok((input, payload_hash, Some(response)));
         }
+        return Err(KnoxError::IdemConflict(key.to_string()));
     }
 
     Ok((input, payload_hash, None))
@@ -395,12 +394,12 @@ pub fn prepare_record_entries(
             )));
         }
         let why = entry.why.clone().or_else(|| entry.rationale.clone());
-        if let Some(ref why) = why {
-            if why.chars().count() > MAX_WHY_CHARS {
-                return Err(KnoxError::OversizeInput(format!(
-                    "why exceeds {MAX_WHY_CHARS} characters"
-                )));
-            }
+        if let Some(ref why) = why
+            && why.chars().count() > MAX_WHY_CHARS
+        {
+            return Err(KnoxError::OversizeInput(format!(
+                "why exceeds {MAX_WHY_CHARS} characters"
+            )));
         }
 
         let local_ref = entry
@@ -409,12 +408,12 @@ pub fn prepare_record_entries(
             .map(record_ref_key)
             .filter(|r| !r.is_empty())
             .map(str::to_string);
-        if let Some(ref local_ref) = local_ref {
-            if local_ids.contains_key(local_ref) {
-                return Err(KnoxError::InvalidRef(format!(
-                    "duplicate local ref '{local_ref}'"
-                )));
-            }
+        if let Some(ref local_ref) = local_ref
+            && local_ids.contains_key(local_ref)
+        {
+            return Err(KnoxError::InvalidRef(format!(
+                "duplicate local ref '{local_ref}'"
+            )));
         }
 
         let action_type = entry
@@ -469,12 +468,11 @@ pub fn prepare_record_entries(
                     Some(existing) => {
                         if let (Some(current), Some(existing_project)) =
                             (project_id.as_ref(), existing.project_id.as_ref())
+                            && current.as_str() != existing_project.as_str()
                         {
-                            if current.as_str() != existing_project.as_str() {
-                                return Err(KnoxError::CrossProject(format!(
-                                    "parent action {parent} belongs to another project"
-                                )));
-                            }
+                            return Err(KnoxError::CrossProject(format!(
+                                "parent action {parent} belongs to another project"
+                            )));
                         }
                     }
                     None => {
@@ -595,12 +593,11 @@ pub fn prepare_record_entries(
                     Some(target_project) => {
                         if let (Some(current_project), Some(target_project)) =
                             (project_id.as_ref(), target_project.as_ref())
+                            && current_project.as_str() != target_project.as_str()
                         {
-                            if current_project.as_str() != target_project.as_str() {
-                                return Err(KnoxError::CrossProject(format!(
-                                    "relation target {target} belongs to another project"
-                                )));
-                            }
+                            return Err(KnoxError::CrossProject(format!(
+                                "relation target {target} belongs to another project"
+                            )));
                         }
                     }
                     None => {
@@ -674,23 +671,23 @@ pub fn prepare_record_entries(
                         }
                         return Err(KnoxError::InvalidRelation(reason));
                     }
-                    if let Some(ref target_type) = target_type_opt {
-                        if target_type != "doubt" {
-                            let reason = format!(
-                                "Invalid relation target for 'resolves': 'resolves' must target a doubt, but target '{target}' has kind '{target_type}'."
-                            );
-                            if let Err(e) = crate::storage::edges::record_edge_rejection(
-                                db,
-                                project_id.as_ref().map(|p| p.as_str()),
-                                Some(prepared_entry.action.id.as_str()),
-                                Some(target.as_str()),
-                                "resolves",
-                                &reason,
-                            ) {
-                                tracing::warn!(error = %e, "failed to record edge rejection telemetry");
-                            }
-                            return Err(KnoxError::InvalidRelation(reason));
+                    if let Some(ref target_type) = target_type_opt
+                        && target_type != "doubt"
+                    {
+                        let reason = format!(
+                            "Invalid relation target for 'resolves': 'resolves' must target a doubt, but target '{target}' has kind '{target_type}'."
+                        );
+                        if let Err(e) = crate::storage::edges::record_edge_rejection(
+                            db,
+                            project_id.as_ref().map(|p| p.as_str()),
+                            Some(prepared_entry.action.id.as_str()),
+                            Some(target.as_str()),
+                            "resolves",
+                            &reason,
+                        ) {
+                            tracing::warn!(error = %e, "failed to record edge rejection telemetry");
                         }
+                        return Err(KnoxError::InvalidRelation(reason));
                     }
                 }
                 RelationType::Verifies => {
@@ -786,19 +783,19 @@ pub fn commit_record_batch(
             if !dry_run {
                 crate::storage::nodes::insert_action_conn(conn, &action)?;
                 if router.is_enabled() {
-                    if let Ok(vec) = router.embed(&action.summary) {
-                        if let Err(e) = crate::storage::embeddings::insert_embedding_conn(
+                    if let Ok(vec) = router.embed(&action.summary)
+                        && let Err(e) = crate::storage::embeddings::insert_embedding_conn(
                             conn,
                             &action.id,
                             &vec,
                             &router.profile.embedding_model,
-                        ) {
-                            tracing::warn!(
-                                error = %e,
-                                action_id = %action.id,
-                                "failed to persist embedding for recorded action"
-                            );
-                        }
+                        )
+                    {
+                        tracing::warn!(
+                            error = %e,
+                            action_id = %action.id,
+                            "failed to persist embedding for recorded action"
+                        );
                     }
                     crate::storage::record::check_and_persist_contradictions_conn(
                         conn,
@@ -822,15 +819,15 @@ pub fn commit_record_batch(
             dry_run,
             batch.is_implicit,
         );
-        if let Some(key) = batch.idem.as_deref() {
-            if !dry_run {
-                crate::storage::record::store_idempotency_response_conn(
-                    conn,
-                    key,
-                    payload_hash,
-                    &serde_json::to_value(&response).map_err(KnoxError::Json)?,
-                )?;
-            }
+        if let Some(key) = batch.idem.as_deref()
+            && !dry_run
+        {
+            crate::storage::record::store_idempotency_response_conn(
+                conn,
+                key,
+                payload_hash,
+                &serde_json::to_value(&response).map_err(KnoxError::Json)?,
+            )?;
         }
         Ok(response)
     })

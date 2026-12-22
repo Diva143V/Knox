@@ -3,16 +3,16 @@
 use anyhow::Context;
 
 use crate::cli::args::{
-    AskArgs, BrokerArgs, BrokerSubcommand, CheckArgs, Commands, DoctorArgs, ExportArgs,
-    ExportSubcommand, HookAction, HookArgs, ImportArgs, ImportSubcommand, IngestArgs, InitArgs,
-    KnoxCli, MetricsArgs, MigrationAction, MigrationArgs, ModelArgs, ModelSubcommand, QueryArgs,
-    ScanArgs, StatusArgs, TraceArgs, UpdateArgs,
+    AskArgs, BrokerArgs, BrokerSubcommand, CheckArgs, Commands, DoctorArgs, ExplainArgs,
+    ExportArgs, ExportSubcommand, HookAction, HookArgs, ImportArgs, ImportSubcommand, IngestArgs,
+    InitArgs, KnoxCli, MetricsArgs, MigrationAction, MigrationArgs, ModelArgs, ModelSubcommand,
+    PathArgs, QueryArgs, ScanArgs, StatusArgs, TraceArgs, UpdateArgs,
 };
 use crate::commands::{
-    cmd_ask_from_value, cmd_check_from_value, cmd_doctor, cmd_export, cmd_hook_install,
-    cmd_hook_uninstall, cmd_ingest, cmd_init, cmd_metrics, cmd_query, cmd_scan, cmd_status,
-    cmd_trace_from_value, export_to_file, format_ask_response, format_doctor_report,
-    format_ingest_report, format_metrics_report, format_query_results_json,
+    cmd_ask_from_value, cmd_check_from_value, cmd_doctor, cmd_explain, cmd_export,
+    cmd_hook_install, cmd_hook_uninstall, cmd_ingest, cmd_init, cmd_metrics, cmd_query, cmd_scan,
+    cmd_status, cmd_trace_from_value, export_to_file, format_ask_response, format_doctor_report,
+    format_explain_result, format_ingest_report, format_metrics_report, format_query_results_json,
     format_query_results_table, format_scan_report, format_status_json, format_status_report,
     import_from_file, migration_apply, migration_check, migration_consolidate, migration_restore,
     migration_split,
@@ -51,6 +51,8 @@ pub fn dispatch(cli: KnoxCli, config: &KnoxConfig) -> anyhow::Result<()> {
         Some(Commands::Ask(args)) => handle_ask(args, &open_db(config)?),
         Some(Commands::Check(args)) => handle_check(args, &open_db(config)?),
         Some(Commands::Trace(args)) => handle_trace(args, &open_db(config)?),
+        Some(Commands::Explain(args)) => handle_explain(args, &open_db(config)?),
+        Some(Commands::Path(args)) => handle_path(args, &open_db(config)?),
         Some(Commands::Update(args)) => handle_update(args, &open_db(config)?),
         Some(Commands::Broker(args)) => handle_broker(args),
         Some(Commands::Serve(_args)) => handle_serve(config),
@@ -151,10 +153,44 @@ pub fn handle_trace(args: TraceArgs, db: &KnoxDb) -> anyhow::Result<()> {
     if let Some(from) = args.from {
         params["from"] = serde_json::json!(from);
     }
+    if let Some(to) = args.to {
+        params["to"] = serde_json::json!(to);
+    }
     if let Some(file) = args.file {
         params["file_path"] = serde_json::json!(file);
     }
     let res = cmd_trace_from_value(db, params).context("Failed to execute knox trace")?;
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&res)?);
+    } else if !res.markdown.is_empty() {
+        println!("{}", res.markdown);
+    } else {
+        println!("{}", serde_json::to_string_pretty(&res)?);
+    }
+    Ok(())
+}
+
+pub fn handle_explain(args: ExplainArgs, db: &KnoxDb) -> anyhow::Result<()> {
+    let res = cmd_explain(db, &args.target, args.max_nodes)
+        .context("Failed to execute knox explain")?;
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&res)?);
+    } else {
+        print!("{}", format_explain_result(&res));
+    }
+    Ok(())
+}
+
+pub fn handle_path(args: PathArgs, db: &KnoxDb) -> anyhow::Result<()> {
+    let params = serde_json::json!({
+        "from": args.from,
+        "to": args.to,
+        "depth": args.depth,
+        "max_nodes": args.max_nodes,
+        "budget": args.budget,
+        "format": if args.json { "json" } else { "markdown" },
+    });
+    let res = cmd_trace_from_value(db, params).context("Failed to execute knox path")?;
     if args.json {
         println!("{}", serde_json::to_string_pretty(&res)?);
     } else if !res.markdown.is_empty() {
@@ -286,12 +322,7 @@ pub fn handle_import(args: ImportArgs, db: &KnoxDb) -> anyhow::Result<()> {
                     crate::core::profile::ProfileId::sanitize(&profile),
                 );
                 profile_paths.ensure_dirs()?;
-                let adapter = crate::storage::relate_adapter::RelateAdapter::open(
-                    crate::storage::relate_adapter::RelateConfig::new(
-                        &profile_paths.store_dir,
-                        crate::storage::relate_adapter::OpenMode::ReadWrite,
-                    ),
-                )?;
+                let adapter = crate::broker::BrokeredRelateStore::open(profile_paths.clone())?;
                 if run {
                     let lock_path = profile_paths.telemetry_dir.join("graphify_import.lock");
                     let prev = crate::storage::store::KnoxStore::active_code_keys(&adapter)?;
@@ -328,12 +359,7 @@ pub fn handle_import(args: ImportArgs, db: &KnoxDb) -> anyhow::Result<()> {
                     crate::core::profile::ProfileId::sanitize(&profile),
                 );
                 profile_paths.ensure_dirs()?;
-                let adapter = crate::storage::relate_adapter::RelateAdapter::open(
-                    crate::storage::relate_adapter::RelateConfig::new(
-                        &profile_paths.store_dir,
-                        crate::storage::relate_adapter::OpenMode::ReadWrite,
-                    ),
-                )?;
+                let adapter = crate::broker::BrokeredRelateStore::open(profile_paths)?;
                 let count = crate::commands::profile_sync::import_shared_decisions_jsonl(
                     &repo, &adapter, &actor,
                 )?;
@@ -385,12 +411,7 @@ pub fn handle_scan(args: ScanArgs, db: &KnoxDb) -> anyhow::Result<()> {
             println!("Skipped code scan (debounce active)");
             return Ok(());
         };
-        let store = crate::storage::relate_adapter::RelateAdapter::open(
-            crate::storage::relate_adapter::RelateConfig::new(
-                &paths.store_dir,
-                crate::storage::relate_adapter::OpenMode::ReadWrite,
-            ),
-        )?;
+        let store = crate::broker::BrokeredRelateStore::open(paths)?;
         let prev = crate::storage::store::KnoxStore::active_code_keys(&store)?;
         let receipt = crate::commands::import::scan_code_repo(
             &store,
@@ -539,16 +560,15 @@ pub fn print_welcome_guide(config: &KnoxConfig) -> anyhow::Result<()> {
     println!("Knox is a Command-Line Interface (CLI), Desktop App, and MCP server.\n");
 
     let db_path = config.resolve_db_path();
-    if db_path.exists() {
-        if let Ok(db) = open_knox_db(&db_path) {
-            if let Ok(report) = crate::commands::cmd_status(&db) {
-                println!("Current Database Status ({}):", db_path.display());
-                println!("  • Total Actions:    {}", report.total_actions);
-                println!("  • Total Sessions:   {}", report.total_sessions);
-                println!("  • Projects Tracked: {}", report.projects_tracked);
-                println!();
-            }
-        }
+    if db_path.exists()
+        && let Ok(db) = open_knox_db(&db_path)
+        && let Ok(report) = crate::commands::cmd_status(&db)
+    {
+        println!("Current Database Status ({}):", db_path.display());
+        println!("  • Total Actions:    {}", report.total_actions);
+        println!("  • Total Sessions:   {}", report.total_sessions);
+        println!("  • Projects Tracked: {}", report.projects_tracked);
+        println!();
     }
 
     println!("Common Commands (run from terminal):");

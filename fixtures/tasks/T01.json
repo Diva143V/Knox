@@ -1,0 +1,79 @@
+{
+  "id": "T01",
+  "category": "bug_root_cause",
+  "title": "Bounded subgraph trace truncation drops frontier metadata",
+  "prompt": "Investigate why knox_trace stops early on deep causal chains without clearly surfacing frontier node IDs when max_nodes or budget truncation triggers across trace, lineage, and subgraph loader.",
+  "files": [
+    "src/commands/trace.rs",
+    "src/commands/lineage.rs",
+    "src/graph/loader.rs",
+    "src/storage/subgraph.rs",
+    "src/graph/traversal.rs"
+  ],
+  "symbols": [
+    "cmd_trace",
+    "cmd_get_lineage",
+    "load_subgraph_bounded",
+    "connected_action_ids",
+    "CAUSAL_EDGE_SQL_FILTER",
+    "path_between"
+  ],
+  "target_query": "traversal",
+  "writes_in_band": true,
+  "seed_decisions": [
+    {
+      "id": "t01-d1",
+      "action_type": "decide",
+      "actor": "architect",
+      "summary": "Restrict recursive subgraph traversal strictly to causal edge types via CAUSAL_EDGE_SQL_FILTER",
+      "rationale": "Prevents noisy temporal or associative edges from exhausting DEFAULT_MAX_NODES=200 before true root causes are reached.",
+      "files": [
+        "src/storage/subgraph.rs",
+        "src/graph/loader.rs"
+      ],
+      "symbols": [
+        "CAUSAL_EDGE_SQL_FILTER",
+        "connected_action_ids"
+      ],
+      "rejected_alternatives": [
+        "Unfiltered recursive CTE across all edge types"
+      ]
+    },
+    {
+      "id": "t01-d2",
+      "action_type": "decide",
+      "actor": "agent",
+      "summary": "Cap knox_trace output at DEFAULT_TRACE_BUDGET=800 and propagate BoundedSubgraph frontier_ids",
+      "rationale": "Callers need to know whether traversal was stopped by node ceiling versus token budget.",
+      "files": [
+        "src/commands/trace.rs",
+        "src/commands/lineage.rs",
+        "src/graph/loader.rs"
+      ],
+      "symbols": [
+        "cmd_trace",
+        "cmd_get_lineage",
+        "BoundedSubgraph"
+      ],
+      "relation_type": "depends_on",
+      "related_to": "t01-d1"
+    },
+    {
+      "id": "t01-d3",
+      "action_type": "doubt",
+      "actor": "reviewer",
+      "summary": "Does path_between respect truncation flags when only one side of the path fits in max_nodes?",
+      "rationale": "In cmd_trace both from and to are seeded, but asymmetric depth could still drop the connecting bridge node silently.",
+      "files": [
+        "src/commands/trace.rs",
+        "src/graph/traversal.rs"
+      ],
+      "symbols": [
+        "cmd_trace",
+        "path_between"
+      ],
+      "relation_type": "depends_on",
+      "related_to": "t01-d2"
+    }
+  ]
+}

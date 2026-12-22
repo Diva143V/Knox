@@ -132,6 +132,12 @@ jobs:
         with:
           subject-path: ${{ matrix.archive }}
 
+      - name: Attest Windows installer provenance
+        if: ${{ matrix.use_zip }}
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: ${{ env.INSTALLER_EXE }}
+
       - name: Upload release assets
         uses: softprops/action-gh-release@v2
         with:

@@ -103,10 +103,10 @@ impl EmbeddingModel for CloudAdapter {
                         .filter_map(|x| x.as_f64().map(|f| f as f32))
                         .collect::<Vec<f32>>()
                 });
-                if let (Some(idx), Some(emb)) = (idx, emb) {
-                    if idx < results.len() {
-                        results[idx] = emb;
-                    }
+                if let (Some(idx), Some(emb)) = (idx, emb)
+                    && idx < results.len()
+                {
+                    results[idx] = emb;
                 }
             }
             if results.iter().all(|r| !r.is_empty()) {

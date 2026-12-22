@@ -124,10 +124,10 @@ pub fn cmd_check(db: &KnoxDb, params: CheckParams) -> KnoxResult<CheckResult> {
 pub fn cmd_check_from_value(db: &KnoxDb, params: Value) -> KnoxResult<CheckResult> {
     let mut input: CheckParams = serde_json::from_value(params)
         .map_err(|e| KnoxError::InvalidInput(format!("check params must be an object: {e}")))?;
-    if input.proposed_action.is_none() {
-        if let Some(intent) = input.intent.take() {
-            input.proposed_action = Some(intent);
-        }
+    if input.proposed_action.is_none()
+        && let Some(intent) = input.intent.take()
+    {
+        input.proposed_action = Some(intent);
     }
     cmd_check(db, input)
 }

@@ -1,0 +1,80 @@
+{
+  "id": "T02",
+  "category": "bug_root_cause",
+  "title": "SQLite writer lock contention and edge guard validation mismatch",
+  "prompt": "Diagnose intermittent SQLITE_BUSY errors and rejected causal edges during concurrent inserts by tracing KnoxDb busy timeout/retries, migrations, node inserts, and edge type validation.",
+  "files": [
+    "src/storage/db.rs",
+    "src/storage/guards.rs",
+    "src/storage/migrations.rs",
+    "src/storage/nodes.rs",
+    "src/storage/edges.rs"
+  ],
+  "symbols": [
+    "KnoxDb",
+    "BUSY_TIMEOUT",
+    "VALID_EDGE_TYPES",
+    "validate_edge_type",
+    "run_migrations",
+    "insert_action",
+    "insert_edge"
+  ],
+  "target_query": "SQLite",
+  "writes_in_band": true,
+  "seed_decisions": [
+    {
+      "id": "t02-d1",
+      "action_type": "decide",
+      "actor": "architect",
+      "summary": "Set BUSY_TIMEOUT to 10s with exponential backoff retries in KnoxDb",
+      "rationale": "Desktop, MCP STDIO server, CLI, and git hook may open knox.db simultaneously in WAL mode.",
+      "files": [
+        "src/storage/db.rs"
+      ],
+      "symbols": [
+        "KnoxDb",
+        "BUSY_TIMEOUT"
+      ],
+      "rejected_alternatives": [
+        "Zero busy timeout failing immediately on contention"
+      ]
+    },
+    {
+      "id": "t02-d2",
+      "action_type": "guardrail",
+      "actor": "architect",
+      "summary": "Keep edge type validation synchronized across SQLite triggers and VALID_EDGE_TYPES in guards.rs",
+      "rationale": "Drift between insert_edge, validate_edge_type, and schema migrations causes silent drops or CHECK failures.",
+      "files": [
+        "src/storage/guards.rs",
+        "src/storage/migrations.rs",
+        "src/storage/edges.rs"
+      ],
+      "symbols": [
+        "VALID_EDGE_TYPES",
+        "validate_edge_type",
+        "insert_edge",
+        "run_migrations"
+      ],
+      "relation_type": "implements",
+      "related_to": "t02-d1"
+    },
+    {
+      "id": "t02-d3",
+      "action_type": "debug",
+      "actor": "agent",
+      "summary": "Wrap insert_action and its files/tags/relations/edges in a single transaction via KnoxDb::with_tx",
+      "rationale": "Partial inserts on busy abort previously left orphaned action rows without files or guardrail rules.",
+      "files": [
+        "src/storage/nodes.rs",
+        "src/storage/db.rs"
+      ],
+      "symbols": [
+        "insert_action",
+        "KnoxDb"
+      ],
+      "relation_type": "caused_by",
+      "related_to": "t02-d2"
+    }
+  ]
+}

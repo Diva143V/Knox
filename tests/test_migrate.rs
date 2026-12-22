@@ -194,15 +194,12 @@ fn test_consolidate_legacy_v8_schema() {
     assert_eq!(report.edges_moved, 1);
 
     // Verify edge was mapped from 'follows' to 'caused_by'
-    let edge_type: String = target_db
-        .with_conn(|conn| {
-            conn.query_row(
-                "SELECT edge_type FROM edges WHERE from_action_id = 'act-2' AND to_id = 'act-1'",
-                [],
-                |r| r.get(0),
-            )
-            .map_err(|e| KnoxError::Database(e.to_string()))
-        })
-        .unwrap();
+    let snapshot = knox::storage::snapshot::export_sqlite_snapshot(&target_db).unwrap();
+    let edge_type = snapshot
+        .edges
+        .iter()
+        .find(|(from_id, to_id, _)| from_id == "act-2" && to_id == "act-1")
+        .map(|(_, _, edge_type)| edge_type.as_str())
+        .expect("expected migrated edge from act-2 to act-1");
     assert_eq!(edge_type, "caused_by");
 }

@@ -23,11 +23,22 @@ pub struct AppState {
 fn write_fatal_error(msg: &str) {
     eprintln!("{msg}");
     let temp_log = std::env::temp_dir().join("knox-desktop-error.log");
-    let _ = std::fs::write(&temp_log, msg);
+    if let Err(e) = std::fs::write(&temp_log, msg) {
+        eprintln!(
+            "Failed to write fatal error log to {}: {e}",
+            temp_log.display()
+        );
+    }
     if let Ok(cwd) = std::env::current_dir()
         && cwd != std::env::temp_dir()
     {
-        let _ = std::fs::write(cwd.join("knox-desktop-error.log"), msg);
+        let cwd_log = cwd.join("knox-desktop-error.log");
+        if let Err(e) = std::fs::write(&cwd_log, msg) {
+            eprintln!(
+                "Failed to write fatal error log to {}: {e}",
+                cwd_log.display()
+            );
+        }
     }
 }
 
@@ -227,6 +238,9 @@ pub fn run() {
             commands::ledger::get_token_ledger_summary,
             commands::ledger::get_recent_spans,
             commands::ledger::scan_code_layer,
+            commands::ledger::get_code_layer_graph,
+            commands::graph::explain_node,
+            commands::graph::trace_path,
         ])
         .setup(setup_tray)
         .on_window_event(handle_window_event);

@@ -4,7 +4,7 @@
 //! path, then delegates to the lineage handler for ancestor traversal with a
 //! token budget (default 800).
 
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::core::budget::{DEFAULT_TRACE_BUDGET, estimate_tokens, truncate_to_budget};
@@ -27,32 +27,7 @@ pub struct TraceParams {
     pub project: Option<String>,
 }
 
-/// Budgeted causal trace response for `knox_trace`.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct TraceResult {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub target_id: Option<Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub to_id: Option<Value>,
-    pub direction: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub depth: Option<Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub chain: Option<Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub lineage: Option<Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub impact: Option<Value>,
-    pub markdown: String,
-    pub budget: usize,
-    pub budget_used: usize,
-    pub truncated: bool,
-    pub estimate_tokens: usize,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub frontier: Option<Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub reason: Option<String>,
-}
+pub use crate::core::types::TraceResult;
 
 /// Runs the causal trace for `knox_trace`.
 ///
@@ -120,33 +95,61 @@ pub fn cmd_trace(db: &KnoxDb, input: TraceParams) -> KnoxResult<TraceResult> {
         };
 
         if let Some(path_nodes) = path_opt {
-            let chain_json: Vec<Value> = path_nodes
-                .iter()
-                .map(|a| {
-                    json!({
-                        "id": a.id.as_str(),
-                        "action_type": a.action_type,
-                        "summary": a.summary,
-                        "actor": a.actor,
-                        "files": a.files,
-                        "timestamp": a.timestamp.to_rfc3339(),
-                    })
-                })
-                .collect();
+            use petgraph::visit::EdgeRef;
 
-            let header = if forward {
-                format!(
-                    "### Causal Path from `{from_str}` to `{to_str}` ({} hops)\n",
-                    path_nodes.len().saturating_sub(1)
-                )
+            let node_index = crate::graph::loader::build_node_index(&bounded.graph);
+            let mut hop_labels: Vec<String> = Vec::new();
+            let mut chain_json: Vec<Value> = Vec::new();
+
+            for (idx, a) in path_nodes.iter().enumerate() {
+                let mut entry = json!({
+                    "id": a.id.as_str(),
+                    "action_type": a.action_type,
+                    "summary": a.summary,
+                    "actor": a.actor,
+                    "files": a.files,
+                    "timestamp": a.timestamp.to_rfc3339(),
+                });
+                if let Some(next) = path_nodes.get(idx + 1)
+                    && let (Some(&u), Some(&v)) = (node_index.get(&a.id), node_index.get(&next.id))
+                    && let Some(edge) = bounded
+                        .graph
+                        .edges_directed(u, petgraph::Direction::Outgoing)
+                        .find(|e| e.target() == v)
+                {
+                    let edge_type = edge.weight().edge_type.as_str();
+                    let prov = crate::commands::explain::format_edge_provenance(
+                        edge.weight().tool_source.as_deref(),
+                    );
+                    entry["edge_type"] = json!(edge_type);
+                    entry["provenance"] = json!(prov);
+                    hop_labels.push(format!("--{edge_type} [{prov}]-->"));
+                }
+                chain_json.push(entry);
+            }
+
+            let hops = path_nodes.len().saturating_sub(1);
+            let (start_label, end_label) = if forward {
+                (from_str, to_str)
             } else {
-                format!(
-                    "### Causal Path from `{to_str}` to `{from_str}` ({} hops)\n",
-                    path_nodes.len().saturating_sub(1)
-                )
+                (to_str, from_str)
             };
 
-            let mut md_lines = vec![header];
+            let mut md_lines = vec![format!(
+                "Shortest path from `{start_label}` to `{end_label}` ({hops} {}):",
+                if hops == 1 { "hop" } else { "hops" }
+            )];
+
+            let mut chain_parts = Vec::new();
+            for (idx, node) in path_nodes.iter().enumerate() {
+                chain_parts.push(node.id.as_str().to_string());
+                if let Some(arrow) = hop_labels.get(idx) {
+                    chain_parts.push(arrow.clone());
+                }
+            }
+            md_lines.push(format!("  {}", chain_parts.join(" ")));
+            md_lines.push(String::new());
+
             for (idx, node) in path_nodes.iter().enumerate() {
                 let file_ref = if let Some(first_file) = node.files.first() {
                     format!(" | `{first_file}`")
@@ -337,5 +340,65 @@ mod tests {
         let result =
             cmd_trace_from_value(&db, json!({"from": act.id.as_str(), "budget": 10})).unwrap();
         assert!(result.budget_used <= 10);
+    }
+
+    #[test]
+    fn traces_shortest_path_with_edge_labels_and_provenance() {
+        let db = KnoxDb::open_memory().unwrap();
+        let make = |id: &str, kind: &str, summary: &str, file: &str| crate::core::types::KnoxAction {
+            id: crate::core::ids::ActionId::from(id),
+            actor: "claude-code".to_string(),
+            action_type: kind.to_string(),
+            summary: summary.to_string(),
+            files: vec![file.to_string()],
+            timestamp: chrono::Utc::now(),
+            is_current: true,
+            ..Default::default()
+        };
+        let a = make("act_plan", "plan", "Use WAL mode", "src/storage/db.rs");
+        let b = make("act_impl", "decision", "Enable SQLite WAL", "src/storage/db.rs");
+        let c = make("act_verify", "write", "Add WAL test", "tests/db.rs");
+
+        crate::storage::nodes::insert_action(&db, &a).unwrap();
+        crate::storage::nodes::insert_action(&db, &b).unwrap();
+        crate::storage::nodes::insert_action(&db, &c).unwrap();
+
+        crate::storage::edges::insert_edge(
+            &db,
+            &crate::core::types::Edge {
+                id: "e1".to_string(),
+                from_action_id: b.id.clone(),
+                to_id: a.id.as_str().to_string(),
+                edge_type: "implements".to_string(),
+                created_at: chrono::Utc::now(),
+                label: None,
+                provenance: Some("EXTRACTED".to_string()),
+                note: None,
+            },
+        )
+        .unwrap();
+        crate::storage::edges::insert_edge(
+            &db,
+            &crate::core::types::Edge {
+                id: "e2".to_string(),
+                from_action_id: c.id.clone(),
+                to_id: b.id.as_str().to_string(),
+                edge_type: "verifies".to_string(),
+                created_at: chrono::Utc::now(),
+                label: None,
+                provenance: Some("INFERRED".to_string()),
+                note: None,
+            },
+        )
+        .unwrap();
+
+        let result = cmd_trace_from_value(
+            &db,
+            json!({"from": "act_plan", "to": "act_verify", "budget": 800}),
+        )
+        .unwrap();
+        assert_eq!(result.direction, "path");
+        assert!(result.markdown.contains("Shortest path from `act_plan` to `act_verify` (2 hops):"));
+        assert!(result.markdown.contains("act_plan --implements [EXTRACTED]--> act_impl --verifies [INFERRED]--> act_verify"));
     }
 }

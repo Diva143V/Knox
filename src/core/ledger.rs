@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::core::error::KnoxResult;
 
+/// Token accounting record for a single Knox tool invocation.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TokenEntry {
     pub timestamp: DateTime<Utc>,
@@ -20,15 +21,18 @@ pub struct TokenEntry {
 }
 
 impl TokenEntry {
+    /// Returns total measured token overhead (`schema_tax + write_tokens + read_tokens`).
     pub fn measured_overhead(&self) -> usize {
         self.schema_tax + self.write_tokens + self.read_tokens
     }
 
+    /// Returns estimated net tokens saved (`avoided_file_tokens_est - measured_overhead`).
     pub fn net_tokens_saved_est(&self) -> isize {
         self.avoided_file_tokens_est as isize - self.measured_overhead() as isize
     }
 }
 
+/// Aggregated token overhead and estimated savings across a collection of [`TokenEntry`] rows.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LedgerSummary {
     pub total_calls: usize,
@@ -43,6 +47,7 @@ pub struct LedgerSummary {
 }
 
 impl LedgerSummary {
+    /// Aggregates token totals and per-session net savings from `entries`.
     pub fn from_entries(entries: &[TokenEntry]) -> Self {
         use std::collections::HashMap;
         let mut summary = Self {
@@ -77,18 +82,24 @@ impl LedgerSummary {
     }
 }
 
+/// Persistence interface for recording and summarizing token accounting entries.
 pub trait TokenLedger: Send + Sync {
+    /// Records a single token usage entry.
     fn record(&self, entry: TokenEntry) -> KnoxResult<()>;
+    /// Computes an aggregated summary over all recorded entries.
     fn summary(&self) -> KnoxResult<LedgerSummary>;
+    /// Returns all recorded token entries.
     fn entries(&self) -> KnoxResult<Vec<TokenEntry>>;
 }
 
+/// Thread-safe in-memory [`TokenLedger`] implementation for tests and ephemeral sessions.
 #[derive(Clone, Default)]
 pub struct InMemoryLedger {
     inner: Arc<Mutex<Vec<TokenEntry>>>,
 }
 
 impl InMemoryLedger {
+    /// Creates an empty in-memory token ledger.
     pub fn new() -> Self {
         Self::default()
     }
@@ -112,16 +123,19 @@ impl TokenLedger for InMemoryLedger {
     }
 }
 
+/// Append-only JSONL-backed [`TokenLedger`] adapter.
 #[derive(Clone, Debug)]
 pub struct JsonlLedgerAdapter {
     path: PathBuf,
 }
 
 impl JsonlLedgerAdapter {
+    /// Creates a ledger adapter backed by the JSONL file at `path`.
     pub fn new(path: impl Into<PathBuf>) -> Self {
         Self { path: path.into() }
     }
 
+    /// Returns the filesystem path of the backing JSONL file.
     pub fn path(&self) -> &Path {
         &self.path
     }

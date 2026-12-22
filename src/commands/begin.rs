@@ -120,15 +120,15 @@ pub fn cmd_begin(db: &KnoxDb, input: BeginParams) -> KnoxResult<BeginResult> {
 
     let mut actions_captured = 0;
     if let Some(ref path) = configured_transcript {
-        if path.exists() {
-            if let Ok(report) = crate::commands::ingest::cmd_ingest_incremental(
+        if path.exists()
+            && let Ok(report) = crate::commands::ingest::cmd_ingest_incremental(
                 path,
                 db,
                 Some(&session.id),
                 Some(&input.workspace),
-            ) {
-                actions_captured = report.actions_imported;
-            }
+            )
+        {
+            actions_captured = report.actions_imported;
         }
     } else {
         // Discovery fallback: if no transcript is configured, check for exactly one local candidate

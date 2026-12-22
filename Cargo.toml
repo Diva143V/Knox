@@ -14,7 +14,7 @@ homepage = "https://github.com/Diva143V/Knox"
 readme = "README.md"
 keywords = ["knowledge-graph", "mcp", "ai-agents", "context", "developer-tools"]
 categories = ["command-line-utilities", "development-tools"]
-rust-version = "1.85"
+rust-version = "1.99"
 autobins = false
 
 [lib]
@@ -33,6 +33,7 @@ ureq = { version = "2.10", features = ["json"] }
 
 # Layer 1: Storage
 rusqlite = { version = "0.31", features = ["bundled-full"] }
+relate = "1.7.0"
 
 # Layer 2: Graph
 petgraph = "0.6"

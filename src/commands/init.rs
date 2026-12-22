@@ -111,10 +111,10 @@ fn ensure_project_record(
     let remote = crate::git::detect_remote(project_path);
 
     // 1. If project has a remote, check if another clone of this repository already exists
-    if let Some(ref rem) = remote {
-        if let Some(existing) = crate::storage::nodes::get_project_by_remote(db, rem)? {
-            return Ok(existing);
-        }
+    if let Some(ref rem) = remote
+        && let Some(existing) = crate::storage::nodes::get_project_by_remote(db, rem)?
+    {
+        return Ok(existing);
     }
 
     // 2. Check if a project record already exists for this exact path

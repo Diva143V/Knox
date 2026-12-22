@@ -36,28 +36,28 @@ impl TranscriptMapper for GenericTranscriptMapper {
         let mut all_actions = Vec::new();
 
         // 1. Check if it's generic JSON
-        if trimmed.starts_with('{') || trimmed.starts_with('[') {
-            if let Ok(val) = serde_json::from_str::<Value>(trimmed) {
-                let messages = if let Some(arr) = val.as_array() {
-                    arr.as_slice()
-                } else if let Some(arr) = val.get("messages").and_then(|m| m.as_array()) {
-                    arr.as_slice()
-                } else if let Some(arr) = val.get("conversation").and_then(|c| c.as_array()) {
-                    arr.as_slice()
-                } else {
-                    &[]
-                };
+        if (trimmed.starts_with('{') || trimmed.starts_with('['))
+            && let Ok(val) = serde_json::from_str::<Value>(trimmed)
+        {
+            let messages = if let Some(arr) = val.as_array() {
+                arr.as_slice()
+            } else if let Some(arr) = val.get("messages").and_then(|m| m.as_array()) {
+                arr.as_slice()
+            } else if let Some(arr) = val.get("conversation").and_then(|c| c.as_array()) {
+                arr.as_slice()
+            } else {
+                &[]
+            };
 
-                if !messages.is_empty() {
-                    for (idx, item) in messages.iter().enumerate() {
-                        if let Some(step) = parse_generic_json_item(item, idx as i64) {
-                            all_actions.extend(grouper.process_step(&step));
-                        }
+            if !messages.is_empty() {
+                for (idx, item) in messages.iter().enumerate() {
+                    if let Some(step) = parse_generic_json_item(item, idx as i64) {
+                        all_actions.extend(grouper.process_step(&step));
                     }
-                    all_actions.extend(grouper.finish());
-                    if !all_actions.is_empty() {
-                        return Ok(all_actions);
-                    }
+                }
+                all_actions.extend(grouper.finish());
+                if !all_actions.is_empty() {
+                    return Ok(all_actions);
                 }
             }
         }

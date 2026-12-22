@@ -120,10 +120,10 @@ pub fn export_to_file(
     project: Option<&str>,
     path: &Path,
 ) -> KnoxResult<TransferReport> {
-    if let Some(parent) = path.parent() {
-        if !parent.as_os_str().is_empty() {
-            fs::create_dir_all(parent)?;
-        }
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)?;
     }
     let mut file = fs::File::create(path)?;
     cmd_export(db, project, &mut file)

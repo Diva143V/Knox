@@ -1,5 +1,4 @@
 import React, { useState, useEffect, useCallback } from "react";
-import { invoke } from "@tauri-apps/api/core";
 import {
   ShieldCheck,
   GitCommit,
@@ -14,7 +13,7 @@ import {
 } from "lucide-react";
 import { KnoxAPI } from "@/services/api";
 import { useKnoxStore } from "@/store/useKnoxStore";
-import type { ScanReport } from "@/types/knox";
+import type { ImportReceipt, ScanReport } from "@/types/knox";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Skeleton, SkeletonRow } from "@/components/ui/Skeleton";
@@ -32,13 +31,7 @@ export const ScanView: React.FC = () => {
   const [hookInstalled, setHookInstalled] = useState<boolean | null>(null);
   const [isCheckingHook, setIsCheckingHook] = useState(false);
   const [isScanningCode, setIsScanningCode] = useState(false);
-  const [codeReceipt, setCodeReceipt] = useState<{
-    nodes_upserted: number;
-    edges_upserted: number;
-    bridge_edges_extracted: number;
-    bridge_edges_inferred: number;
-    soft_invalidated: number;
-  } | null>(null);
+  const [codeReceipt, setCodeReceipt] = useState<ImportReceipt | null>(null);
 
   const checkHook = useCallback(async (path: string) => {
     setIsCheckingHook(true);
@@ -110,17 +103,7 @@ export const ScanView: React.FC = () => {
     try {
       setIsScanningCode(true);
       setScanError(null);
-      const res = await invoke<{
-        nodes_upserted: number;
-        edges_upserted: number;
-        bridge_edges_extracted: number;
-        bridge_edges_inferred: number;
-        soft_invalidated: number;
-      }>("scan_code_layer", {
-        repoPath: projectPath,
-        profile: null,
-        cluster: true,
-      });
+      const res = await KnoxAPI.scanCodeLayer(projectPath, null, true);
       setCodeReceipt(res);
       showToast(
         `Code layer indexed: ${res.nodes_upserted} nodes, ${res.edges_upserted} edges.`

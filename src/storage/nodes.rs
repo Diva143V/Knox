@@ -818,24 +818,24 @@ pub fn find_action_by_commit(db: &KnoxDb, commit_sha: &str) -> KnoxResult<Option
 /// Parses the line range from a unified diff hunk header (`+start,count`).
 pub fn parse_hunk_line_range(hunk: &str) -> Option<(u32, u32)> {
     for line in hunk.lines() {
-        if line.starts_with("@@") {
-            if let Some(plus_idx) = line.find('+') {
-                let rest = &line[plus_idx + 1..];
-                let end_idx = rest
-                    .find(' ')
-                    .or_else(|| rest.find('@'))
-                    .unwrap_or(rest.len());
-                let range_str = &rest[..end_idx];
-                let mut parts = range_str.split(',');
-                if let Some(start_str) = parts.next() {
-                    if let Ok(start) = start_str.trim().parse::<u32>() {
-                        let count = parts
-                            .next()
-                            .and_then(|c| c.trim().parse::<u32>().ok())
-                            .unwrap_or(1);
-                        return Some((start, count));
-                    }
-                }
+        if line.starts_with("@@")
+            && let Some(plus_idx) = line.find('+')
+        {
+            let rest = &line[plus_idx + 1..];
+            let end_idx = rest
+                .find(' ')
+                .or_else(|| rest.find('@'))
+                .unwrap_or(rest.len());
+            let range_str = &rest[..end_idx];
+            let mut parts = range_str.split(',');
+            if let Some(start_str) = parts.next()
+                && let Ok(start) = start_str.trim().parse::<u32>()
+            {
+                let count = parts
+                    .next()
+                    .and_then(|c| c.trim().parse::<u32>().ok())
+                    .unwrap_or(1);
+                return Some((start, count));
             }
         }
     }

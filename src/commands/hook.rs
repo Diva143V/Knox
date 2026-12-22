@@ -117,10 +117,10 @@ fn uninstall_hook_file(hook_path: &Path) -> KnoxResult<()> {
     } else {
         fs::write(hook_path, &remaining)?;
         make_executable(hook_path)?;
-        if backup.exists() {
-            if let Err(e) = fs::remove_file(&backup) {
-                tracing::warn!(path = %backup.display(), error = %e, "failed to remove hook backup file");
-            }
+        if backup.exists()
+            && let Err(e) = fs::remove_file(&backup)
+        {
+            tracing::warn!(path = %backup.display(), error = %e, "failed to remove hook backup file");
         }
     }
     Ok(())
@@ -319,29 +319,26 @@ pub fn cmd_hook_record_commit(
         ])
         .current_dir(project_path)
         .output()
+        && o.status.success()
     {
-        if o.status.success() {
-            for line in String::from_utf8_lossy(&o.stdout).lines() {
-                let trimmed = line.trim();
-                if !trimmed.is_empty() {
-                    files.push(trimmed.replace('\\', "/"));
-                }
+        for line in String::from_utf8_lossy(&o.stdout).lines() {
+            let trimmed = line.trim();
+            if !trimmed.is_empty() {
+                files.push(trimmed.replace('\\', "/"));
             }
         }
     }
-    if files.is_empty() {
-        if let Ok(o) = std::process::Command::new("git")
+    if files.is_empty()
+        && let Ok(o) = std::process::Command::new("git")
             .args(["diff", "--cached", "--name-only"])
             .current_dir(project_path)
             .output()
-        {
-            if o.status.success() {
-                for line in String::from_utf8_lossy(&o.stdout).lines() {
-                    let trimmed = line.trim();
-                    if !trimmed.is_empty() {
-                        files.push(trimmed.replace('\\', "/"));
-                    }
-                }
+        && o.status.success()
+    {
+        for line in String::from_utf8_lossy(&o.stdout).lines() {
+            let trimmed = line.trim();
+            if !trimmed.is_empty() {
+                files.push(trimmed.replace('\\', "/"));
             }
         }
     }
@@ -364,6 +361,7 @@ pub fn cmd_hook_record_commit(
             commit_sha.as_deref(),
             &files,
         )?;
+        refresh_code_layer_best_effort(project_path);
         return Ok(Some(existing_id));
     }
 
@@ -415,18 +413,13 @@ fn refresh_code_layer_best_effort(project_path: &Path) {
         return;
     }
     let lock_path = paths.telemetry_dir.join("post_commit_code.lock");
-    let Ok(adapter) = crate::storage::relate_adapter::RelateAdapter::open(
-        crate::storage::relate_adapter::RelateConfig::new(
-            &paths.store_dir,
-            crate::storage::relate_adapter::OpenMode::ReadWrite,
-        ),
-    ) else {
+    let Ok(adapter) = crate::broker::BrokeredRelateStore::open(paths) else {
         return;
     };
     let prev = adapter.active_code_keys().unwrap_or_default();
     let status = crate::commands::import::detect_local_graphify();
     if status.found {
-        let _ = crate::commands::import::run_and_import_graphify(
+        if let Err(e) = crate::commands::import::run_and_import_graphify(
             &adapter,
             crate::commands::import::GraphifyRunOpts {
                 repo_root: project_path,
@@ -437,17 +430,25 @@ fn refresh_code_layer_best_effort(project_path: &Path) {
                 force: false,
                 no_cluster: false,
             },
-        );
+        ) {
+            tracing::warn!(
+                project = %project_name,
+                path = %project_path.display(),
+                error = %e,
+                "post-commit graphify code layer refresh failed"
+            );
+        }
     } else if let Ok(Some(_guard)) = crate::commands::import::HookDebounceGuard::try_acquire(
         &lock_path,
         std::time::Duration::from_secs(5),
-    ) {
-        let _ = crate::commands::import::scan_code_repo(
-            &adapter,
-            project_path,
-            &project_name,
-            &prev,
-            false,
+    ) && let Err(e) =
+        crate::commands::import::scan_code_repo(&adapter, project_path, &project_name, &prev, false)
+    {
+        tracing::warn!(
+            project = %project_name,
+            path = %project_path.display(),
+            error = %e,
+            "post-commit tree-sitter code layer refresh failed"
         );
     }
 }

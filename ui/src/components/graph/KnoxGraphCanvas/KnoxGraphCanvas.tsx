@@ -24,6 +24,10 @@ import { TemporalSlider, type GraphLayerMode } from "../TemporalSlider";
 import { GraphToolbars } from "../GraphToolbars";
 import { GraphLegend } from "../GraphLegend";
 import { GraphPhysicsControls } from "../GraphPhysicsControls";
+import {
+  LiveTraceOverlay,
+  type ActiveTraceHighlight,
+} from "../LiveTraceOverlay";
 import { useGraphLayout } from "@/hooks/useGraphLayout";
 import { useLivePhysics } from "@/hooks/useLivePhysics";
 import { Button } from "@/components/ui/Button";
@@ -34,7 +38,8 @@ import {
   UploadCloud,
   RefreshCw,
 } from "lucide-react";
-import type { KnoxAction, Project } from "@/types/knox";
+import type { CodeLayerSnapshot, KnoxAction, Project } from "@/types/knox";
+import { KnoxAPI } from "@/services/api";
 import { normalizeActionType, normalizeActor } from "@/types/domain";
 import { scopedProjectsForGraph } from "@/lib/projectScope";
 import { warnGraphStorage } from "./graphStorage";
@@ -85,6 +90,67 @@ export const KnoxGraphCanvas: React.FC = () => {
   const [showFileNodes, setShowFileNodes] = useState<boolean>(true);
   const [layerMode, setLayerMode] = useState<GraphLayerMode>("unified");
   const [expandedSubsystems, setExpandedSubsystems] = useState<Record<string, boolean>>({});
+  const [traceHighlight, setTraceHighlight] = useState<ActiveTraceHighlight>({
+    nodeIds: [],
+    headNodeId: null,
+    edges: [],
+    isActive: false,
+  });
+  const [liveEvent, setLiveEvent] = useState<KnoxAction | null>(null);
+  const seenActionIdsRef = useRef<Set<string> | null>(null);
+
+  // Detect newly arrived actions during live background sync and pulse them briefly
+  useEffect(() => {
+    if (seenActionIdsRef.current === null) {
+      seenActionIdsRef.current = new Set(actions.map((a) => a.id));
+      return;
+    }
+    const prev = seenActionIdsRef.current;
+    const newcomers = actions.filter((a) => !prev.has(a.id));
+    seenActionIdsRef.current = new Set(actions.map((a) => a.id));
+    if (newcomers.length === 0) return;
+
+    const latest = newcomers[0];
+    setLiveEvent(latest);
+    const timer = window.setTimeout(() => {
+      setLiveEvent((curr) => (curr?.id === latest.id ? null : curr));
+    }, 4500);
+    return () => window.clearTimeout(timer);
+  }, [actions]);
+
+  const handleSelectTraceNode = useCallback(
+    (actionId: string) => {
+      const target = actions.find((a) => a.id === actionId);
+      if (target) {
+        setSelectedAction(target);
+      }
+      if (rfRef.current) {
+        void rfRef.current.fitView({
+          nodes: [{ id: actionId }],
+          padding: 0.6,
+          maxZoom: 1.4,
+          duration: 380,
+        });
+      }
+    },
+    [actions, setSelectedAction]
+  );
+
+  // Smoothly focus camera on the current hop while path replay is active
+  useEffect(() => {
+    if (!traceHighlight.isActive || !traceHighlight.headNodeId || !rfRef.current) {
+      return;
+    }
+    const reduceMotion =
+      typeof window !== "undefined" &&
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    void rfRef.current.fitView({
+      nodes: [{ id: traceHighlight.headNodeId }],
+      padding: 0.7,
+      maxZoom: 1.35,
+      duration: reduceMotion ? 0 : 420,
+    });
+  }, [traceHighlight.isActive, traceHighlight.headNodeId]);
   const timeBounds = useMemo(() => {
     const stamps = actions
       .map((a) => Date.parse(a.timestamp))
@@ -100,8 +166,28 @@ export const KnoxGraphCanvas: React.FC = () => {
     setAsOfTimestamp((prev) => (prev < timeBounds.min || prev < timeBounds.max ? timeBounds.max : prev));
   }, [timeBounds.min, timeBounds.max]);
   const handleToggleSubsystem = useCallback((name: string) => {
-    setExpandedSubsystems((prev) => ({ ...prev, [name]: !(prev[name] ?? true) }));
+    setExpandedSubsystems((prev) => ({ ...prev, [name]: !(prev[name] ?? false) }));
   }, []);
+  const [liveCodeLayer, setLiveCodeLayer] = useState<CodeLayerSnapshot | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    const repoPath = selectedProject?.path ?? null;
+    KnoxAPI.getCodeLayerGraph(null, repoPath, 300)
+      .then((snap) => {
+        if (!cancelled) {
+          setLiveCodeLayer(snap);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setLiveCodeLayer(null);
+          console.warn("Code Layer snapshot unavailable, falling back to action file links:", err);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedProject?.path, actions.length]);
   const [showLegend, setShowLegend] = useState<boolean>(() => {
     try {
       const saved = localStorage.getItem("knox_graph_show_legend");
@@ -362,6 +448,9 @@ export const KnoxGraphCanvas: React.FC = () => {
         viewMode,
         layerMode,
         asOfTimestamp,
+        liveCodeLayer
+          ? `${liveCodeLayer.files.length}:${liveCodeLayer.symbols.length}:${liveCodeLayer.code_edges.length}:${liveCodeLayer.bridge_edges.length}`
+          : "none",
         Object.entries(expandedSubsystems)
           .sort(([a], [b]) => a.localeCompare(b))
           .map(([k, v]) => `${k}:${v ? 1 : 0}`)
@@ -373,7 +462,7 @@ export const KnoxGraphCanvas: React.FC = () => {
         showFileNodes,
         searchHighlight,
         selectedAction?.id ?? "",
-        actions.map((a) => a.id).join(","),
+        actions.map((a) => `${a.id}:${a.is_current ? 1 : 0}`).join(","),
         projects.map((proj) => proj.id).join(","),
       ].join("::");
       if (lastBuildSigRef.current === buildSig) return;
@@ -381,10 +470,13 @@ export const KnoxGraphCanvas: React.FC = () => {
       const rawNodes: Node[] = [];
       const rawEdges: Edge[] = [];
 
-      const filteredActions = actions.filter((a) => {
+      const isActionFaded = (a: KnoxAction): boolean => {
         const ts = Date.parse(a.timestamp);
-        if (Number.isFinite(ts) && ts > asOfTimestamp) return false;
-        if (currentOnly && !a.is_current) return false;
+        const afterAsOf = Number.isFinite(ts) && ts > asOfTimestamp;
+        return afterAsOf || !a.is_current;
+      };
+
+      const filteredActions = actions.filter((a) => {
         if (
           actorFilter !== "all" &&
           normalizeActor(a.actor) !== normalizeActor(actorFilter)
@@ -397,6 +489,9 @@ export const KnoxGraphCanvas: React.FC = () => {
           return false;
         return true;
       });
+      const fadedActionIds = new Set(
+        filteredActions.filter(isActionFaded).map((a) => a.id)
+      );
 
       // Global DB root node
       const globalDbPath = config?.kg_path || "~/.knox/knox.db";
@@ -526,6 +621,183 @@ export const KnoxGraphCanvas: React.FC = () => {
         });
 
         if (showFileNodes && layerMode !== "decision") {
+          const hasLiveCode =
+            liveCodeLayer !== null &&
+            (liveCodeLayer.files.length > 0 || liveCodeLayer.symbols.length > 0);
+
+          if (hasLiveCode && liveCodeLayer) {
+            const subCounts = new Map<string, number>();
+            const fileSub = (fp: string, explicit: string | null) => {
+              if (explicit && explicit.trim().length > 0) return explicit;
+              const parts = fp.replace(/\\/g, "/").split("/").filter(Boolean);
+              return parts.length > 1 ? parts.slice(0, 2).join("/") : "root";
+            };
+            const liveFileMap = new Map<string, string>();
+            const liveSymMap = new Map<string, string>();
+
+            liveCodeLayer.files.forEach((f) => {
+              const sub = fileSub(f.path, f.subsystem);
+              subCounts.set(sub, (subCounts.get(sub) ?? 0) + 1);
+            });
+            liveCodeLayer.symbols.forEach((s) => {
+              const sub = fileSub(s.file_path, s.subsystem);
+              subCounts.set(sub, (subCounts.get(sub) ?? 0) + 1);
+            });
+
+            subCounts.forEach((memberCount, subName) => {
+              const subNodeId = `subsystem:${proj.name}:${subName}`;
+              const expanded = expandedSubsystems[subName] ?? false;
+              rawNodes.push({
+                id: subNodeId,
+                type: "subsystemClusterNode",
+                position: { x: 0, y: 0 },
+                data: {
+                  name: subName,
+                  memberCount,
+                  expanded,
+                  onToggle: handleToggleSubsystem,
+                },
+              });
+              rawEdges.push({
+                id: `sub-edge-${projNodeId}->${subNodeId}`,
+                source: projNodeId,
+                target: subNodeId,
+                type: "causalEdge",
+                data: { relation: "contains" },
+                markerEnd: GRAPH_MARKERS.contains,
+              });
+            });
+
+            const bridgeProvByTarget = new Map<string, "EXTRACTED" | "INFERRED">();
+            liveCodeLayer.bridge_edges.forEach((b) => {
+              const existing = bridgeProvByTarget.get(b.target_key);
+              if (!existing || b.provenance === "EXTRACTED") {
+                bridgeProvByTarget.set(b.target_key, b.provenance);
+              }
+            });
+
+            liveCodeLayer.files.forEach((f) => {
+              const subName = fileSub(f.path, f.subsystem);
+              if (!(expandedSubsystems[subName] ?? false)) return;
+              const subNodeId = `subsystem:${proj.name}:${subName}`;
+              const fileNodeId = `codefile:${proj.name}:${f.path}`;
+              liveFileMap.set(f.path, fileNodeId);
+              const isClosed = Boolean(f.closed_at);
+              const provenance = bridgeProvByTarget.get(f.path) ?? "EXTRACTED";
+              rawNodes.push({
+                id: fileNodeId,
+                type: viewMode === "cosmos" ? "circleNode" : "codeNode",
+                position: { x: 0, y: 0 },
+                style: isClosed ? { opacity: 0.35 } : undefined,
+                data:
+                  viewMode === "cosmos"
+                    ? {
+                        kind: "file",
+                        title: f.path.split(/[/\\]/).pop() || f.path,
+                        subtitle: `${f.path} (${provenance})`,
+                        filePath: f.path,
+                        count: 1,
+                      }
+                    : {
+                        label: f.path.split(/[/\\]/).pop() || f.path,
+                        filePath: f.path,
+                        kind: "file",
+                        subsystem: subName,
+                        provenance,
+                        closedAt: f.closed_at,
+                      },
+              });
+              rawEdges.push({
+                id: `contains-${subNodeId}->${fileNodeId}`,
+                source: subNodeId,
+                target: fileNodeId,
+                type: "causalEdge",
+                style: isClosed ? { opacity: 0.35, strokeDasharray: "4 3" } : undefined,
+                data: { relation: "contains" },
+                markerEnd: GRAPH_MARKERS.contains,
+              });
+            });
+
+            liveCodeLayer.symbols.forEach((s) => {
+              const subName = fileSub(s.file_path, s.subsystem);
+              if (!(expandedSubsystems[subName] ?? false)) return;
+              const subNodeId = `subsystem:${proj.name}:${subName}`;
+              const symNodeId = `codesym:${proj.name}:${s.key}`;
+              liveSymMap.set(s.key, symNodeId);
+              const isClosed = Boolean(s.closed_at);
+              const provenance = bridgeProvByTarget.get(s.key) ?? "EXTRACTED";
+              rawNodes.push({
+                id: symNodeId,
+                type: viewMode === "cosmos" ? "circleNode" : "codeNode",
+                position: { x: 0, y: 0 },
+                style: isClosed ? { opacity: 0.35 } : undefined,
+                data:
+                  viewMode === "cosmos"
+                    ? {
+                        kind: "file",
+                        title: s.name,
+                        subtitle: `${s.key} (${provenance})`,
+                        filePath: s.file_path,
+                        count: 1,
+                      }
+                    : {
+                        label: s.name,
+                        filePath: s.file_path,
+                        kind: s.kind || "symbol",
+                        subsystem: subName,
+                        provenance,
+                        closedAt: s.closed_at,
+                      },
+              });
+              rawEdges.push({
+                id: `contains-${subNodeId}->${symNodeId}`,
+                source: subNodeId,
+                target: symNodeId,
+                type: "causalEdge",
+                style: isClosed ? { opacity: 0.35, strokeDasharray: "4 3" } : undefined,
+                data: { relation: "contains" },
+                markerEnd: GRAPH_MARKERS.contains,
+              });
+            });
+
+            liveCodeLayer.code_edges.forEach((ce, idx) => {
+              const src = liveSymMap.get(ce.from_key) ?? liveFileMap.get(ce.from_key);
+              const tgt = liveSymMap.get(ce.to_key) ?? liveFileMap.get(ce.to_key);
+              if (src && tgt) {
+                rawEdges.push({
+                  id: `code-edge-${idx}-${src}->${tgt}`,
+                  source: src,
+                  target: tgt,
+                  type: "causalEdge",
+                  style: ce.provenance === "INFERRED" ? { strokeDasharray: "4 3" } : undefined,
+                  data: { relation: ce.edge_type.toLowerCase() },
+                  markerEnd: GRAPH_MARKERS.targets,
+                });
+              }
+            });
+
+            if (layerMode === "unified") {
+              const actionIds = new Set(projActions.map((a) => a.id));
+              liveCodeLayer.bridge_edges.forEach((be, idx) => {
+                if (!actionIds.has(be.action_id)) return;
+                const tgt = liveSymMap.get(be.target_key) ?? liveFileMap.get(be.target_key);
+                if (!tgt) return;
+                const edgeFaded = fadedActionIds.has(be.action_id);
+                rawEdges.push({
+                  id: `bridge-${idx}-${be.action_id}->${tgt}`,
+                  source: be.action_id,
+                  target: tgt,
+                  type: "causalEdge",
+                  style:
+                    edgeFaded || be.provenance === "INFERRED"
+                      ? { opacity: edgeFaded ? 0.35 : 1, strokeDasharray: "4 3" }
+                      : undefined,
+                  data: { relation: be.edge_type.toLowerCase() },
+                  markerEnd: GRAPH_MARKERS.targets,
+                });
+              });
+            }
+          } else {
           const sortedFiles = Array.from(projFileCounts.entries())
             .sort((a, b) => b[1] - a[1])
             .slice(0, 15);
@@ -539,7 +811,7 @@ export const KnoxGraphCanvas: React.FC = () => {
 
           subsystemCounts.forEach((memberCount, subName) => {
             const subNodeId = `subsystem:${proj.name}:${subName}`;
-            const expanded = expandedSubsystems[subName] ?? true;
+            const expanded = expandedSubsystems[subName] ?? false;
             rawNodes.push({
               id: subNodeId,
               type: "subsystemClusterNode",
@@ -564,21 +836,25 @@ export const KnoxGraphCanvas: React.FC = () => {
           sortedFiles.forEach(([filePath, count]) => {
             const parts = filePath.replace(/\\/g, "/").split("/").filter(Boolean);
             const subName = parts.length > 1 ? parts.slice(0, 2).join("/") : "root";
-            if (!(expandedSubsystems[subName] ?? true)) {
+            if (!(expandedSubsystems[subName] ?? false)) {
               return;
             }
             const subNodeId = `subsystem:${proj.name}:${subName}`;
             const fileNodeId = `file:${proj.name}:${filePath}`;
-            const hasDirectAction = projActions.some(
+            const touchingActions = projActions.filter(
               (a) => a.files && a.files.includes(filePath)
             );
+            const hasDirectAction = touchingActions.length > 0;
             const provenance = hasDirectAction ? "EXTRACTED" : "INFERRED";
+            const fileFaded =
+              hasDirectAction && touchingActions.every((a) => fadedActionIds.has(a.id));
 
             if (viewMode === "cosmos") {
               rawNodes.push({
                 id: fileNodeId,
                 type: "circleNode",
                 position: { x: 0, y: 0 },
+                style: fileFaded ? { opacity: 0.35 } : undefined,
                 data: {
                   kind: "file",
                   title: filePath.split(/[/\\]/).pop() || filePath,
@@ -592,6 +868,7 @@ export const KnoxGraphCanvas: React.FC = () => {
                 id: fileNodeId,
                 type: "codeNode",
                 position: { x: 0, y: 0 },
+                style: fileFaded ? { opacity: 0.35 } : undefined,
                 data: {
                   label: filePath.split(/[/\\]/).pop() || filePath,
                   filePath,
@@ -608,6 +885,10 @@ export const KnoxGraphCanvas: React.FC = () => {
               source: subNodeId,
               target: fileNodeId,
               type: "causalEdge",
+              style: fileFaded ? { opacity: 0.35, strokeDasharray: "4 3" } : undefined,
+              className: fileFaded
+                ? "opacity-35 [&_.react-flow__edge-path]:[stroke-dasharray:4_3]!"
+                : undefined,
               data: { relation: "contains" },
               markerEnd: GRAPH_MARKERS.contains,
             });
@@ -615,11 +896,16 @@ export const KnoxGraphCanvas: React.FC = () => {
             if (layerMode === "unified") {
               projActions.forEach((action) => {
                 if (action.files && action.files.includes(filePath)) {
+                  const edgeFaded = fadedActionIds.has(action.id);
                   rawEdges.push({
                     id: `targets-${action.id}->${fileNodeId}`,
                     source: action.id,
                     target: fileNodeId,
                     type: "causalEdge",
+                    style: edgeFaded ? { opacity: 0.35, strokeDasharray: "4 3" } : undefined,
+                    className: edgeFaded
+                      ? "opacity-35 [&_.react-flow__edge-path]:[stroke-dasharray:4_3]!"
+                      : undefined,
                     data: { relation: "targets" },
                     markerEnd: GRAPH_MARKERS.targets,
                   });
@@ -627,6 +913,7 @@ export const KnoxGraphCanvas: React.FC = () => {
               });
             }
           });
+          }
         }
 
         if (layerMode !== "code") projActions.forEach((action) => {
@@ -645,12 +932,15 @@ export const KnoxGraphCanvas: React.FC = () => {
                 action.rationale.toLowerCase().includes(lowerSearch)));
 
           const isDimmed = lowerSearch.length > 0 && !isHighlighted;
+          const isFaded = fadedActionIds.has(action.id);
+          const nodeStyle = isFaded ? { opacity: 0.35 } : undefined;
 
           if (viewMode === "cosmos") {
             rawNodes.push({
               id: action.id,
               type: "circleNode",
               position: { x: 0, y: 0 },
+              style: nodeStyle,
               data: {
                 kind: "action",
                 title: action.summary,
@@ -666,6 +956,7 @@ export const KnoxGraphCanvas: React.FC = () => {
               id: action.id,
               type: "actionNode",
               position: { x: 0, y: 0 },
+              style: nodeStyle,
               data: {
                 action,
                 selected: selectedAction?.id === action.id,
@@ -677,11 +968,16 @@ export const KnoxGraphCanvas: React.FC = () => {
 
           // Causal edge to parent or Project Root
           if (action.parent_action_id && projActionIds.has(action.parent_action_id)) {
+            const edgeFaded = isFaded || fadedActionIds.has(action.parent_action_id);
             rawEdges.push({
               id: `edge-${action.parent_action_id}->${action.id}`,
               source: action.parent_action_id,
               target: action.id,
               type: "causalEdge",
+              style: edgeFaded ? { opacity: 0.35, strokeDasharray: "4 3" } : undefined,
+              className: edgeFaded
+                ? "opacity-35 [&_.react-flow__edge-path]:[stroke-dasharray:4_3]!"
+                : undefined,
               data: { relation: "follows" },
               markerEnd: GRAPH_MARKERS.follows,
             });
@@ -692,18 +988,24 @@ export const KnoxGraphCanvas: React.FC = () => {
               source: projNodeId,
               target: action.id,
               type: "causalEdge",
+              style: isFaded ? { opacity: 0.35, strokeDasharray: "4 3" } : undefined,
+              className: isFaded
+                ? "opacity-35 [&_.react-flow__edge-path]:[stroke-dasharray:4_3]!"
+                : undefined,
               data: { relation: "origin" },
               markerEnd: GRAPH_MARKERS.origin,
             });
           }
 
-          // Edge for supersede
+          // Edge for supersede (always dashed & faded to mark superseded link)
           if (action.supersedes && projActionIds.has(action.supersedes)) {
             rawEdges.push({
               id: `sup-${action.id}->${action.supersedes}`,
               source: action.id,
               target: action.supersedes,
               type: "causalEdge",
+              style: { opacity: 0.35, strokeDasharray: "4 3" },
+              className: "opacity-35 [&_.react-flow__edge-path]:[stroke-dasharray:4_3]!",
               data: { relation: "supersedes" },
               markerEnd: GRAPH_MARKERS.supersedes,
             });
@@ -713,11 +1015,19 @@ export const KnoxGraphCanvas: React.FC = () => {
           if (action.relations && action.relations.length > 0) {
             action.relations.forEach((rel) => {
               const targetId = rel.target_id;
+              const edgeFaded =
+                isFaded ||
+                fadedActionIds.has(targetId) ||
+                rel.relation_type.toLowerCase() === "supersedes";
               rawEdges.push({
                 id: `rel-${action.id}->${targetId}:${rel.relation_type}`,
                 source: action.id,
                 target: targetId,
                 type: "causalEdge",
+                style: edgeFaded ? { opacity: 0.35, strokeDasharray: "4 3" } : undefined,
+                className: edgeFaded
+                  ? "opacity-35 [&_.react-flow__edge-path]:[stroke-dasharray:4_3]!"
+                  : undefined,
                 data: { relation: rel.relation_type },
                 markerEnd:
                   (GRAPH_MARKERS as Record<string, any>)[rel.relation_type] ||
@@ -766,6 +1076,7 @@ export const KnoxGraphCanvas: React.FC = () => {
     showFileNodes,
     layerMode,
     asOfTimestamp,
+    liveCodeLayer,
     expandedSubsystems,
     handleToggleSubsystem,
     layoutEngine,
@@ -827,6 +1138,48 @@ export const KnoxGraphCanvas: React.FC = () => {
 
   const actionNodeCount = nodes.filter((n) => n.type === "actionNode").length;
   const fileNodeCount = nodes.filter((n) => n.type === "fileNode" || n.type === "codeNode").length;
+
+  const displayNodes = useMemo(() => {
+    if (!traceHighlight.isActive && traceHighlight.nodeIds.length === 0) {
+      return nodes;
+    }
+    const activeSet = new Set(traceHighlight.nodeIds);
+    return nodes.map((node) => {
+      const isHighlighted = activeSet.has(node.id);
+      const cls = isHighlighted
+        ? "knox-trace-active"
+        : traceHighlight.isActive
+          ? "knox-trace-dim"
+          : "";
+      const nextClass = [node.className, cls].filter(Boolean).join(" ").trim();
+      return nextClass === node.className ? node : { ...node, className: nextClass };
+    });
+  }, [nodes, traceHighlight]);
+
+  const displayEdges = useMemo(() => {
+    if (!traceHighlight.isActive && traceHighlight.edges.length === 0) {
+      return edges;
+    }
+    const pairProvenance = new Map<string, string | null | undefined>();
+    for (const pair of traceHighlight.edges) {
+      pairProvenance.set(`${pair.source}->${pair.target}`, pair.provenance);
+      pairProvenance.set(`${pair.target}->${pair.source}`, pair.provenance);
+    }
+    return edges.map((edge) => {
+      const key = `${edge.source}->${edge.target}`;
+      const isHighlighted = pairProvenance.has(key);
+      const provenance = pairProvenance.get(key);
+      return {
+        ...edge,
+        data: {
+          ...edge.data,
+          highlighted: isHighlighted,
+          dimmed: traceHighlight.isActive && !isHighlighted,
+          ...(provenance ? { provenance } : {}),
+        },
+      };
+    });
+  }, [edges, traceHighlight]);
 
   return (
     <div className="relative w-full h-full flex overflow-hidden select-none bg-background">
@@ -947,8 +1300,8 @@ export const KnoxGraphCanvas: React.FC = () => {
           onReheat={reheat}
         />
         <ReactFlow
-          nodes={nodes}
-          edges={edges}
+          nodes={displayNodes}
+          edges={displayEdges}
           onNodesChange={onNodesChange}
           onEdgesChange={onEdgesChange}
           onNodeClick={onNodeClick}
@@ -990,6 +1343,13 @@ export const KnoxGraphCanvas: React.FC = () => {
             onLayerChange={setLayerMode}
           />
         </div>
+        <LiveTraceOverlay
+          actions={actions}
+          selectedAction={selectedAction}
+          onSelectNode={handleSelectTraceNode}
+          onHighlightChange={setTraceHighlight}
+          liveEvent={liveEvent}
+        />
       </div>
     </div>
   );

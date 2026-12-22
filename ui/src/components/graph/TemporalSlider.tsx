@@ -27,17 +27,17 @@ export const TemporalSlider: React.FC<TemporalSliderProps> = ({
   ];
 
   return (
-    <div className="flex flex-wrap items-center gap-3 rounded-lg border border-slate-700/70 bg-slate-900/90 px-3 py-2 text-xs text-slate-200">
-      <div className="flex items-center gap-1 rounded-md bg-slate-800 p-0.5">
+    <div className="flex flex-wrap items-center gap-3 rounded-lg border border-border bg-card/95 px-3 py-2 text-xs text-foreground shadow-sm">
+      <div className="flex items-center gap-1 rounded-md bg-muted p-0.5 border border-border-subtle">
         {layers.map((item) => (
           <button
             key={item.id}
             type="button"
             onClick={() => onLayerChange(item.id)}
-            className={`rounded px-2 py-1 text-[11px] font-medium transition-colors ${
+            className={`rounded px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
               layer === item.id
-                ? "bg-cyan-600 text-white"
-                : "text-slate-300 hover:bg-slate-700"
+                ? "bg-primary text-primary-foreground"
+                : "text-muted-foreground hover:bg-raised hover:text-foreground"
             }`}
           >
             {item.label}
@@ -45,16 +45,16 @@ export const TemporalSlider: React.FC<TemporalSliderProps> = ({
         ))}
       </div>
       <div className="flex items-center gap-2 flex-1 min-w-[200px]">
-        <span className="text-[11px] text-slate-400">As of</span>
+        <span className="text-[11px] text-muted-foreground">As of</span>
         <input
           type="range"
           min={minTimestamp}
           max={Math.max(minTimestamp + 1, maxTimestamp)}
           value={value}
           onChange={(e) => onChange(Number(e.target.value))}
-          className="flex-1 accent-cyan-500"
+          className="flex-1 accent-primary"
         />
-        <span className="font-mono text-[11px] text-cyan-300">{formatted}</span>
+        <span className="font-mono text-[11px] text-primary tabular-nums">{formatted}</span>
       </div>
     </div>
   );

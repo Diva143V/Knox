@@ -1,0 +1,82 @@
+{
+  "id": "T04",
+  "category": "refactor_blast_radius",
+  "title": "Extend KnoxStore trait seam with cursor-paginated symbol lookup",
+  "prompt": "Assess the blast radius of adding cursor-paginated symbol context lookup to KnoxStore and implementing it across SqliteAdapter, FakeStore, RelateAdapter, and query helpers.",
+  "files": [
+    "src/storage/store.rs",
+    "src/storage/sqlite_adapter.rs",
+    "src/storage/fake_store.rs",
+    "src/storage/relate_adapter.rs",
+    "src/storage/queries.rs"
+  ],
+  "symbols": [
+    "ContextScope",
+    "ContextResult",
+    "SqliteAdapter",
+    "FakeStore",
+    "RelateAdapter",
+    "query_actions",
+    "encode_cursor",
+    "decode_cursor"
+  ],
+  "target_query": "RelateAdapter",
+  "writes_in_band": true,
+  "seed_decisions": [
+    {
+      "id": "t04-d1",
+      "action_type": "decide",
+      "actor": "architect",
+      "summary": "Seal persistence behind KnoxStore trait with domain-level operations only",
+      "rationale": "Enables parity testing across FakeStore, SqliteAdapter, and RelateAdapter without leaking SQL connections.",
+      "files": [
+        "src/storage/store.rs",
+        "src/storage/sqlite_adapter.rs",
+        "src/storage/fake_store.rs"
+      ],
+      "symbols": [
+        "ContextScope",
+        "SqliteAdapter",
+        "FakeStore"
+      ],
+      "rejected_alternatives": [
+        "Expose raw rusqlite::Connection directly to MCP handlers"
+      ]
+    },
+    {
+      "id": "t04-d2",
+      "action_type": "decide",
+      "actor": "agent",
+      "summary": "Use opaque URL-safe base64 timestamp:id cursors from encode_cursor and decode_cursor",
+      "rationale": "Avoids offset drift during concurrent writes while keeping token overhead minimal.",
+      "files": [
+        "src/storage/queries.rs",
+        "src/storage/store.rs"
+      ],
+      "symbols": [
+        "encode_cursor",
+        "decode_cursor",
+        "query_actions"
+      ],
+      "relation_type": "implements",
+      "related_to": "t04-d1"
+    },
+    {
+      "id": "t04-d3",
+      "action_type": "guardrail",
+      "actor": "reviewer",
+      "summary": "Keep SqliteAdapter read-only for migration and parity checks with no production dual-write",
+      "rationale": "Prevents split-brain divergence between SQLite and RelateAdapter Parquet storage.",
+      "files": [
+        "src/storage/sqlite_adapter.rs",
+        "src/storage/relate_adapter.rs"
+      ],
+      "symbols": [
+        "SqliteAdapter",
+        "RelateAdapter"
+      ],
+      "relation_type": "verifies",
+      "related_to": "t04-d1"
+    }
+  ]
+}

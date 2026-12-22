@@ -79,10 +79,12 @@ impl AuthorIdentity {
         }
     }
 
+    /// Resolves author identity from environment variables, falling back to `git config user.email`.
     pub fn from_env() -> Self {
         let email = std::env::var("KNOX_AUTHOR_EMAIL")
             .ok()
-            .or_else(|| std::env::var("GIT_AUTHOR_EMAIL").ok());
+            .or_else(|| std::env::var("GIT_AUTHOR_EMAIL").ok())
+            .or_else(read_git_user_email);
         let principal = std::env::var("KNOX_PRINCIPAL")
             .ok()
             .or_else(|| email.clone())
@@ -91,6 +93,18 @@ impl AuthorIdentity {
             .unwrap_or_else(|| "local".to_string());
         Self::local(principal, email)
     }
+}
+
+fn read_git_user_email() -> Option<String> {
+    let output = std::process::Command::new("git")
+        .args(["config", "--get", "user.email"])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let email = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    (!email.is_empty()).then_some(email)
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

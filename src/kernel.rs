@@ -15,8 +15,10 @@ use crate::storage::store::{
     TraceAnchor, TraceOpts, WriteBatch, WriteReceipt,
 };
 
+/// Canonical answer returned when `knox_ask` has no supporting graph evidence.
 pub const INSUFFICIENT_GRAPH_EVIDENCE: &str = "Insufficient graph evidence";
 
+/// Grounded answer payload produced by [`KnoxKernel::ask`].
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct GroundedAnswer {
     pub answer: String,
@@ -25,6 +27,20 @@ pub struct GroundedAnswer {
     pub egress_used: bool,
 }
 
+/// Telemetry and token-ledger event recorded for a single tool invocation.
+#[derive(Clone, Debug, Default)]
+pub struct ToolEvent {
+    pub tool: String,
+    pub session_id: Option<String>,
+    pub latency_ms: f64,
+    pub rows_returned: usize,
+    pub write_tokens: usize,
+    pub read_tokens: usize,
+    pub avoided_file_tokens_est: usize,
+    pub error: Option<String>,
+}
+
+/// Core orchestration kernel enforcing egress gating, token accounting, and span telemetry.
 #[derive(Clone)]
 pub struct KnoxKernel {
     store: Arc<dyn KnoxStore>,
@@ -36,6 +52,7 @@ pub struct KnoxKernel {
 }
 
 impl KnoxKernel {
+    /// Creates a new kernel backed by `store` and `ledger` for the given `profile_id`.
     pub fn new(
         store: Arc<dyn KnoxStore>,
         ledger: Arc<dyn TokenLedger>,
@@ -52,25 +69,30 @@ impl KnoxKernel {
         }
     }
 
+    /// Attaches an OpenTelemetry JSONL span writer to record per-call timings.
     pub fn with_span_writer(mut self, writer: SpanWriter) -> Self {
         self.span_writer = Some(writer);
         self
     }
 
-    pub fn with_schema_tax(mut self, schema_tax: usize) -> Self {
-        self.schema_tax_per_call = schema_tax;
+    /// Configures the per-call tool schema token overhead recorded in telemetry.
+    pub fn with_schema_tax(mut self, schema_tax_per_call: usize) -> Self {
+        self.schema_tax_per_call = schema_tax_per_call;
         self
     }
 
+    /// Returns the canonical list of advertised MCP tool names.
     pub fn tool_names(&self) -> &'static [&'static str] {
         debug_assert_eq!(LISTED_TOOL_NAMES.len(), TOOL_COUNT);
         &LISTED_TOOL_NAMES
     }
 
+    /// Returns whether outbound remote model calls are permitted.
     pub fn egress_enabled(&self) -> bool {
         self.egress_enabled
     }
 
+    /// Persists a batch of engineering actions and records write telemetry.
     pub fn record(&self, batch: WriteBatch) -> KnoxResult<WriteReceipt> {
         let start = Instant::now();
         let write_tokens = batch
@@ -81,19 +103,20 @@ impl KnoxKernel {
         let session_id = batch.session_id.as_ref().map(|s| s.0.clone());
         let res = self.store.record_batch(batch);
         let rows = res.as_ref().map(|r| r.committed_ids.len()).unwrap_or(0);
-        self.emit(
-            "knox_record",
+        self.emit(ToolEvent {
+            tool: "knox_record".to_string(),
             session_id,
-            start.elapsed().as_secs_f64() * 1000.0,
-            rows,
+            latency_ms: start.elapsed().as_secs_f64() * 1000.0,
+            rows_returned: rows,
             write_tokens,
-            0,
-            0,
-            res.as_ref().err().map(ToString::to_string),
-        );
+            read_tokens: 0,
+            avoided_file_tokens_est: 0,
+            error: res.as_ref().err().map(ToString::to_string),
+        });
         res
     }
 
+    /// Starts or resumes a scoped session and returns budgeted context.
     pub fn begin(&self, scope: ContextScope, budget: usize) -> KnoxResult<ContextResult> {
         let start = Instant::now();
         let res = self.store.read_context(scope, budget);
@@ -105,19 +128,20 @@ impl KnoxKernel {
             ),
             Err(_) => (0, 0, 0),
         };
-        self.emit(
-            "knox_begin",
-            None,
-            start.elapsed().as_secs_f64() * 1000.0,
-            rows,
-            0,
+        self.emit(ToolEvent {
+            tool: "knox_begin".to_string(),
+            session_id: None,
+            latency_ms: start.elapsed().as_secs_f64() * 1000.0,
+            rows_returned: rows,
+            write_tokens: 0,
             read_tokens,
-            avoided,
-            res.as_ref().err().map(ToString::to_string),
-        );
+            avoided_file_tokens_est: avoided,
+            error: res.as_ref().err().map(ToString::to_string),
+        });
         res
     }
 
+    /// Retrieves budgeted context matching `scope`.
     pub fn context(&self, scope: ContextScope, budget: usize) -> KnoxResult<ContextResult> {
         let start = Instant::now();
         let res = self.store.read_context(scope, budget);
@@ -129,36 +153,38 @@ impl KnoxKernel {
             ),
             Err(_) => (0, 0, 0),
         };
-        self.emit(
-            "knox_context",
-            None,
-            start.elapsed().as_secs_f64() * 1000.0,
-            rows,
-            0,
+        self.emit(ToolEvent {
+            tool: "knox_context".to_string(),
+            session_id: None,
+            latency_ms: start.elapsed().as_secs_f64() * 1000.0,
+            rows_returned: rows,
+            write_tokens: 0,
             read_tokens,
-            avoided,
-            res.as_ref().err().map(ToString::to_string),
-        );
+            avoided_file_tokens_est: avoided,
+            error: res.as_ref().err().map(ToString::to_string),
+        });
         res
     }
 
+    /// Evaluates proposed work against stored guardrails.
     pub fn check(&self, req: GuardrailCheck) -> KnoxResult<GuardrailReport> {
         let start = Instant::now();
         let res = self.store.check_guardrails(req);
         let rows = res.as_ref().map(|r| r.violations.len()).unwrap_or(0);
-        self.emit(
-            "knox_check",
-            None,
-            start.elapsed().as_secs_f64() * 1000.0,
-            rows,
-            0,
-            0,
-            rows.saturating_mul(200),
-            res.as_ref().err().map(ToString::to_string),
-        );
+        self.emit(ToolEvent {
+            tool: "knox_check".to_string(),
+            session_id: None,
+            latency_ms: start.elapsed().as_secs_f64() * 1000.0,
+            rows_returned: rows,
+            write_tokens: 0,
+            read_tokens: 0,
+            avoided_file_tokens_est: rows.saturating_mul(200),
+            error: res.as_ref().err().map(ToString::to_string),
+        });
         res
     }
 
+    /// Traces causal ancestry or impact from `anchor` with bounded traversal options.
     pub fn trace(&self, anchor: TraceAnchor, opts: TraceOpts) -> KnoxResult<TraceResult> {
         let start = Instant::now();
         let res = self.store.trace(anchor, opts);
@@ -174,36 +200,38 @@ impl KnoxKernel {
             }
             Err(_) => (0, 0, 0),
         };
-        self.emit(
-            "knox_trace",
-            None,
-            start.elapsed().as_secs_f64() * 1000.0,
-            rows,
-            0,
+        self.emit(ToolEvent {
+            tool: "knox_trace".to_string(),
+            session_id: None,
+            latency_ms: start.elapsed().as_secs_f64() * 1000.0,
+            rows_returned: rows,
+            write_tokens: 0,
             read_tokens,
-            avoided,
-            res.as_ref().err().map(ToString::to_string),
-        );
+            avoided_file_tokens_est: avoided,
+            error: res.as_ref().err().map(ToString::to_string),
+        });
         res
     }
 
+    /// Closes a session and produces a budgeted handoff digest.
     pub fn handoff(&self, session_id: &SessionId, budget: usize) -> KnoxResult<HandoffDigest> {
         let start = Instant::now();
         let res = self.store.close_session(session_id, budget);
         let read_tokens = res.as_ref().map(|d| d.budget_used).unwrap_or(0);
-        self.emit(
-            "knox_handoff",
-            Some(session_id.0.clone()),
-            start.elapsed().as_secs_f64() * 1000.0,
-            1,
-            0,
+        self.emit(ToolEvent {
+            tool: "knox_handoff".to_string(),
+            session_id: Some(session_id.0.clone()),
+            latency_ms: start.elapsed().as_secs_f64() * 1000.0,
+            rows_returned: 1,
+            write_tokens: 0,
             read_tokens,
-            read_tokens.saturating_mul(2),
-            res.as_ref().err().map(ToString::to_string),
-        );
+            avoided_file_tokens_est: read_tokens.saturating_mul(2),
+            error: res.as_ref().err().map(ToString::to_string),
+        });
         res
     }
 
+    /// Answers a question strictly grounded in graph evidence while enforcing the egress gate.
     pub fn ask(&self, question: &str, require_remote: bool) -> KnoxResult<GroundedAnswer> {
         let start = Instant::now();
         if require_remote && !self.egress_enabled {
@@ -211,16 +239,16 @@ impl KnoxKernel {
                 "Egress Gate is disabled (projects.egress = 0); remote model calls are blocked"
                     .to_string(),
             );
-            self.emit(
-                "knox_ask",
-                None,
-                start.elapsed().as_secs_f64() * 1000.0,
-                0,
-                0,
-                0,
-                0,
-                Some(err.to_string()),
-            );
+            self.emit(ToolEvent {
+                tool: "knox_ask".to_string(),
+                session_id: None,
+                latency_ms: start.elapsed().as_secs_f64() * 1000.0,
+                rows_returned: 0,
+                write_tokens: 0,
+                read_tokens: 0,
+                avoided_file_tokens_est: 0,
+                error: Some(err.to_string()),
+            });
             return Err(err);
         }
 
@@ -251,19 +279,20 @@ impl KnoxKernel {
                 egress_used: false,
             }
         };
-        self.emit(
-            "knox_ask",
-            None,
-            start.elapsed().as_secs_f64() * 1000.0,
-            ctx.actions.len(),
-            0,
-            ctx.budget_used,
-            ctx.actions.len().saturating_mul(500),
-            None,
-        );
+        self.emit(ToolEvent {
+            tool: "knox_ask".to_string(),
+            session_id: None,
+            latency_ms: start.elapsed().as_secs_f64() * 1000.0,
+            rows_returned: ctx.actions.len(),
+            write_tokens: 0,
+            read_tokens: ctx.budget_used,
+            avoided_file_tokens_est: ctx.actions.len().saturating_mul(500),
+            error: None,
+        });
         Ok(answer)
     }
 
+    /// Updates existing actions via a write batch and records write telemetry.
     pub fn update(&self, batch: WriteBatch) -> KnoxResult<WriteReceipt> {
         let start = Instant::now();
         let write_tokens = batch
@@ -274,32 +303,26 @@ impl KnoxKernel {
         let session_id = batch.session_id.as_ref().map(|s| s.0.clone());
         let res = self.store.record_batch(batch);
         let rows = res.as_ref().map(|r| r.committed_ids.len()).unwrap_or(0);
-        self.emit(
-            "knox_update",
+        self.emit(ToolEvent {
+            tool: "knox_update".to_string(),
             session_id,
-            start.elapsed().as_secs_f64() * 1000.0,
-            rows,
+            latency_ms: start.elapsed().as_secs_f64() * 1000.0,
+            rows_returned: rows,
             write_tokens,
-            0,
-            0,
-            res.as_ref().err().map(ToString::to_string),
-        );
+            read_tokens: 0,
+            avoided_file_tokens_est: 0,
+            error: res.as_ref().err().map(ToString::to_string),
+        });
         res
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub fn record_tool_event(
-        &self,
-        tool: &str,
-        session_id: Option<String>,
-        latency_ms: f64,
-        rows_returned: usize,
-        write_tokens: usize,
-        read_tokens: usize,
-        avoided_file_tokens_est: usize,
-        error: Option<String>,
-    ) {
-        self.emit(
+    /// Records an external tool event into both the token ledger and optional span writer.
+    pub fn record_tool_event(&self, event: ToolEvent) {
+        self.emit(event);
+    }
+
+    fn emit(&self, event: ToolEvent) {
+        let ToolEvent {
             tool,
             session_id,
             latency_ms,
@@ -308,39 +331,29 @@ impl KnoxKernel {
             read_tokens,
             avoided_file_tokens_est,
             error,
-        );
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn emit(
-        &self,
-        tool: &str,
-        session_id: Option<String>,
-        latency_ms: f64,
-        rows_returned: usize,
-        write_tokens: usize,
-        read_tokens: usize,
-        avoided_file_tokens_est: usize,
-        error: Option<String>,
-    ) {
-        let _ = self.ledger.record(TokenEntry {
+        } = event;
+        if let Err(e) = self.ledger.record(TokenEntry {
             timestamp: Utc::now(),
             session_id,
-            tool: tool.to_string(),
+            tool: tool.clone(),
             schema_tax: self.schema_tax_per_call,
             write_tokens,
             read_tokens,
             avoided_file_tokens_est,
-        });
+        }) {
+            tracing::warn!(tool = %tool, error = %e, "failed to record token ledger entry");
+        }
         if let Some(ref writer) = self.span_writer {
-            let mut span = OtelSpan::new(tool, &self.profile_id);
+            let mut span = OtelSpan::new(&tool, &self.profile_id);
             span.latency_ms = latency_ms;
             span.rows_returned = rows_returned;
             span.schema_tax = self.schema_tax_per_call;
             span.write_tokens = write_tokens;
             span.read_tokens = read_tokens;
             span.error = error;
-            let _ = writer.record(&span);
+            if let Err(e) = writer.record(&span) {
+                tracing::warn!(tool = %tool, error = %e, "failed to record telemetry span");
+            }
         }
     }
 }

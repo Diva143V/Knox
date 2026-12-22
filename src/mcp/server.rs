@@ -11,12 +11,54 @@ use crate::core::error::{KnoxError, KnoxResult};
 use crate::core::ledger::{InMemoryLedger, JsonlLedgerAdapter, TokenLedger};
 use crate::core::profile::{ProfileId, ProfilePaths};
 use crate::core::telemetry::SpanWriter;
-use crate::kernel::KnoxKernel;
+use crate::kernel::{KnoxKernel, ToolEvent};
 use crate::mcp::handlers::dispatch_request;
 use crate::mcp::protocol::{McpError, McpRequest, McpResponse};
 use crate::mcp::session_manager::SessionManager;
+use crate::mcp::tools::all_tools;
 use crate::storage::db::KnoxDb;
 use crate::storage::sqlite_adapter::SqliteAdapter;
+
+const MAX_AVOIDED_TOKENS_PER_CALL: usize = 4_000;
+
+fn compute_schema_tax_per_call() -> usize {
+    let serialized = serde_json::to_vec(&all_tools()).unwrap_or_default();
+    serialized.len() / 4
+}
+
+fn extract_session_id(
+    args: Option<&serde_json::Value>,
+    result: Option<&serde_json::Value>,
+) -> Option<String> {
+    let from_args = args
+        .and_then(|v| v.get("session_id"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string);
+    from_args.or_else(|| {
+        result
+            .and_then(|v| v.get("session_id"))
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string)
+    })
+}
+
+fn is_mutating_tool(tool: &str) -> bool {
+    matches!(
+        tool,
+        "knox_record" | "knox_handoff" | "knox_update" | "knox_begin"
+    )
+}
+
+fn is_retrieval_tool(tool: &str) -> bool {
+    matches!(
+        tool,
+        "knox_context" | "knox_trace" | "knox_ask" | "knox_check"
+    )
+}
 
 /// Default background interval for checking stale sessions (60 seconds).
 pub const DEFAULT_TIMEOUT_CHECK_INTERVAL: Duration = Duration::from_secs(60);
@@ -68,7 +110,14 @@ where
             Some(p) => {
                 let id = ProfileId::from_repo(p, None);
                 let paths = ProfilePaths::resolve(id.clone());
-                let _ = paths.ensure_dirs();
+                if let Err(e) = paths.ensure_dirs() {
+                    tracing::warn!(
+                        profile_id = %id,
+                        path = %paths.root_dir.display(),
+                        error = %e,
+                        "failed to ensure profile directories for MCP telemetry"
+                    );
+                }
                 (
                     id.0,
                     Arc::new(JsonlLedgerAdapter::new(paths.ledger_path)),
@@ -85,8 +134,10 @@ where
     let egress_enabled = std::env::var("KNOX_ALLOW_CLOUD_EGRESS")
         .map(|v| matches!(v.as_str(), "1" | "true" | "TRUE"))
         .unwrap_or(false);
+    let schema_tax = compute_schema_tax_per_call();
     let kernel_store = Arc::new(SqliteAdapter::from_shared(shared_db.clone()));
-    let mut kernel = KnoxKernel::new(kernel_store, ledger, profile_id, egress_enabled);
+    let mut kernel = KnoxKernel::new(kernel_store, ledger, profile_id, egress_enabled)
+        .with_schema_tax(schema_tax);
     if let Some(writer) = span_writer {
         kernel = kernel.with_span_writer(writer);
     }
@@ -165,17 +216,25 @@ fn handle_line(
             } else {
                 None
             };
+            let tool_args = req.params.as_ref().map(|p| p.get("arguments").unwrap_or(p));
             let is_remote_ask = tool_name.as_deref() == Some("knox_ask")
-                && req
-                    .params
-                    .as_ref()
-                    .and_then(|p| p.get("arguments").unwrap_or(p).get("require_remote"))
+                && tool_args
+                    .and_then(|v| v.get("require_remote"))
                     .and_then(|v| v.as_bool())
                     .unwrap_or(false);
             if is_remote_ask && !kernel.egress_enabled() {
                 let msg =
                     "Egress Gate is disabled (projects.egress = 0); remote model calls are blocked";
-                kernel.record_tool_event("knox_ask", None, 0.0, 0, 0, 0, 0, Some(msg.to_string()));
+                kernel.record_tool_event(ToolEvent {
+                    tool: "knox_ask".to_string(),
+                    session_id: extract_session_id(tool_args, None),
+                    latency_ms: 0.0,
+                    rows_returned: 0,
+                    write_tokens: 0,
+                    read_tokens: 0,
+                    avoided_file_tokens_est: 0,
+                    error: Some(msg.to_string()),
+                });
                 return Some(McpResponse::error(
                     req.id.clone(),
                     McpError::invalid_params(msg.to_string()),
@@ -195,7 +254,32 @@ fn handle_line(
                     .as_ref()
                     .map(|v| (v.to_string().len() / 4).max(1))
                     .unwrap_or(0);
-                kernel.record_tool_event(tool, None, elapsed_ms, 1, 0, read_tokens, 0, err_msg);
+                let write_tokens = if is_mutating_tool(tool) {
+                    tool_args
+                        .map(|a| (a.to_string().len() / 4).max(1))
+                        .unwrap_or(0)
+                } else {
+                    0
+                };
+                let avoided_file_tokens_est =
+                    if resp.error.is_none() && is_retrieval_tool(tool) && read_tokens > 0 {
+                        read_tokens
+                            .saturating_mul(2)
+                            .min(MAX_AVOIDED_TOKENS_PER_CALL)
+                    } else {
+                        0
+                    };
+                let session_id = extract_session_id(tool_args, resp.result.as_ref());
+                kernel.record_tool_event(ToolEvent {
+                    tool: tool.clone(),
+                    session_id,
+                    latency_ms: elapsed_ms,
+                    rows_returned: usize::from(resp.result.is_some()),
+                    write_tokens,
+                    read_tokens,
+                    avoided_file_tokens_est,
+                    error: err_msg,
+                });
             }
             Some(resp)
         }
@@ -304,5 +388,24 @@ mod tests {
 
         drop(client_write);
         assert!(server_task.await.unwrap().is_ok());
+    }
+
+    #[test]
+    fn test_schema_tax_and_tool_event_estimation() {
+        assert!(compute_schema_tax_per_call() > 0);
+        let args = json!({"session_id": "sess-123", "project": "demo"});
+        assert_eq!(
+            extract_session_id(Some(&args), None).as_deref(),
+            Some("sess-123")
+        );
+        let res = json!({"session_id": "sess-from-res"});
+        assert_eq!(
+            extract_session_id(None, Some(&res)).as_deref(),
+            Some("sess-from-res")
+        );
+        assert!(is_mutating_tool("knox_record"));
+        assert!(!is_mutating_tool("knox_context"));
+        assert!(is_retrieval_tool("knox_context"));
+        assert!(!is_retrieval_tool("knox_record"));
     }
 }

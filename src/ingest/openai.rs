@@ -67,12 +67,11 @@ impl TranscriptMapper for OpenAiMapper {
                         });
 
                         for (idx, node) in nodes.into_iter().enumerate() {
-                            if let Some(msg) = node.get("message") {
-                                if let Some(step) =
+                            if let Some(msg) = node.get("message")
+                                && let Some(step) =
                                     extract_step_from_openai_message(msg, idx as i64)
-                                {
-                                    all_actions.extend(grouper.process_step(&step));
-                                }
+                            {
+                                all_actions.extend(grouper.process_step(&step));
                             }
                         }
                     } else {
@@ -97,10 +96,10 @@ impl TranscriptMapper for OpenAiMapper {
                 });
 
                 for (idx, node) in nodes.into_iter().enumerate() {
-                    if let Some(msg) = node.get("message") {
-                        if let Some(step) = extract_step_from_openai_message(msg, idx as i64) {
-                            all_actions.extend(grouper.process_step(&step));
-                        }
+                    if let Some(msg) = node.get("message")
+                        && let Some(step) = extract_step_from_openai_message(msg, idx as i64)
+                    {
+                        all_actions.extend(grouper.process_step(&step));
                     }
                 }
             } else if let Some(messages) = root.get("messages").and_then(|m| m.as_array()) {

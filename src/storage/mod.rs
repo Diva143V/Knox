@@ -18,6 +18,7 @@ pub mod registry;
 pub mod relate_adapter;
 pub mod schema_cypher;
 pub mod sessions;
+pub mod snapshot;
 pub mod sqlite_adapter;
 pub mod store;
 pub mod subgraph;

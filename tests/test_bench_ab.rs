@@ -1,195 +1,769 @@
-use std::sync::Arc;
+//! Grounded local A/B token benchmark across 10 real engineering task fixtures.
+//!
+//! Compares three retrieval arms using real repository files, real MCP tool
+//! schema JSON, and real `KnoxDb` + `cmd_context` / `cmd_trace` execution:
+//! - **Arm A (No Knox):** reads every fixture file verbatim from disk (`bytes / 4`).
+//! - **Arm B (Flat Knox):** `schema_tax` + in-band `write_tax` + `cmd_context`
+//!   markdown output (`bytes / 4`).
+//! - **Arm C (Lean Graph Traversal):** `schema_tax` + out-of-band `write_tax = 0`
+//!   + `cmd_trace` markdown output capped at `DEFAULT_TRACE_BUDGET` (`bytes / 4`).
+//!
+//! Metrics that require a live LLM harness (`output_tokens`, `cached_tokens`,
+//! `tool_round_trips`, `pass_rate`) are intentionally NOT fabricated here.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::Path;
 
 use chrono::Utc;
-use knox::core::budget::DEFAULT_TRACE_BUDGET;
-use knox::core::ids::ActionId;
-use knox::core::ledger::InMemoryLedger;
-use knox::core::types::KnoxAction;
-use knox::kernel::KnoxKernel;
-use knox::storage::fake_store::FakeStore;
-use knox::storage::store::{
-    CodeDelta, CodeEdge, CodeFileNode, CodeSymbolNode, ContextScope, KnoxStore, Provenance,
-    TraceAnchor, TraceOpts, WriteBatch,
-};
-use serde::Serialize;
+use knox::commands::context::{ContextParams, cmd_context};
+use knox::commands::trace::{TraceParams, cmd_trace};
+use knox::core::budget::{DEFAULT_CONTEXT_BUDGET, DEFAULT_TRACE_BUDGET};
+use knox::core::ids::{ActionId, ProjectId};
+use knox::core::types::{Edge, KnoxAction, Project};
+use knox::mcp::tools::all_tools;
+use knox::storage::db::KnoxDb;
+use knox::storage::edges::insert_edge;
+use knox::storage::nodes::{insert_action, insert_project};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 
-#[derive(Debug, Serialize)]
-struct ArmMetrics {
-    arm: &'static str,
-    schema_tax: usize,
-    write_tax: usize,
-    kg_read_tokens: usize,
-    file_read_tokens: usize,
-    output_tokens: usize,
-    total_tokens: usize,
+const BENCH_PROJECT: &str = "knox-bench";
+const FIXTURES_DIR: &str = "fixtures/tasks";
+const EXPECTED_FIXTURE_COUNT: usize = 10;
+const TRACE_OVERHEAD_ALLOWANCE: usize = 64;
+
+#[derive(Debug, Deserialize)]
+struct SeedDecision {
+    id: String,
+    action_type: String,
+    actor: String,
+    summary: String,
+    rationale: String,
+    #[serde(default)]
+    files: Vec<String>,
+    #[serde(default)]
+    symbols: Vec<String>,
+    #[serde(default)]
+    rejected_alternatives: Vec<String>,
+    #[serde(default)]
+    relation_type: Option<String>,
+    #[serde(default)]
+    related_to: Option<String>,
 }
 
-#[derive(Debug, Serialize)]
-struct TaskResult {
-    id: &'static str,
-    category: &'static str,
-    arm_a_no_knox: ArmMetrics,
-    arm_b_flat_knox: ArmMetrics,
-    arm_c_lean_graph: ArmMetrics,
+#[derive(Debug, Deserialize)]
+struct TaskFixture {
+    id: String,
+    category: String,
+    #[allow(dead_code)]
+    title: String,
+    #[allow(dead_code)]
+    prompt: String,
+    files: Vec<String>,
+    #[allow(dead_code)]
+    symbols: Vec<String>,
+    target_query: String,
+    #[serde(default)]
+    writes_in_band: bool,
+    seed_decisions: Vec<SeedDecision>,
 }
 
-fn task_fixtures() -> Vec<(&'static str, &'static str, usize, usize)> {
-    vec![
-        ("T01", "bug_root_cause", 6, 1800),
-        ("T02", "bug_root_cause", 5, 1600),
-        ("T03", "bug_root_cause", 7, 1500),
-        ("T04", "refactor_blast_radius", 8, 2200),
-        ("T05", "refactor_blast_radius", 6, 2000),
-        ("T06", "refactor_blast_radius", 9, 1700),
-        ("T07", "refactor_blast_radius", 5, 1900),
-        ("T08", "adr_guardrail", 4, 1400),
-        ("T09", "adr_guardrail", 5, 1600),
-        ("T10", "short_single_file_edit", 1, 250),
-    ]
+#[derive(Debug)]
+struct TaskBenchRow {
+    id: String,
+    category: String,
+    arm_a_file_tokens: usize,
+    arm_b_schema_tax: usize,
+    arm_b_write_tax: usize,
+    arm_b_kg_tokens: usize,
+    arm_b_hits: usize,
+    arm_b_total: usize,
+    arm_c_schema_tax: usize,
+    arm_c_write_tax: usize,
+    arm_c_kg_tokens: usize,
+    arm_c_total: usize,
+    budget_capped: bool,
 }
 
-#[test]
-fn test_three_arm_ab_token_benchmark() {
-    let store = Arc::new(FakeStore::new());
-    let ledger = Arc::new(InMemoryLedger::new());
-    let kernel =
-        KnoxKernel::new(store.clone(), ledger.clone(), "bench", false).with_schema_tax(850);
+fn load_fixtures() -> Vec<TaskFixture> {
+    let dir = Path::new(FIXTURES_DIR);
+    assert!(
+        dir.is_dir(),
+        "Fixtures directory missing: {}",
+        dir.display()
+    );
 
-    let root = KnoxAction {
-        id: ActionId::from("a-root"),
-        actor: "architect".to_string(),
-        action_type: "decision".to_string(),
-        summary: "Isolate storage behind KnoxStore trait".to_string(),
-        timestamp: Utc::now(),
-        ..Default::default()
-    };
-    let child = KnoxAction {
-        id: ActionId::from("a-child"),
-        actor: "agent".to_string(),
-        action_type: "guardrail".to_string(),
-        summary: "Never leak SQLite conn outside storage".to_string(),
-        parent_action_id: Some(ActionId::from("a-root")),
-        timestamp: Utc::now(),
-        ..Default::default()
-    };
-    store.link_action_file(&root.id, "src/storage/store.rs");
-    store.link_action_symbol(&root.id, "KnoxStore");
-    store.link_action_file(&child.id, "src/storage/db.rs");
+    let mut paths: Vec<_> = fs::read_dir(dir)
+        .expect("read fixtures/tasks directory")
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().and_then(|e| e.to_str()) == Some("json"))
+        .collect();
+    paths.sort();
 
-    kernel
-        .record(WriteBatch {
-            actor: "bench".to_string(),
-            actions: vec![root, child],
+    paths
+        .into_iter()
+        .map(|path| {
+            let raw = fs::read_to_string(&path)
+                .unwrap_or_else(|e| panic!("failed reading fixture {}: {e}", path.display()));
+            serde_json::from_str::<TaskFixture>(&raw)
+                .unwrap_or_else(|e| panic!("failed parsing fixture {}: {e}", path.display()))
+        })
+        .collect()
+}
+
+fn measure_schema_tax_tokens() -> usize {
+    let tools = all_tools();
+    let json = serde_json::to_string(&tools).expect("serialize MCP tools");
+    json.len() / 4
+}
+
+fn seed_task_db(fixture: &TaskFixture) -> KnoxDb {
+    let db = KnoxDb::open_memory().expect("open in-memory KnoxDb");
+    let now = Utc::now();
+    let project_id = ProjectId::from(BENCH_PROJECT);
+
+    insert_project(
+        &db,
+        &Project {
+            id: project_id.clone(),
+            name: BENCH_PROJECT.to_string(),
+            path: ".".to_string(),
+            remote: None,
+            created_at: now,
+        },
+    )
+    .expect("insert benchmark project");
+
+    for (idx, dec) in fixture.seed_decisions.iter().enumerate() {
+        let action = KnoxAction {
+            id: ActionId::from(dec.id.as_str()),
+            actor: dec.actor.clone(),
+            action_type: dec.action_type.clone(),
+            summary: dec.summary.clone(),
+            rationale: Some(dec.rationale.clone()),
+            files: dec.files.clone(),
+            symbols: dec.symbols.clone(),
+            rejected_alternatives: dec.rejected_alternatives.clone(),
+            tags: vec![fixture.id.clone(), fixture.category.clone()],
+            is_current: true,
+            project_id: Some(project_id.clone()),
+            timestamp: now + chrono::Duration::seconds(idx as i64),
             ..Default::default()
-        })
-        .unwrap();
-
-    store
-        .import_code_graph(CodeDelta {
-            project: "knox".to_string(),
-            source_cursor: Some("bench".to_string()),
-            files: vec![
-                CodeFileNode {
-                    path: "src/storage/store.rs".to_string(),
-                    subsystem: Some("storage".to_string()),
-                },
-                CodeFileNode {
-                    path: "src/storage/db.rs".to_string(),
-                    subsystem: Some("storage".to_string()),
-                },
-            ],
-            symbols: vec![CodeSymbolNode {
-                file_path: "src/storage/store.rs".to_string(),
-                name: "KnoxStore".to_string(),
-                kind: "trait".to_string(),
-                subsystem: Some("storage".to_string()),
-            }],
-            edges: vec![CodeEdge {
-                from_key: "src/storage/store.rs::KnoxStore".to_string(),
-                to_key: "src/storage/db.rs".to_string(),
-                edge_type: "CALLS".to_string(),
-                provenance: Provenance::Extracted,
-            }],
-            removed_keys: Vec::new(),
-        })
-        .unwrap();
-
-    let mut results = Vec::new();
-    for (id, category, files_touched, avg_file_tokens) in task_fixtures() {
-        let arm_a_file = files_touched * avg_file_tokens;
-        let arm_a = ArmMetrics {
-            arm: "A_no_knox",
-            schema_tax: 0,
-            write_tax: 0,
-            kg_read_tokens: 0,
-            file_read_tokens: arm_a_file,
-            output_tokens: 350,
-            total_tokens: arm_a_file + 350,
         };
-
-        let ctx = kernel
-            .context(
-                ContextScope {
-                    query: Some("KnoxStore".to_string()),
-                    ..ContextScope::default()
-                },
-                2400,
+        insert_action(&db, &action).unwrap_or_else(|e| {
+            panic!(
+                "failed inserting seed decision {} for {}: {e}",
+                dec.id, fixture.id
             )
-            .unwrap();
-        let arm_b_file = (files_touched.saturating_sub(1)) * avg_file_tokens;
-        let arm_b_kg = ctx.budget_used + 400;
-        let arm_b = ArmMetrics {
-            arm: "B_flat_knox",
-            schema_tax: 850,
-            write_tax: 120,
-            kg_read_tokens: arm_b_kg,
-            file_read_tokens: arm_b_file,
-            output_tokens: 300,
-            total_tokens: 850 + 120 + arm_b_kg + arm_b_file + 300,
-        };
-
-        let trace = kernel
-            .trace(
-                TraceAnchor::CodeSymbol {
-                    file_path: "src/storage/store.rs".to_string(),
-                    symbol: "KnoxStore".to_string(),
-                },
-                TraceOpts {
-                    budget: DEFAULT_TRACE_BUDGET,
-                    depth: 3,
-                    ..TraceOpts::default()
-                },
-            )
-            .unwrap();
-        assert!(trace.budget_used <= DEFAULT_TRACE_BUDGET);
-        let arm_c_file = avg_file_tokens;
-        let arm_c = ArmMetrics {
-            arm: "C_lean_graph",
-            schema_tax: 850,
-            write_tax: 0,
-            kg_read_tokens: trace.budget_used,
-            file_read_tokens: arm_c_file,
-            output_tokens: 280,
-            total_tokens: 850 + trace.budget_used + arm_c_file + 280,
-        };
-
-        if category == "short_single_file_edit" {
-            assert!(arm_a.total_tokens < arm_c.total_tokens);
-        } else {
-            assert!(arm_c.total_tokens < arm_a.total_tokens);
-        }
-
-        results.push(TaskResult {
-            id,
-            category,
-            arm_a_no_knox: arm_a,
-            arm_b_flat_knox: arm_b,
-            arm_c_lean_graph: arm_c,
         });
     }
 
-    assert_eq!(results.len(), 10);
-    let json = serde_json::to_string_pretty(&results).unwrap();
-    let _ = std::fs::create_dir_all("audits");
-    std::fs::write("audits/token_benchmark_baseline.json", json).unwrap();
+    for (idx, dec) in fixture.seed_decisions.iter().enumerate() {
+        if let (Some(edge_type), Some(target_id)) =
+            (dec.relation_type.as_deref(), dec.related_to.as_deref())
+        {
+            let edge = Edge {
+                id: format!("{}:{}:{}:{idx}", fixture.id, dec.id, target_id),
+                from_action_id: ActionId::from(dec.id.as_str()),
+                to_id: target_id.to_string(),
+                edge_type: edge_type.to_string(),
+                created_at: now + chrono::Duration::seconds(idx as i64),
+                label: None,
+                provenance: Some("fixture-seed".to_string()),
+                note: None,
+            };
+            insert_edge(&db, &edge).unwrap_or_else(|e| {
+                panic!(
+                    "failed inserting edge {} -[{edge_type}]-> {} for {}: {e}",
+                    dec.id, target_id, fixture.id
+                )
+            });
+        }
+    }
+
+    db
+}
+
+fn measure_arm_b_write_tax(fixture: &TaskFixture) -> usize {
+    if !fixture.writes_in_band {
+        return 0;
+    }
+    let Some(last) = fixture.seed_decisions.last() else {
+        return 0;
+    };
+    let payload = json!({
+        "actor": last.actor,
+        "project": BENCH_PROJECT,
+        "entries": [{
+            "action_type": last.action_type,
+            "summary": last.summary,
+            "rationale": last.rationale,
+            "files": last.files,
+            "symbols": last.symbols,
+        }]
+    });
+    let serialized = serde_json::to_string(&payload).expect("serialize knox_record payload");
+    serialized.len() / 4
+}
+
+#[test]
+fn test_live_llm_ab_benchmark() {
+    if std::env::var("KNOX_RUN_LIVE_BENCH").as_deref() != Ok("1") {
+        println!(
+            "Skipping live LLM A/B benchmark (set KNOX_RUN_LIVE_BENCH=1 with OPENAI_API_KEY, ANTHROPIC_API_KEY, or GEMINI_API_KEY)."
+        );
+        return;
+    }
+
+    let provider = LiveProvider::from_env().expect(
+        "KNOX_RUN_LIVE_BENCH=1 requires one of OPENAI_API_KEY, ANTHROPIC_API_KEY, or GEMINI_API_KEY/GOOGLE_API_KEY",
+    );
+    let fixtures = load_fixtures();
+    let tools_json = serde_json::to_string(&all_tools()).expect("serialize MCP tools");
+
+    let mut results = Vec::new();
+    for fixture in &fixtures {
+        let mut full_files = String::new();
+        for rel_path in &fixture.files {
+            if let Ok(content) = fs::read_to_string(rel_path) {
+                full_files.push_str(&format!("\n--- FILE: {rel_path} ---\n{content}\n"));
+            }
+        }
+        // Cap Arm A context to keep single-request live runs safely within provider limits.
+        let arm_a_context: String = full_files.chars().take(120_000).collect();
+
+        let db = seed_task_db(fixture);
+        let ctx_res = cmd_context(
+            &db,
+            ContextParams {
+                project: Some(BENCH_PROJECT.to_string()),
+                query: Some(fixture.target_query.clone()),
+                format: Some("markdown".to_string()),
+                budget: Some(DEFAULT_CONTEXT_BUDGET),
+                view: Some("query".to_string()),
+                ..ContextParams::default()
+            },
+        )
+        .expect("cmd_context for live bench");
+        let arm_b_context = format!(
+            "MCP_TOOLS_SCHEMA:\n{tools_json}\n\nKNOX_CONTEXT:\n{}",
+            ctx_res.markdown.as_deref().unwrap_or("")
+        );
+
+        let trace_anchor = fixture.files.first().cloned().unwrap_or_default();
+        let trace_res = cmd_trace(
+            &db,
+            TraceParams {
+                project: Some(BENCH_PROJECT.to_string()),
+                file_path: Some(trace_anchor),
+                direction: Some("both".to_string()),
+                budget: Some(DEFAULT_TRACE_BUDGET),
+                depth: Some(4),
+                ..TraceParams::default()
+            },
+        )
+        .expect("cmd_trace for live bench");
+        let arm_c_context = format!(
+            "MCP_TOOLS_SCHEMA:\n{tools_json}\n\nKNOX_TRACE:\n{}",
+            trace_res.markdown
+        );
+
+        let system = "You are a senior software engineer. Answer concisely, citing specific files, symbols, and decisions found in the provided context.";
+        let user_prompt = |ctx: &str| format!("Task: {}\n\nContext:\n{ctx}", fixture.prompt);
+
+        let a = provider.call(system, &user_prompt(&arm_a_context));
+        let b = provider.call(system, &user_prompt(&arm_b_context));
+        let c = provider.call(system, &user_prompt(&arm_c_context));
+
+        results.push(LiveTaskResult {
+            id: fixture.id.clone(),
+            category: fixture.category.clone(),
+            arm_a: score_live_arm(a, fixture),
+            arm_b: score_live_arm(b, fixture),
+            arm_c: score_live_arm(c, fixture),
+        });
+    }
+
+    let count = results.len().max(1) as f64;
+    let pass_a = results.iter().filter(|r| r.arm_a.passed).count();
+    let pass_b = results.iter().filter(|r| r.arm_b.passed).count();
+    let pass_c = results.iter().filter(|r| r.arm_c.passed).count();
+
+    println!(
+        "\nLive LLM A/B Benchmark — provider={} model={}",
+        provider.name(),
+        provider.model()
+    );
+    println!(
+        "{:<6} | {:>16} | {:>16} | {:>16} | {:>9}",
+        "Task", "ArmA (in/c/out)", "ArmB (in/c/out)", "ArmC (in/c/out)", "Pass(A/B/C)"
+    );
+    for r in &results {
+        println!(
+            "{:<6} | {:>4}/{:>4}/{:>4} | {:>4}/{:>4}/{:>4} | {:>4}/{:>4}/{:>4} | {}/{}/{}",
+            r.id,
+            r.arm_a.input_tokens,
+            r.arm_a.cached_tokens,
+            r.arm_a.output_tokens,
+            r.arm_b.input_tokens,
+            r.arm_b.cached_tokens,
+            r.arm_b.output_tokens,
+            r.arm_c.input_tokens,
+            r.arm_c.cached_tokens,
+            r.arm_c.output_tokens,
+            if r.arm_a.passed { "P" } else { "F" },
+            if r.arm_b.passed { "P" } else { "F" },
+            if r.arm_c.passed { "P" } else { "F" },
+        );
+    }
+    println!(
+        "Pass rate: ArmA={:.0}% ArmB={:.0}% ArmC={:.0}%",
+        (pass_a as f64 / count) * 100.0,
+        (pass_b as f64 / count) * 100.0,
+        (pass_c as f64 / count) * 100.0
+    );
+
+    let report = json!({
+        "provider": provider.name(),
+        "model": provider.model(),
+        "timestamp": Utc::now().to_rfc3339(),
+        "results": results,
+    });
+    let out_path = Path::new("audits/token_benchmark_live.json");
+    if let Some(parent) = out_path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    fs::write(out_path, serde_json::to_string_pretty(&report).unwrap())
+        .expect("write audits/token_benchmark_live.json");
+    println!("Wrote live benchmark report to {}", out_path.display());
+}
+
+enum LiveProvider {
+    OpenAi {
+        api_key: String,
+        base_url: String,
+        model: String,
+    },
+    Anthropic {
+        api_key: String,
+        model: String,
+    },
+    Gemini {
+        api_key: String,
+        model: String,
+    },
+}
+
+impl LiveProvider {
+    fn from_env() -> Option<Self> {
+        if let Ok(api_key) = std::env::var("OPENAI_API_KEY")
+            && !api_key.trim().is_empty()
+        {
+            return Some(Self::OpenAi {
+                api_key,
+                base_url: std::env::var("OPENAI_BASE_URL")
+                    .unwrap_or_else(|_| "https://api.openai.com/v1".to_string()),
+                model: std::env::var("OPENAI_MODEL").unwrap_or_else(|_| "gpt-4o-mini".to_string()),
+            });
+        }
+        if let Ok(api_key) = std::env::var("ANTHROPIC_API_KEY")
+            && !api_key.trim().is_empty()
+        {
+            return Some(Self::Anthropic {
+                api_key,
+                model: std::env::var("ANTHROPIC_MODEL")
+                    .unwrap_or_else(|_| "claude-3-5-sonnet-latest".to_string()),
+            });
+        }
+        if let Ok(api_key) =
+            std::env::var("GEMINI_API_KEY").or_else(|_| std::env::var("GOOGLE_API_KEY"))
+            && !api_key.trim().is_empty()
+        {
+            return Some(Self::Gemini {
+                api_key,
+                model: std::env::var("GEMINI_MODEL")
+                    .unwrap_or_else(|_| "gemini-2.5-flash".to_string()),
+            });
+        }
+        None
+    }
+
+    fn name(&self) -> &'static str {
+        match self {
+            Self::OpenAi { .. } => "openai",
+            Self::Anthropic { .. } => "anthropic",
+            Self::Gemini { .. } => "gemini",
+        }
+    }
+
+    fn model(&self) -> &str {
+        match self {
+            Self::OpenAi { model, .. }
+            | Self::Anthropic { model, .. }
+            | Self::Gemini { model, .. } => model,
+        }
+    }
+
+    fn call(&self, system: &str, user: &str) -> RawLiveCall {
+        let agent = ureq::AgentBuilder::new()
+            .timeout(std::time::Duration::from_secs(60))
+            .build();
+        match self {
+            Self::OpenAi {
+                api_key,
+                base_url,
+                model,
+            } => {
+                let url = format!("{}/chat/completions", base_url.trim_end_matches('/'));
+                let body = json!({
+                    "model": model,
+                    "messages": [
+                        { "role": "system", "content": system },
+                        { "role": "user", "content": user }
+                    ]
+                });
+                let resp: Value = agent
+                    .post(&url)
+                    .set("Authorization", &format!("Bearer {api_key}"))
+                    .set("Content-Type", "application/json")
+                    .send_json(body)
+                    .expect("OpenAI API request failed")
+                    .into_json()
+                    .expect("parse OpenAI JSON");
+                RawLiveCall {
+                    text: resp["choices"][0]["message"]["content"]
+                        .as_str()
+                        .unwrap_or("")
+                        .to_string(),
+                    input_tokens: resp["usage"]["prompt_tokens"].as_u64().unwrap_or(0) as usize,
+                    cached_tokens: resp["usage"]["prompt_tokens_details"]["cached_tokens"]
+                        .as_u64()
+                        .unwrap_or(0) as usize,
+                    output_tokens: resp["usage"]["completion_tokens"].as_u64().unwrap_or(0)
+                        as usize,
+                }
+            }
+            Self::Anthropic { api_key, model } => {
+                let body = json!({
+                    "model": model,
+                    "max_tokens": 1024,
+                    "system": system,
+                    "messages": [{ "role": "user", "content": user }]
+                });
+                let resp: Value = agent
+                    .post("https://api.anthropic.com/v1/messages")
+                    .set("x-api-key", api_key)
+                    .set("anthropic-version", "2023-06-01")
+                    .set("Content-Type", "application/json")
+                    .send_json(body)
+                    .expect("Anthropic API request failed")
+                    .into_json()
+                    .expect("parse Anthropic JSON");
+                RawLiveCall {
+                    text: resp["content"][0]["text"]
+                        .as_str()
+                        .unwrap_or("")
+                        .to_string(),
+                    input_tokens: resp["usage"]["input_tokens"].as_u64().unwrap_or(0) as usize,
+                    cached_tokens: resp["usage"]["cache_read_input_tokens"]
+                        .as_u64()
+                        .unwrap_or(0) as usize,
+                    output_tokens: resp["usage"]["output_tokens"].as_u64().unwrap_or(0) as usize,
+                }
+            }
+            Self::Gemini { api_key, model } => {
+                let url = format!(
+                    "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+                );
+                let body = json!({
+                    "systemInstruction": { "parts": [{ "text": system }] },
+                    "contents": [{ "role": "user", "parts": [{ "text": user }] }]
+                });
+                let resp: Value = agent
+                    .post(&url)
+                    .set("Content-Type", "application/json")
+                    .send_json(body)
+                    .expect("Gemini API request failed")
+                    .into_json()
+                    .expect("parse Gemini JSON");
+                RawLiveCall {
+                    text: resp["candidates"][0]["content"]["parts"][0]["text"]
+                        .as_str()
+                        .unwrap_or("")
+                        .to_string(),
+                    input_tokens: resp["usageMetadata"]["promptTokenCount"]
+                        .as_u64()
+                        .unwrap_or(0) as usize,
+                    cached_tokens: resp["usageMetadata"]["cachedContentTokenCount"]
+                        .as_u64()
+                        .unwrap_or(0) as usize,
+                    output_tokens: resp["usageMetadata"]["candidatesTokenCount"]
+                        .as_u64()
+                        .unwrap_or(0) as usize,
+                }
+            }
+        }
+    }
+}
+
+struct RawLiveCall {
+    text: String,
+    input_tokens: usize,
+    cached_tokens: usize,
+    output_tokens: usize,
+}
+
+#[derive(Debug, Serialize)]
+struct LiveArmMetrics {
+    input_tokens: usize,
+    cached_tokens: usize,
+    output_tokens: usize,
+    passed: bool,
+}
+
+#[derive(Debug, Serialize)]
+struct LiveTaskResult {
+    id: String,
+    category: String,
+    arm_a: LiveArmMetrics,
+    arm_b: LiveArmMetrics,
+    arm_c: LiveArmMetrics,
+}
+
+fn score_live_arm(raw: RawLiveCall, fixture: &TaskFixture) -> LiveArmMetrics {
+    let lower = raw.text.to_ascii_lowercase();
+    let file_hit = fixture.files.iter().any(|f| {
+        let base = Path::new(f)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(f);
+        lower.contains(&base.to_ascii_lowercase())
+    });
+    let sym_hit = fixture
+        .symbols
+        .iter()
+        .any(|s| lower.contains(&s.to_ascii_lowercase()));
+    let query_hit = lower.contains(&fixture.target_query.to_ascii_lowercase());
+    let passed = !raw.text.trim().is_empty() && (file_hit || sym_hit || query_hit);
+    LiveArmMetrics {
+        input_tokens: raw.input_tokens,
+        cached_tokens: raw.cached_tokens,
+        output_tokens: raw.output_tokens,
+        passed,
+    }
+}
+
+#[test]
+fn test_grounded_three_arm_ab_benchmark() {
+    let fixtures = load_fixtures();
+    assert_eq!(
+        fixtures.len(),
+        EXPECTED_FIXTURE_COUNT,
+        "Expected exactly {EXPECTED_FIXTURE_COUNT} fixtures under {FIXTURES_DIR}"
+    );
+
+    let mut category_counts: BTreeMap<String, usize> = BTreeMap::new();
+    for fixture in &fixtures {
+        *category_counts.entry(fixture.category.clone()).or_default() += 1;
+        assert!(
+            !fixture.files.is_empty(),
+            "Fixture {} must reference at least one file",
+            fixture.id
+        );
+        for rel_path in &fixture.files {
+            assert!(
+                Path::new(rel_path).exists(),
+                "Fixture {} references missing path: {rel_path}",
+                fixture.id
+            );
+        }
+        assert!(
+            fixture.seed_decisions.len() >= 2 && fixture.seed_decisions.len() <= 4,
+            "Fixture {} must have 2-4 seed decisions",
+            fixture.id
+        );
+    }
+
+    assert_eq!(category_counts.get("bug_root_cause"), Some(&3));
+    assert_eq!(category_counts.get("refactor_blast_radius"), Some(&4));
+    assert_eq!(category_counts.get("adr_guardrail"), Some(&2));
+    assert_eq!(category_counts.get("short_single_file_edit"), Some(&1));
+
+    let schema_tax = measure_schema_tax_tokens();
+    assert!(
+        schema_tax > 0,
+        "Real MCP tool schema tax from all_tools() must be > 0"
+    );
+
+    let mut rows = Vec::with_capacity(fixtures.len());
+
+    for fixture in &fixtures {
+        // Arm A (No Knox): read every referenced file directly from disk.
+        let mut total_file_bytes = 0usize;
+        for rel_path in &fixture.files {
+            let content = fs::read_to_string(rel_path)
+                .unwrap_or_else(|e| panic!("failed reading {rel_path} for {}: {e}", fixture.id));
+            total_file_bytes += content.len();
+        }
+        let arm_a_file_tokens = total_file_bytes / 4;
+
+        // Seed fresh in-memory KnoxDb for Arms B & C.
+        let db = seed_task_db(fixture);
+
+        // Arm B (Flat Knox): context query (no graph trace) + schema_tax + in-band write_tax.
+        let ctx_res = cmd_context(
+            &db,
+            ContextParams {
+                project: Some(BENCH_PROJECT.to_string()),
+                query: Some(fixture.target_query.clone()),
+                format: Some("markdown".to_string()),
+                budget: Some(DEFAULT_CONTEXT_BUDGET),
+                view: Some("query".to_string()),
+                ..ContextParams::default()
+            },
+        )
+        .unwrap_or_else(|e| panic!("cmd_context failed for {}: {e}", fixture.id));
+        assert!(
+            ctx_res.total_count > 0,
+            "Fixture {} target_query '{}' returned 0 hits in cmd_context",
+            fixture.id,
+            fixture.target_query
+        );
+        let arm_b_kg_tokens = ctx_res.markdown.as_deref().unwrap_or("").len() / 4;
+        let arm_b_write_tax = measure_arm_b_write_tax(fixture);
+        let arm_b_total = schema_tax + arm_b_write_tax + arm_b_kg_tokens;
+
+        // Arm C (Lean Graph Traversal): trace capped at DEFAULT_TRACE_BUDGET (800), write_tax = 0.
+        let trace_anchor = fixture
+            .files
+            .first()
+            .cloned()
+            .expect("fixture has at least one file");
+        let trace_res = cmd_trace(
+            &db,
+            TraceParams {
+                project: Some(BENCH_PROJECT.to_string()),
+                file_path: Some(trace_anchor),
+                direction: Some("both".to_string()),
+                budget: Some(DEFAULT_TRACE_BUDGET),
+                depth: Some(4),
+                ..TraceParams::default()
+            },
+        )
+        .unwrap_or_else(|e| panic!("cmd_trace failed for {}: {e}", fixture.id));
+        let arm_c_kg_tokens = trace_res.markdown.len() / 4;
+        let arm_c_write_tax = 0usize; // Routine capture is out-of-band (git hook / handoff).
+        let arm_c_total = schema_tax + arm_c_write_tax + arm_c_kg_tokens;
+
+        assert!(
+            arm_c_kg_tokens <= DEFAULT_TRACE_BUDGET + TRACE_OVERHEAD_ALLOWANCE,
+            "Fixture {} Arm C kg_read_tokens ({arm_c_kg_tokens}) exceeded DEFAULT_TRACE_BUDGET ({DEFAULT_TRACE_BUDGET}) + allowance ({TRACE_OVERHEAD_ALLOWANCE})",
+            fixture.id
+        );
+
+        rows.push(TaskBenchRow {
+            id: fixture.id.clone(),
+            category: fixture.category.clone(),
+            arm_a_file_tokens,
+            arm_b_schema_tax: schema_tax,
+            arm_b_write_tax,
+            arm_b_kg_tokens,
+            arm_b_hits: ctx_res.total_count,
+            arm_b_total,
+            arm_c_schema_tax: schema_tax,
+            arm_c_write_tax,
+            arm_c_kg_tokens,
+            arm_c_total,
+            budget_capped: trace_res.truncated,
+        });
+    }
+
+    // Control-arm honesty: short 1-file edit pays real MCP schema_tax > 0.
+    let control = rows
+        .iter()
+        .find(|r| r.category == "short_single_file_edit")
+        .expect("control arm fixture must exist");
+    assert!(control.arm_c_schema_tax > 0);
+    assert!(
+        control.arm_c_total > control.arm_a_file_tokens,
+        "Honest control arm ({}): expected Knox total ({}) > direct 1-file read ({}) due to schema_tax ({})",
+        control.id,
+        control.arm_c_total,
+        control.arm_a_file_tokens,
+        control.arm_c_schema_tax
+    );
+
+    println!();
+    println!(
+        "Grounded Local A/B Token Benchmark (schema_tax = {schema_tax} tokens from all_tools() JSON)"
+    );
+    println!(
+        "{:<6} | {:<22} | {:>15} | {:>13} | {:>14} | {:>10} | {:>12}",
+        "Task",
+        "Category",
+        "ArmA_FileTokens",
+        "ArmB_FlatKnox",
+        "ArmC_LeanTrace",
+        "Delta(C-A)",
+        "BudgetCapped"
+    );
+    println!("{}", "-".repeat(108));
+
+    let mut sum_a = 0usize;
+    let mut sum_b = 0usize;
+    let mut sum_c = 0usize;
+
+    for row in &rows {
+        let delta = row.arm_c_total as isize - row.arm_a_file_tokens as isize;
+        sum_a += row.arm_a_file_tokens;
+        sum_b += row.arm_b_total;
+        sum_c += row.arm_c_total;
+        println!(
+            "{:<6} | {:<22} | {:>15} | {:>13} | {:>14} | {:>+10} | {:>12}",
+            row.id,
+            row.category,
+            row.arm_a_file_tokens,
+            row.arm_b_total,
+            row.arm_c_total,
+            delta,
+            row.budget_capped
+        );
+    }
+
+    let total_delta = sum_c as isize - sum_a as isize;
+    println!("{}", "-".repeat(108));
+    println!(
+        "{:<6} | {:<22} | {:>15} | {:>13} | {:>14} | {:>+10} | {:>12}",
+        "TOTAL", "10 real fixtures", sum_a, sum_b, sum_c, total_delta, "-"
+    );
+    println!();
+    println!("Per-task breakdown (Arm B hits/write/kg | Arm C write/kg):");
+    for row in &rows {
+        println!(
+            "  {} => B(hits={}, write={}, kg={}) | C(write={}, kg={})",
+            row.id,
+            row.arm_b_hits,
+            row.arm_b_write_tax,
+            row.arm_b_kg_tokens,
+            row.arm_c_write_tax,
+            row.arm_c_kg_tokens
+        );
+    }
+    println!();
+    println!(
+        "Note: ArmB_FlatKnox = schema_tax ({}) + in-band knox_record write_tax + cmd_context markdown tokens.",
+        rows[0].arm_b_schema_tax
+    );
+    println!(
+        "Note: ArmC_LeanTrace = schema_tax ({}) + out-of-band write_tax (0) + cmd_trace markdown tokens (cap = {}).",
+        rows[0].arm_c_schema_tax, DEFAULT_TRACE_BUDGET
+    );
+    println!(
+        "DISCLAIMER: output_tokens, cached_tokens, tool_round_trips, and pass_rate are NOT simulated or fabricated."
+    );
+    println!(
+        "DISCLAIMER: Measuring those requires a live LLM harness (KNOX_RUN_LIVE_BENCH=1 with provider API credentials)."
+    );
 }

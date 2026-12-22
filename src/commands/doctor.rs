@@ -3,13 +3,37 @@
 //! Evaluates query log metrics, zombie sessions, rejected edge types,
 //! database storage statistics, schema integrity, and model bindings.
 
+use std::path::Path;
+
 use serde::{Deserialize, Serialize};
 
 use crate::core::error::KnoxResult;
+use crate::core::profile::{ProfileId, ProfilePaths};
+use crate::core::telemetry::SpanWriter;
 use crate::storage::db::KnoxDb;
 
 /// Promotion threshold: a rejected edge type attempted at least 10 times is flagged.
 pub const EDGE_PROMOTION_THRESHOLD: usize = 10;
+
+/// Latency threshold (ms) above which a recorded span counts as a slow plan.
+pub const SLOW_PLAN_THRESHOLD_MS: f64 = 50.0;
+
+/// Observability summary derived from `~/.knox/profiles/<repo-id>/telemetry/spans.jsonl`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ObservabilitySummary {
+    /// Profile identifier whose telemetry log was inspected.
+    pub profile_id: String,
+    /// Total spans recorded in `spans.jsonl`.
+    pub span_count: usize,
+    /// Number of spans containing an error.
+    pub error_count: usize,
+    /// 50th percentile latency in milliseconds.
+    pub p50_ms: f64,
+    /// 95th percentile latency in milliseconds.
+    pub p95_ms: f64,
+    /// Number of spans exceeding `SLOW_PLAN_THRESHOLD_MS`.
+    pub slow_plan_count: usize,
+}
 
 /// Recommended promotion candidate identified from edge rejections.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -81,6 +105,48 @@ pub struct DoctorReport {
     pub knox_md_status: Option<KnoxMdStatus>,
     #[serde(default)]
     pub graphify_status: Option<crate::commands::import::GraphifyStatus>,
+    /// Telemetry span summary from the resolved profile's `spans.jsonl`.
+    #[serde(default)]
+    pub observability: Option<ObservabilitySummary>,
+}
+
+fn summarize_spans_at(profile_id: &ProfileId, spans_path: &Path) -> Option<ObservabilitySummary> {
+    let writer = SpanWriter::new(spans_path);
+    match writer.summarize(SLOW_PLAN_THRESHOLD_MS) {
+        Ok(summary) => Some(ObservabilitySummary {
+            profile_id: profile_id.0.clone(),
+            span_count: summary.total_spans,
+            error_count: summary.error_count,
+            p50_ms: summary.p50_latency_ms,
+            p95_ms: summary.p95_latency_ms,
+            slow_plan_count: summary.slow_query_count,
+        }),
+        Err(e) => {
+            tracing::warn!(
+                profile_id = %profile_id,
+                path = %spans_path.display(),
+                error = %e,
+                "failed to read observability spans for doctor report"
+            );
+            None
+        }
+    }
+}
+
+/// Reads telemetry span metrics for the active project or database profile.
+pub fn read_observability_summary(
+    db: &KnoxDb,
+    project: Option<&str>,
+) -> Option<ObservabilitySummary> {
+    let profile_id = if let Some(p) = project.map(str::trim).filter(|s| !s.is_empty()) {
+        ProfileId::from_repo(Path::new(p), None)
+    } else {
+        let db_path = db.path()?;
+        ProfileId::from_repo(db_path, None)
+    };
+    let paths = ProfilePaths::resolve(profile_id.clone());
+    let spans_path = paths.telemetry_dir.join("spans.jsonl");
+    summarize_spans_at(&profile_id, &spans_path)
 }
 
 /// Checks the workspace `knox.md` file for tool census and staleness against current crate definitions.
@@ -255,6 +321,7 @@ pub fn cmd_doctor(db: &KnoxDb, project: Option<&str>) -> KnoxResult<DoctorReport
         bound_models,
         knox_md_status: Some(check_knox_md(project)),
         graphify_status: Some(crate::commands::import::detect_local_graphify()),
+        observability: read_observability_summary(db, project),
     })
 }
 
@@ -343,6 +410,21 @@ pub fn format_doctor_report(report: &DoctorReport) -> String {
                 g.install_hint
             ));
         }
+    }
+
+    if let Some(ref obs) = report.observability {
+        out.push_str("\nObservability (Telemetry Spans):\n");
+        out.push_str(&format!("  Profile ID             : {}\n", obs.profile_id));
+        out.push_str(&format!("  Spans                  : {}\n", obs.span_count));
+        out.push_str(&format!("  Errors                 : {}\n", obs.error_count));
+        out.push_str(&format!(
+            "  Latency p50 / p95 (ms) : {:.2} / {:.2}\n",
+            obs.p50_ms, obs.p95_ms
+        ));
+        out.push_str(&format!(
+            "  Slow Plans (>50ms)     : {}\n",
+            obs.slow_plan_count
+        ));
     }
 
     if let Some(ref md_status) = report.knox_md_status {
@@ -461,5 +543,29 @@ mod tests {
         assert!(!status_fresh.is_stale);
         assert_eq!(status_fresh.tool_count, 8);
         assert!(status_fresh.missing_tools.is_empty());
+    }
+
+    #[test]
+    fn test_summarize_spans_at_reports_latency_and_errors() {
+        let temp = tempfile::tempdir().unwrap();
+        let spans_path = temp.path().join("spans.jsonl");
+        let writer = SpanWriter::new(&spans_path);
+        for (idx, ms) in [10.0, 25.0, 40.0, 90.0].iter().enumerate() {
+            let mut span = crate::core::telemetry::OtelSpan::new("knox_context", "demo-profile");
+            span.latency_ms = *ms;
+            if idx == 3 {
+                span.error = Some("boom".to_string());
+            }
+            writer.record(&span).unwrap();
+        }
+
+        let summary = summarize_spans_at(&ProfileId::sanitize("demo-profile"), &spans_path)
+            .expect("summary should be computed");
+        assert_eq!(summary.profile_id, "demo-profile");
+        assert_eq!(summary.span_count, 4);
+        assert_eq!(summary.error_count, 1);
+        assert_eq!(summary.p50_ms, 25.0);
+        assert_eq!(summary.p95_ms, 90.0);
+        assert_eq!(summary.slow_plan_count, 1);
     }
 }

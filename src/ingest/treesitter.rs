@@ -87,10 +87,10 @@ impl TreeSitterAdapter {
             .standard_filters(true)
             .hidden(false)
             .filter_entry(|entry| {
-                if entry.file_type().is_some_and(|ft| ft.is_dir()) {
-                    if let Some(name) = entry.file_name().to_str() {
-                        return !SKIP_DIRS.contains(&name);
-                    }
+                if entry.file_type().is_some_and(|ft| ft.is_dir())
+                    && let Some(name) = entry.file_name().to_str()
+                {
+                    return !SKIP_DIRS.contains(&name);
                 }
                 true
             })

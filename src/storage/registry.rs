@@ -23,10 +23,10 @@ pub struct RegistryEntry {
 /// Default registry path (`~/.knox/registry.db`), overridable with
 /// `KNOX_REGISTRY_PATH` for tests and CI.
 pub fn registry_path() -> std::path::PathBuf {
-    if let Ok(path) = std::env::var("KNOX_REGISTRY_PATH") {
-        if !path.trim().is_empty() {
-            return std::path::PathBuf::from(path.trim());
-        }
+    if let Ok(path) = std::env::var("KNOX_REGISTRY_PATH")
+        && !path.trim().is_empty()
+    {
+        return std::path::PathBuf::from(path.trim());
     }
     home_dir()
         .unwrap_or_else(|| std::path::PathBuf::from("."))
@@ -35,10 +35,10 @@ pub fn registry_path() -> std::path::PathBuf {
 }
 
 fn open_registry(path: &std::path::Path) -> KnoxResult<Connection> {
-    if let Some(parent) = path.parent() {
-        if !parent.as_os_str().is_empty() {
-            std::fs::create_dir_all(parent)?;
-        }
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)?;
     }
     let conn = Connection::open(path)?;
     conn.busy_timeout(std::time::Duration::from_secs(5))?;

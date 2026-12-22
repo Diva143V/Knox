@@ -1,0 +1,78 @@
+{
+  "id": "T07",
+  "category": "refactor_blast_radius",
+  "title": "Trim MCP tool schema descriptions to reduce steady-state schema_tax",
+  "prompt": "Determine all files affected by compacting tool input schemas and validating request dispatch across the MCP STDIO server, tool catalog, JSON-RPC protocol types, and handler dispatcher.",
+  "files": [
+    "src/mcp/server.rs",
+    "src/mcp/tools.rs",
+    "src/mcp/protocol.rs",
+    "src/mcp/handlers/dispatch.rs",
+    "src/mcp/handlers/mod.rs"
+  ],
+  "symbols": [
+    "run_mcp_server",
+    "all_tools",
+    "find_tool",
+    "dispatch_request",
+    "execute_tool",
+    "INVALID_PARAMS"
+  ],
+  "target_query": "dispatch",
+  "writes_in_band": true,
+  "seed_decisions": [
+    {
+      "id": "t07-d1",
+      "action_type": "decide",
+      "actor": "architect",
+      "summary": "Expose exactly eight high-level workflow tools from all_tools and reject legacy tool names",
+      "rationale": "Smaller tool surface cuts prompt schema_tax on every turn and reduces tool-selection ambiguity.",
+      "files": [
+        "src/mcp/tools.rs",
+        "src/mcp/handlers/dispatch.rs"
+      ],
+      "symbols": [
+        "all_tools",
+        "find_tool",
+        "execute_tool"
+      ],
+      "rejected_alternatives": [
+        "Keep 20+ granular CRUD MCP tools advertised on tools/list"
+      ]
+    },
+    {
+      "id": "t07-d2",
+      "action_type": "decide",
+      "actor": "agent",
+      "summary": "Keep src/mcp/handlers as thin JSON adapters shared by local STDIO and remote HTTP transports",
+      "rationale": "Allows ADR-0003 gateway reuse with identical JSON-RPC error codes and handler behavior.",
+      "files": [
+        "src/mcp/handlers/mod.rs",
+        "src/mcp/handlers/dispatch.rs",
+        "src/mcp/protocol.rs"
+      ],
+      "symbols": [
+        "dispatch_request",
+        "INVALID_PARAMS"
+      ],
+      "relation_type": "implements",
+      "related_to": "t07-d1"
+    },
+    {
+      "id": "t07-d3",
+      "action_type": "guardrail",
+      "actor": "reviewer",
+      "summary": "Preserve idle session cleanup intervals inside run_mcp_server_loop when refactoring dispatch",
+      "rationale": "Prevents orphaned STDIO sessions from holding stale state indefinitely.",
+      "files": [
+        "src/mcp/server.rs"
+      ],
+      "symbols": [
+        "run_mcp_server",
+        "run_mcp_server_loop"
+      ],
+      "relation_type": "depends_on",
+      "related_to": "t07-d2"
+    }
+  ]
+}

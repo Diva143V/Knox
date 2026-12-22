@@ -237,28 +237,25 @@ impl ActionGrouper {
 
         // If no tool calls and content is present, record decision text
         let has_tool_calls = step.tool_calls.as_ref().is_some_and(|tc| !tc.is_empty());
-        if !has_tool_calls {
-            if let Some(content) = &step.content {
-                if !content.trim().is_empty() && group.decision_content.is_none() {
-                    group.decision_content = Some(content.clone());
-                    group.decision_timestamp = Some(timestamp);
-                }
-            }
+        if !has_tool_calls
+            && let Some(content) = &step.content
+            && !content.trim().is_empty()
+            && group.decision_content.is_none()
+        {
+            group.decision_content = Some(content.clone());
+            group.decision_timestamp = Some(timestamp);
         }
     }
 
     /// Handles generic command output to extract process exit codes if present.
     fn handle_generic_output(&mut self, step: &TranscriptStep) {
-        if let Some(group) = self.current_group.as_mut() {
-            if let Some(content) = &step.content {
-                if let Some(exit_code) = extract_exit_code(content) {
-                    if let Some(last_exec) = group.debug_execs.last_mut() {
-                        if last_exec.exit_code.is_none() {
-                            last_exec.exit_code = Some(exit_code);
-                        }
-                    }
-                }
-            }
+        if let Some(group) = self.current_group.as_mut()
+            && let Some(content) = &step.content
+            && let Some(exit_code) = extract_exit_code(content)
+            && let Some(last_exec) = group.debug_execs.last_mut()
+            && last_exec.exit_code.is_none()
+        {
+            last_exec.exit_code = Some(exit_code);
         }
     }
 
@@ -301,10 +298,11 @@ impl ActionGrouper {
             actions.push(self.build_debug_action(&plan_id, &group));
         }
 
-        if !has_writes && !has_debugs {
-            if let Some(decide_action) = self.build_decide_action(&plan_id, &group) {
-                actions.push(decide_action);
-            }
+        if !has_writes
+            && !has_debugs
+            && let Some(decide_action) = self.build_decide_action(&plan_id, &group)
+        {
+            actions.push(decide_action);
         }
 
         actions

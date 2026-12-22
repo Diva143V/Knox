@@ -49,14 +49,14 @@ pub fn cmd_update(
                 path.display()
             )));
         }
-        if let Ok(meta) = std::fs::metadata(path) {
-            if meta.len() > MAX_INGEST_FILE_BYTES {
-                return Err(KnoxError::InvalidInput(format!(
-                    "Transcript file exceeds maximum allowed size ({} MB limit): {}",
-                    MAX_INGEST_FILE_BYTES / (1024 * 1024),
-                    path.display()
-                )));
-            }
+        if let Ok(meta) = std::fs::metadata(path)
+            && meta.len() > MAX_INGEST_FILE_BYTES
+        {
+            return Err(KnoxError::InvalidInput(format!(
+                "Transcript file exceeds maximum allowed size ({} MB limit): {}",
+                MAX_INGEST_FILE_BYTES / (1024 * 1024),
+                path.display()
+            )));
         }
         Some(path.to_path_buf())
     } else if discover {

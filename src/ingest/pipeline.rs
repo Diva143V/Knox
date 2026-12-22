@@ -111,44 +111,44 @@ pub fn detect_local_transcripts(project_root: Option<&Path>) -> Vec<DetectedTran
 
     if let Some(home) = crate::core::config::home_dir() {
         let antigravity_brain = home.join(".gemini").join("antigravity").join("brain");
-        if antigravity_brain.exists() {
-            if let Ok(conv_dirs) = std::fs::read_dir(&antigravity_brain) {
-                for conv in conv_dirs.flatten().take(5) {
-                    let transcript_path = conv
-                        .path()
-                        .join(".system_generated")
-                        .join("logs")
-                        .join("transcript.jsonl");
-                    if transcript_path.exists() {
-                        let size = std::fs::metadata(&transcript_path)
-                            .map(|m| m.len())
-                            .unwrap_or(0);
-                        detected.push(DetectedTranscript {
-                            path: transcript_path.display().to_string(),
-                            source: "Antigravity".to_string(),
-                            size_bytes: size,
-                            last_modified: chrono::Utc::now().to_rfc3339(),
-                            estimated_actions: (size / 400).max(1) as usize,
-                        });
-                    }
+        if antigravity_brain.exists()
+            && let Ok(conv_dirs) = std::fs::read_dir(&antigravity_brain)
+        {
+            for conv in conv_dirs.flatten().take(5) {
+                let transcript_path = conv
+                    .path()
+                    .join(".system_generated")
+                    .join("logs")
+                    .join("transcript.jsonl");
+                if transcript_path.exists() {
+                    let size = std::fs::metadata(&transcript_path)
+                        .map(|m| m.len())
+                        .unwrap_or(0);
+                    detected.push(DetectedTranscript {
+                        path: transcript_path.display().to_string(),
+                        source: "Antigravity".to_string(),
+                        size_bytes: size,
+                        last_modified: chrono::Utc::now().to_rfc3339(),
+                        estimated_actions: (size / 400).max(1) as usize,
+                    });
                 }
             }
         }
 
         let claude_projects = home.join(".claude").join("projects");
-        if claude_projects.exists() {
-            if let Ok(projects) = std::fs::read_dir(&claude_projects) {
-                for proj in projects.flatten().take(5) {
-                    let p = proj.path();
-                    let size = std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
-                    detected.push(DetectedTranscript {
-                        path: p.display().to_string(),
-                        source: "Claude Code".to_string(),
-                        size_bytes: size,
-                        last_modified: chrono::Utc::now().to_rfc3339(),
-                        estimated_actions: (size / 500).max(1) as usize,
-                    });
-                }
+        if claude_projects.exists()
+            && let Ok(projects) = std::fs::read_dir(&claude_projects)
+        {
+            for proj in projects.flatten().take(5) {
+                let p = proj.path();
+                let size = std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
+                detected.push(DetectedTranscript {
+                    path: p.display().to_string(),
+                    source: "Claude Code".to_string(),
+                    size_bytes: size,
+                    last_modified: chrono::Utc::now().to_rfc3339(),
+                    estimated_actions: (size / 500).max(1) as usize,
+                });
             }
         }
     }

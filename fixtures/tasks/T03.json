@@ -1,0 +1,80 @@
+{
+  "id": "T03",
+  "category": "bug_root_cause",
+  "title": "Git hook commit enhancement misses staged diff context",
+  "prompt": "Find why post-commit hook recording fails to attach working-tree diff hunks to recent human actions across hook CLI, hook storage matching, ingest pipeline, git log mapper, and diff parser.",
+  "files": [
+    "src/commands/hook.rs",
+    "src/storage/hook.rs",
+    "src/ingest/pipeline.rs",
+    "src/ingest/git_log.rs",
+    "src/git/diff.rs"
+  ],
+  "symbols": [
+    "cmd_hook_record_commit",
+    "find_recent_staged_human_action",
+    "enhance_staged_commit_action",
+    "ingest_file",
+    "GitLogMapper",
+    "capture_working_tree_diff",
+    "parse_unified_diff"
+  ],
+  "target_query": "diff",
+  "writes_in_band": true,
+  "seed_decisions": [
+    {
+      "id": "t03-d1",
+      "action_type": "decide",
+      "actor": "architect",
+      "summary": "Capture routine commit provenance out-of-band in git hook instead of requiring in-band agent writes",
+      "rationale": "Reduces steady-state write tax to zero for routine commits while still anchoring decisions to commit SHAs.",
+      "files": [
+        "src/commands/hook.rs",
+        "src/storage/hook.rs"
+      ],
+      "symbols": [
+        "cmd_hook_record_commit",
+        "enhance_staged_commit_action"
+      ],
+      "rejected_alternatives": [
+        "Require every agent turn to call knox_record on routine edits"
+      ]
+    },
+    {
+      "id": "t03-d2",
+      "action_type": "guardrail",
+      "actor": "agent",
+      "summary": "Enforce MAX_INGEST_FILE_BYTES and bounded diff parsing before storing commit hunks",
+      "rationale": "Generated lockfiles and binary patches would bloat graph storage and degrade context packing.",
+      "files": [
+        "src/ingest/pipeline.rs",
+        "src/git/diff.rs"
+      ],
+      "symbols": [
+        "MAX_INGEST_FILE_BYTES",
+        "parse_unified_diff"
+      ],
+      "relation_type": "depends_on",
+      "related_to": "t03-d1"
+    },
+    {
+      "id": "t03-d3",
+      "action_type": "doubt",
+      "actor": "reviewer",
+      "summary": "Check whether find_recent_staged_human_action matches across normalized paths on Windows",
+      "rationale": "Backslash vs forward-slash mismatch can prevent enhance_staged_commit_action from linking diffs to staged actions.",
+      "files": [
+        "src/storage/hook.rs",
+        "src/ingest/git_log.rs",
+        "src/git/diff.rs"
+      ],
+      "symbols": [
+        "find_recent_staged_human_action",
+        "GitLogMapper",
+        "capture_working_tree_diff"
+      ],
+      "relation_type": "caused_by",
+      "related_to": "t03-d1"
+    }
+  ]
+}

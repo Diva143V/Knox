@@ -69,14 +69,14 @@ impl EmbeddingModel for LocalAdapter {
                     "model": self.embedding_model,
                     "input": text,
                 });
-                if let Ok(res) = self.post_json("/v1/embeddings", v1_payload) {
-                    if let Some(arr) = res.pointer("/data/0/embedding").and_then(|v| v.as_array()) {
-                        let floats: Vec<f32> = arr
-                            .iter()
-                            .filter_map(|x| x.as_f64().map(|f| f as f32))
-                            .collect();
-                        return Ok(floats);
-                    }
+                if let Ok(res) = self.post_json("/v1/embeddings", v1_payload)
+                    && let Some(arr) = res.pointer("/data/0/embedding").and_then(|v| v.as_array())
+                {
+                    let floats: Vec<f32> = arr
+                        .iter()
+                        .filter_map(|x| x.as_f64().map(|f| f as f32))
+                        .collect();
+                    return Ok(floats);
                 }
             }
         }

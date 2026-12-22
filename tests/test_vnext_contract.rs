@@ -107,7 +107,7 @@ fn test_graphify_bridge_edges_and_soft_invalidation() {
     let mut syms = HashMap::new();
     syms.insert(
         "a-1".to_string(),
-        vec!["parse_config".to_string(), "load_conf".to_string()],
+        vec!["parse_config".to_string(), "load_config".to_string()],
     );
 
     relate
@@ -240,4 +240,86 @@ fn test_kernel_telemetry_and_ledger_end_to_end() {
     let spans = span_writer.read_all().unwrap();
     assert_eq!(spans.len(), 1);
     assert_eq!(spans[0].tool, "knox_ask");
+}
+
+#[test]
+fn test_broker_four_concurrent_writers_and_follow_readers() {
+    use knox::broker::BrokerResponse;
+    use knox::broker::BrokeredRelateStore;
+    use knox::broker::client::BrokerClient;
+    use knox::broker::daemon::BrokerDaemon;
+
+    let dir = tempfile::tempdir().unwrap();
+    let paths = ProfilePaths::resolve_under(
+        dir.path().to_path_buf(),
+        ProfileId::sanitize("four-proc-stress"),
+        None,
+    );
+    let daemon = BrokerDaemon::open(paths.clone(), Some(Duration::from_secs(30))).unwrap();
+    let server_handle = std::thread::spawn(move || daemon.serve().unwrap());
+
+    for _ in 0..50 {
+        if paths.broker_state_path.exists() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    let roles = ["desktop", "mcp", "cli", "git-hook"];
+    let mut workers = Vec::new();
+    for (idx, role) in roles.iter().enumerate() {
+        let p = paths.clone();
+        let role_name = (*role).to_string();
+        workers.push(std::thread::spawn(move || {
+            let store = BrokeredRelateStore::open_without_spawn(p).unwrap();
+            for j in 0..3 {
+                let receipt = store
+                    .record_batch(WriteBatch {
+                        actor: role_name.clone(),
+                        actions: vec![KnoxAction {
+                            id: ActionId::from(format!("act-{idx}-{j}")),
+                            actor: role_name.clone(),
+                            action_type: "decision".to_string(),
+                            summary: format!("Concurrent broker write {role_name} #{j}"),
+                            ..Default::default()
+                        }],
+                        ..Default::default()
+                    })
+                    .unwrap();
+                assert_eq!(receipt.committed_ids.len(), 1);
+                // Follow reader reads are lock-free and may lag writes by the 50ms WAL poll interval.
+                let _health = store.health().unwrap();
+            }
+            store
+                .import_code_graph(CodeDelta {
+                    project: "stress".to_string(),
+                    files: vec![CodeFileNode {
+                        path: format!("src/{role_name}.rs"),
+                        subsystem: Some("core".to_string()),
+                    }],
+                    ..Default::default()
+                })
+                .unwrap();
+        }));
+    }
+
+    for w in workers {
+        w.join().unwrap();
+    }
+
+    let reader = BrokeredRelateStore::open_without_spawn(paths.clone()).unwrap();
+    let mut ctx = reader.read_context(ContextScope::default(), 8000).unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    while ctx.actions.len() < 12 && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(25));
+        ctx = reader.read_context(ContextScope::default(), 8000).unwrap();
+    }
+    assert_eq!(ctx.actions.len(), 12);
+
+    let _reclaimed = BrokerClient::connect(&paths).unwrap().compact().unwrap();
+    assert!(matches!(
+        BrokerClient::connect(&paths).unwrap().shutdown().unwrap(),
+        BrokerResponse::ShuttingDown
+    ));
+    server_handle.join().unwrap();
 }

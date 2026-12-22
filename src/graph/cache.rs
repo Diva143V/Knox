@@ -124,10 +124,10 @@ impl GraphCache {
             if let Some(pos) = self.order.iter().position(|k| *k == key) {
                 self.order.remove(pos);
             }
-        } else if self.entries.len() >= self.capacity {
-            if let Some(oldest) = self.order.pop_front() {
-                self.entries.remove(&oldest);
-            }
+        } else if self.entries.len() >= self.capacity
+            && let Some(oldest) = self.order.pop_front()
+        {
+            self.entries.remove(&oldest);
         }
 
         self.order.push_back(key.clone());
@@ -152,15 +152,15 @@ impl GraphCache {
             .entries
             .keys()
             .filter(|k| {
-                if let (Some(p_target), Some(p_key)) = (project_id, &k.project_id) {
-                    if p_target == p_key {
-                        return true;
-                    }
+                if let (Some(p_target), Some(p_key)) = (project_id, &k.project_id)
+                    && p_target == p_key
+                {
+                    return true;
                 }
-                if let Some(ref fp) = k.file_path {
-                    if files.iter().any(|f| f == fp) {
-                        return true;
-                    }
+                if let Some(ref fp) = k.file_path
+                    && files.iter().any(|f| f == fp)
+                {
+                    return true;
                 }
                 false
             })

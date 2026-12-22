@@ -2,6 +2,7 @@
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::collections::HashMap;
 
 use super::ids::{ActionId, ProjectId, SessionId};
@@ -687,6 +688,33 @@ pub struct StatusReport {
     pub actions_by_actor: HashMap<String, usize>,
     /// Breakdown of actions by action type.
     pub actions_by_type: HashMap<String, usize>,
+}
+
+/// Budgeted causal trace response for `knox_trace`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TraceResult {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_id: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub to_id: Option<Value>,
+    pub direction: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub depth: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chain: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lineage: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub impact: Option<Value>,
+    pub markdown: String,
+    pub budget: usize,
+    pub budget_used: usize,
+    pub truncated: bool,
+    pub estimate_tokens: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub frontier: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 /// Report produced by scanning staged git modifications.

@@ -320,3 +320,120 @@ export interface DoctorReport {
   relation_coverage: number;
   bound_models: string[];
 }
+
+export interface LedgerSummary {
+  total_calls: number;
+  total_schema_tax: number;
+  total_write_tokens: number;
+  total_read_tokens: number;
+  total_avoided_file_tokens_est: number;
+  net_tokens_saved_est: number;
+  net_positive_sessions: number;
+  net_negative_sessions: number;
+  is_estimated_savings: boolean;
+}
+
+export interface OtelSpan {
+  trace_id: string;
+  span_id: string;
+  timestamp: string;
+  tool: string;
+  profile_id: string;
+  latency_ms: number;
+  query_plan_ms: number;
+  rows_returned: number;
+  schema_tax: number;
+  write_tokens: number;
+  read_tokens: number;
+  cache_hit: boolean;
+  error: string | null;
+}
+
+export interface ImportReceipt {
+  nodes_upserted: number;
+  edges_upserted: number;
+  bridge_edges_extracted: number;
+  bridge_edges_inferred: number;
+  soft_invalidated: number;
+}
+
+export interface CodeLayerFile {
+  path: string;
+  subsystem: string | null;
+  closed_at: string | null;
+}
+
+export interface CodeLayerSymbol {
+  key: string;
+  file_path: string;
+  name: string;
+  kind: string;
+  subsystem: string | null;
+  closed_at: string | null;
+}
+
+export interface CodeLayerEdge {
+  from_key: string;
+  to_key: string;
+  edge_type: string;
+  provenance: "EXTRACTED" | "INFERRED";
+}
+
+export interface BridgeLayerEdge {
+  action_id: string;
+  target_key: string;
+  edge_type: string;
+  provenance: "EXTRACTED" | "INFERRED";
+}
+
+export interface CodeLayerSnapshot {
+  files: CodeLayerFile[];
+  symbols: CodeLayerSymbol[];
+  code_edges: CodeLayerEdge[];
+  bridge_edges: BridgeLayerEdge[];
+}
+
+export interface ExplainConnection {
+  direction: "in" | "out" | string;
+  target_id: string;
+  summary: string;
+  action_type: string;
+  edge_type: string;
+  provenance: string;
+}
+
+export interface ExplainResult {
+  id: string;
+  action_type: string;
+  actor: string;
+  summary: string;
+  source?: string | null;
+  degree: number;
+  incoming_count: number;
+  outgoing_count: number;
+  connections: ExplainConnection[];
+  truncated: boolean;
+  reason?: string | null;
+}
+
+export interface TracePathStep {
+  id: string;
+  action_type: string;
+  summary: string;
+  actor: string;
+  files: string[];
+  timestamp: string;
+  edge_type?: string | null;
+  provenance?: string | null;
+}
+
+export interface TracePathResult {
+  target_id?: string | null;
+  to_id?: string | null;
+  direction: string;
+  depth?: number | null;
+  chain?: TracePathStep[] | null;
+  markdown: string;
+  truncated: boolean;
+  reason?: string | null;
+}

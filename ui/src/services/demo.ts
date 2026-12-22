@@ -24,6 +24,12 @@ import type {
   LocalDaemonStatus,
   AskResultDto,
   DoctorReport,
+  LedgerSummary,
+  OtelSpan,
+  ImportReceipt,
+  CodeLayerSnapshot,
+  ExplainResult,
+  TracePathResult,
 } from "@/types/knox";
 
 export const mockActions: KnoxAction[] = [
@@ -111,26 +117,37 @@ export const DemoAPI = {
   },
 
   async queryActions(params: {
-    search?: string;
-    project?: string;
-    filePath?: string;
-    file_path?: string;
-    actor?: string;
-    actionType?: string;
-    action_type?: string;
-    since?: string;
-    currentOnly?: boolean;
-    current_only?: boolean;
-    limit?: number;
-    significance?: string;
-    is_resolved?: boolean;
+    search?: string | null;
+    project?: string | null;
+    filePath?: string | null;
+    file_path?: string | null;
+    actor?: string | null;
+    actionType?: string | null;
+    action_type?: string | null;
+    since?: string | null;
+    currentOnly?: boolean | null;
+    current_only?: boolean | null;
+    limit?: number | null;
+    significance?: string | null;
+    isResolved?: boolean | null;
+    is_resolved?: boolean | null;
   }): Promise<QueryResult> {
     let filtered = [...mockActions];
+    const actionType = params.actionType ?? params.action_type;
+    if (actionType) {
+      const targetType = actionType.toLowerCase();
+      filtered = filtered.filter((a) => a.action_type.toLowerCase() === targetType);
+    }
+    const currentOnly = params.currentOnly ?? params.current_only;
+    if (currentOnly === true) {
+      filtered = filtered.filter((a) => a.is_current);
+    }
     if (params.significance) {
       filtered = filtered.filter((a) => (a.significance || "major") === params.significance);
     }
-    if (typeof params.is_resolved === "boolean") {
-      filtered = filtered.filter((a) => (a.is_resolved ?? true) === params.is_resolved);
+    const isResolved = params.isResolved ?? params.is_resolved;
+    if (typeof isResolved === "boolean") {
+      filtered = filtered.filter((a) => (a.is_resolved ?? true) === isResolved);
     }
     return {
       results: filtered,
@@ -637,6 +654,169 @@ export const DemoAPI = {
       target.resolution_note = params.resolutionNote;
     }
     return true;
+  },
+
+  async getTokenLedgerSummary(
+    _profile?: string | null,
+    _repoPath?: string | null
+  ): Promise<LedgerSummary> {
+    return {
+      total_calls: 0,
+      total_schema_tax: 0,
+      total_write_tokens: 0,
+      total_read_tokens: 0,
+      total_avoided_file_tokens_est: 0,
+      net_tokens_saved_est: 0,
+      net_positive_sessions: 0,
+      net_negative_sessions: 0,
+      is_estimated_savings: true,
+    };
+  },
+
+  async getRecentSpans(
+    _profile?: string | null,
+    _limit?: number,
+    _repoPath?: string | null
+  ): Promise<OtelSpan[]> {
+    return [];
+  },
+
+  async scanCodeLayer(
+    _repoPath: string,
+    _profile?: string | null,
+    _cluster?: boolean
+  ): Promise<ImportReceipt> {
+    return {
+      nodes_upserted: 0,
+      edges_upserted: 0,
+      bridge_edges_extracted: 0,
+      bridge_edges_inferred: 0,
+      soft_invalidated: 0,
+    };
+  },
+
+  async getCodeLayerGraph(
+    _profile?: string | null,
+    _repoPath?: string | null,
+    _maxNodes?: number
+  ): Promise<CodeLayerSnapshot> {
+    return {
+      files: [],
+      symbols: [],
+      code_edges: [],
+      bridge_edges: [],
+    };
+  },
+
+  async explainNode(target: string, _maxNodes?: number): Promise<ExplainResult> {
+    const act = mockActions.find((a) => a.id === target);
+    if (!act) {
+      return {
+        id: target,
+        action_type: "",
+        actor: "",
+        summary: "",
+        degree: 0,
+        incoming_count: 0,
+        outgoing_count: 0,
+        connections: [],
+        truncated: false,
+        reason: "not_found",
+      };
+    }
+    const outgoing = mockActions
+      .filter((a) => a.parent_action_id === act.id)
+      .map((a) => ({
+        direction: "out" as const,
+        target_id: a.id,
+        summary: a.summary,
+        action_type: a.action_type,
+        edge_type: "caused_by",
+        provenance: "EXTRACTED",
+      }));
+    const incoming = act.parent_action_id
+      ? mockActions
+          .filter((a) => a.id === act.parent_action_id)
+          .map((a) => ({
+            direction: "in" as const,
+            target_id: a.id,
+            summary: a.summary,
+            action_type: a.action_type,
+            edge_type: "implements",
+            provenance: "INFERRED",
+          }))
+      : [];
+    const connections = [...outgoing, ...incoming];
+    return {
+      id: act.id,
+      action_type: act.action_type,
+      actor: act.actor,
+      summary: act.summary,
+      source: act.files[0] ?? null,
+      degree: connections.length,
+      incoming_count: incoming.length,
+      outgoing_count: outgoing.length,
+      connections,
+      truncated: false,
+    };
+  },
+
+  async tracePath(
+    from: string,
+    to: string,
+    _depth?: number,
+    _maxNodes?: number
+  ): Promise<TracePathResult> {
+    const fromAct = mockActions.find((a) => a.id === from);
+    const toAct = mockActions.find((a) => a.id === to);
+    if (!fromAct || !toAct) {
+      return {
+        target_id: from,
+        to_id: to,
+        direction: "path",
+        depth: 0,
+        chain: [],
+        markdown: `No causal path found between \`${from}\` and \`${to}\`.`,
+        truncated: false,
+        reason: !fromAct ? "from_not_found" : "to_not_found",
+      };
+    }
+    const chain = [
+      {
+        id: fromAct.id,
+        action_type: fromAct.action_type,
+        summary: fromAct.summary,
+        actor: fromAct.actor,
+        files: fromAct.files,
+        timestamp: fromAct.timestamp,
+        edge_type: "implements",
+        provenance: "EXTRACTED",
+      },
+      ...(toAct.id !== fromAct.id
+        ? [
+            {
+              id: toAct.id,
+              action_type: toAct.action_type,
+              summary: toAct.summary,
+              actor: toAct.actor,
+              files: toAct.files,
+              timestamp: toAct.timestamp,
+            },
+          ]
+        : []),
+    ];
+    return {
+      target_id: from,
+      to_id: to,
+      direction: "path",
+      depth: Math.max(0, chain.length - 1),
+      chain,
+      markdown:
+        chain.length > 1
+          ? `Shortest path from \`${from}\` to \`${to}\` (${chain.length - 1} hop):\n  ${from} --implements [EXTRACTED]--> ${to}`
+          : `Same node: \`${from}\``,
+      truncated: false,
+    };
   },
 };
 

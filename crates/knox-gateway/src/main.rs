@@ -7,7 +7,8 @@ use knox::kernel::KnoxKernel;
 use knox::storage::relate_adapter::{OpenMode, RelateAdapter, RelateConfig};
 use knox_gateway::sync::JsonlSyncAdapter;
 use knox_gateway::{
-    AuthVerifier, GatewayConfig, KnoxGateway, Principal, Scope, spawn_http_gateway,
+    AuthVerifier, CompositeVerifier, GatewayConfig, JwtClaimsVerifier, KnoxGateway, Principal,
+    Scope, TokenVerifier, spawn_http_gateway,
 };
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -25,8 +26,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             config = config.allow_origin(origin);
         }
     }
+    if let Ok(public_url) = std::env::var("KNOX_PUBLIC_URL") {
+        config = config.with_public_url(public_url);
+    }
+    if let Ok(auth_server) = std::env::var("KNOX_AUTH_SERVER") {
+        config = config.with_authorization_server(auth_server);
+    }
 
-    let mut auth = AuthVerifier::new();
+    let allowed_teams: Vec<String> = std::env::var("KNOX_ALLOWED_TEAMS")
+        .ok()
+        .map(|raw| {
+            raw.split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let mut static_auth = AuthVerifier::new();
     if let Ok(tokens) = std::env::var("KNOX_STATIC_TOKENS") {
         for entry in tokens.split(',').map(str::trim).filter(|s| !s.is_empty()) {
             let mut parts = entry.split(':');
@@ -36,30 +54,120 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 if parts.next().is_some_and(|s| s == "write") {
                     scopes.insert(Scope::Write);
                 }
-                auth.register_token(
+                static_auth.register_token(
                     tok,
                     Principal {
                         subject: sub.to_string(),
                         org: org.to_string(),
                         scopes,
+                        teams: Vec::new(),
                     },
                 );
             }
         }
     }
 
+    let jwt_verifier = match std::env::var("KNOX_JWT_SECRET") {
+        Ok(secret) => {
+            let issuer = std::env::var("KNOX_JWT_ISSUER")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| "knox".to_string());
+            let audience = std::env::var("KNOX_JWT_AUDIENCE")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| "knox-gateway".to_string());
+            let default_org = std::env::var("KNOX_JWT_DEFAULT_ORG")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| "default".to_string());
+            let verifier =
+                JwtClaimsVerifier::new_hs256(secret.into_bytes(), issuer, audience, default_org)?
+                    .with_allowed_teams(allowed_teams.clone());
+            eprintln!(
+                "knox-gateway auth: HS256 JWT verifier enabled (issuer={}, audience={}, allowed_teams={})",
+                verifier.issuer,
+                verifier.audience,
+                if verifier.allowed_teams.is_empty() {
+                    "<any>".to_string()
+                } else {
+                    verifier.allowed_teams.join(",")
+                }
+            );
+            Some(Arc::new(verifier) as Arc<dyn TokenVerifier>)
+        }
+        Err(_) => {
+            if !allowed_teams.is_empty() {
+                eprintln!(
+                    "knox-gateway warning: KNOX_ALLOWED_TEAMS is set but KNOX_JWT_SECRET is unset; team RBAC applies only to JWTs"
+                );
+            }
+            None
+        }
+    };
+
+    eprintln!(
+        "knox-gateway config: bind={bind}, profile={profile_id}, egress={egress}, origins={}, public_url={}, auth_server={}, allowed_teams={}",
+        if config.allowed_origins.is_empty() {
+            "<none>".to_string()
+        } else {
+            config.allowed_origins.len().to_string()
+        },
+        config.public_url.as_deref().unwrap_or("<unset>"),
+        config.authorization_server.as_deref().unwrap_or("<unset>"),
+        if allowed_teams.is_empty() {
+            "<any>".to_string()
+        } else {
+            allowed_teams.join(",")
+        }
+    );
+
+    let has_static = !static_auth.is_empty();
+    if has_static {
+        eprintln!(
+            "knox-gateway auth: static bearer verifier enabled ({} token(s))",
+            static_auth.len()
+        );
+    }
+
+    let auth: Arc<dyn TokenVerifier> = match (has_static, jwt_verifier) {
+        (true, Some(jwt)) => Arc::new(
+            CompositeVerifier::new()
+                .with_verifier(Arc::new(static_auth))
+                .with_verifier(jwt),
+        ),
+        (false, Some(jwt)) => jwt,
+        (true, None) => Arc::new(static_auth),
+        (false, None) => {
+            eprintln!(
+                "knox-gateway warning: neither KNOX_STATIC_TOKENS nor KNOX_JWT_SECRET is set; all requests will return 401"
+            );
+            Arc::new(static_auth)
+        }
+    };
+
     let paths = ProfilePaths::resolve(ProfileId::sanitize(&profile_id));
     paths.ensure_dirs()?;
-    let store = Arc::new(RelateAdapter::open(RelateConfig::new(
-        &paths.store_dir,
-        OpenMode::ReadWrite,
-    ))?);
+    let use_broker = std::env::var("KNOX_BROKER_CLIENT")
+        .map(|v| matches!(v.as_str(), "1" | "true" | "TRUE"))
+        .unwrap_or(false);
+    let store: Arc<dyn knox::storage::store::KnoxStore> = if use_broker {
+        eprintln!("knox-gateway storage: connecting to external knox broker (OpenMode::Follow)");
+        Arc::new(knox::broker::BrokeredRelateStore::open_without_spawn(
+            paths.clone(),
+        )?)
+    } else {
+        Arc::new(RelateAdapter::open(RelateConfig::new(
+            &paths.store_dir,
+            OpenMode::ReadWrite,
+        ))?)
+    };
     let ledger = Arc::new(JsonlLedgerAdapter::new(paths.ledger_path));
     let kernel = Arc::new(KnoxKernel::new(store, ledger, profile_id, egress));
     let sync_store = Arc::new(JsonlSyncAdapter::new(sync_dir));
 
     let gateway = Arc::new(
-        KnoxGateway::new(config, auth)
+        KnoxGateway::with_verifier(config, auth)
             .with_kernel(kernel)
             .with_sync_store(sync_store),
     );

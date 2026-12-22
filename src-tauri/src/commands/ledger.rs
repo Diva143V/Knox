@@ -1,29 +1,62 @@
 use std::fs::File;
 use std::io::{BufRead, BufReader};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use tauri::State;
+
+use crate::AppState;
+use knox::broker::BrokeredRelateStore;
 use knox::commands::import::{HookDebounceGuard, scan_code_repo};
 use knox::core::ledger::{JsonlLedgerAdapter, LedgerSummary, TokenLedger};
 use knox::core::profile::{ProfileId, ProfilePaths};
 use knox::core::telemetry::OtelSpan;
-use knox::storage::relate_adapter::{OpenMode, RelateAdapter, RelateConfig};
-use knox::storage::store::{ImportReceipt, KnoxStore};
+use knox::storage::store::{CodeLayerSnapshot, ImportReceipt, KnoxStore};
 
+async fn resolve_profile_id(
+    profile: Option<&str>,
+    repo_path: Option<&str>,
+    state: Option<&State<'_, AppState>>,
+) -> ProfileId {
+    if let Some(p) = profile.map(str::trim).filter(|s| !s.is_empty()) {
+        return ProfileId::sanitize(p);
+    }
+    if let Some(r) = repo_path.map(str::trim).filter(|s| !s.is_empty()) {
+        return ProfileId::from_repo(Path::new(r), None);
+    }
+    if let Some(app_state) = state {
+        let db = app_state.db.lock().await;
+        if let Some(db_path) = db.path() {
+            return ProfileId::from_repo(db_path, None);
+        }
+    }
+    ProfileId::sanitize("default")
+}
+
+/// Returns the aggregated token-ledger summary for the resolved profile.
 #[tauri::command]
-pub fn get_token_ledger_summary(profile: Option<String>) -> Result<LedgerSummary, String> {
-    let profile_id = ProfileId::sanitize(profile.as_deref().unwrap_or("default"));
+pub async fn get_token_ledger_summary(
+    state: State<'_, AppState>,
+    profile: Option<String>,
+    repo_path: Option<String>,
+) -> Result<LedgerSummary, String> {
+    let profile_id =
+        resolve_profile_id(profile.as_deref(), repo_path.as_deref(), Some(&state)).await;
     let paths = ProfilePaths::resolve(profile_id);
     let adapter = JsonlLedgerAdapter::new(paths.ledger_path);
     adapter.summary().map_err(|e| e.to_string())
 }
 
+/// Returns the most recent OpenTelemetry spans (newest first) for the resolved profile.
 #[tauri::command]
-pub fn get_recent_spans(
+pub async fn get_recent_spans(
+    state: State<'_, AppState>,
     profile: Option<String>,
+    repo_path: Option<String>,
     limit: Option<usize>,
 ) -> Result<Vec<OtelSpan>, String> {
-    let profile_id = ProfileId::sanitize(profile.as_deref().unwrap_or("default"));
+    let profile_id =
+        resolve_profile_id(profile.as_deref(), repo_path.as_deref(), Some(&state)).await;
     let paths = ProfilePaths::resolve(profile_id);
     let spans_path = paths.telemetry_dir.join("spans.jsonl");
     if !spans_path.is_file() {
@@ -51,8 +84,9 @@ pub fn get_recent_spans(
     Ok(out)
 }
 
+/// Scans `repo_path` with tree-sitter and imports the code-layer delta into the profile store.
 #[tauri::command]
-pub fn scan_code_layer(
+pub async fn scan_code_layer(
     repo_path: String,
     profile: Option<String>,
     cluster: Option<bool>,
@@ -63,10 +97,7 @@ pub fn scan_code_layer(
         .ok()
         .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
         .unwrap_or_else(|| "default".to_string());
-    let profile_id = match profile {
-        Some(p) if !p.trim().is_empty() => ProfileId::sanitize(&p),
-        _ => ProfileId::from_repo(&repo, None),
-    };
+    let profile_id = resolve_profile_id(profile.as_deref(), Some(&repo_path), None).await;
     let paths = ProfilePaths::resolve(profile_id);
     paths.ensure_dirs().map_err(|e| e.to_string())?;
     let lock_path = paths.telemetry_dir.join("code_scan.lock");
@@ -75,8 +106,7 @@ pub fn scan_code_layer(
     else {
         return Err("Code scan skipped (debounce active)".to_string());
     };
-    let adapter = RelateAdapter::open(RelateConfig::new(&paths.store_dir, OpenMode::ReadWrite))
-        .map_err(|e| e.to_string())?;
+    let adapter = BrokeredRelateStore::open(paths).map_err(|e| e.to_string())?;
     let prev = adapter.active_code_keys().map_err(|e| e.to_string())?;
     scan_code_repo(
         &adapter,
@@ -86,4 +116,21 @@ pub fn scan_code_layer(
         cluster.unwrap_or(false),
     )
     .map_err(|e| e.to_string())
+}
+
+/// Returns a bounded snapshot of the Code Layer and bridge edges from RelateDB (`OpenMode::Follow`).
+#[tauri::command]
+pub async fn get_code_layer_graph(
+    state: State<'_, AppState>,
+    profile: Option<String>,
+    repo_path: Option<String>,
+    max_nodes: Option<usize>,
+) -> Result<CodeLayerSnapshot, String> {
+    let profile_id =
+        resolve_profile_id(profile.as_deref(), repo_path.as_deref(), Some(&state)).await;
+    let paths = ProfilePaths::resolve(profile_id);
+    let store = BrokeredRelateStore::open(paths).map_err(|e| e.to_string())?;
+    store
+        .export_code_layer_snapshot(max_nodes.unwrap_or(400))
+        .map_err(|e| e.to_string())
 }

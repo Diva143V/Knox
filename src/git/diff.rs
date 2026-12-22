@@ -57,12 +57,12 @@ pub fn capture_working_tree_diff(
         }
     }
 
-    if let Ok(output) = cmd.output() {
-        if output.status.success() {
-            let diff_text = String::from_utf8_lossy(&output.stdout);
-            let parsed = parse_unified_diff(action_id, &diff_text);
-            deltas.extend(parsed);
-        }
+    if let Ok(output) = cmd.output()
+        && output.status.success()
+    {
+        let diff_text = String::from_utf8_lossy(&output.stdout);
+        let parsed = parse_unified_diff(action_id, &diff_text);
+        deltas.extend(parsed);
     }
 
     // 2. Check untracked files via status --porcelain
@@ -77,23 +77,22 @@ pub fn capture_working_tree_diff(
         }
     }
 
-    if let Ok(status_output) = status_cmd.output() {
-        if status_output.status.success() {
-            let stdout = String::from_utf8_lossy(&status_output.stdout);
-            for line in stdout.lines() {
-                if line.starts_with("?? ") {
-                    let untracked_path = line
-                        .strip_prefix("?? ")
-                        .unwrap_or(line)
-                        .trim()
-                        .trim_matches('"');
-                    if !deltas.iter().any(|d| d.file_path == untracked_path) {
-                        if let Some(delta) =
-                            capture_untracked_file(action_id, repo_root, untracked_path)
-                        {
-                            deltas.push(delta);
-                        }
-                    }
+    if let Ok(status_output) = status_cmd.output()
+        && status_output.status.success()
+    {
+        let stdout = String::from_utf8_lossy(&status_output.stdout);
+        for line in stdout.lines() {
+            if line.starts_with("?? ") {
+                let untracked_path = line
+                    .strip_prefix("?? ")
+                    .unwrap_or(line)
+                    .trim()
+                    .trim_matches('"');
+                if !deltas.iter().any(|d| d.file_path == untracked_path)
+                    && let Some(delta) =
+                        capture_untracked_file(action_id, repo_root, untracked_path)
+                {
+                    deltas.push(delta);
                 }
             }
         }
@@ -359,13 +358,13 @@ pub fn get_git_blame_commit(
     }
 
     let stdout = String::from_utf8_lossy(&output.stdout);
-    if let Some(first_line) = stdout.lines().next() {
-        if let Some(sha) = first_line.split_whitespace().next() {
-            if sha.chars().all(|c| c == '0') {
-                return Ok(None);
-            }
-            return Ok(Some(sha.to_string()));
+    if let Some(first_line) = stdout.lines().next()
+        && let Some(sha) = first_line.split_whitespace().next()
+    {
+        if sha.chars().all(|c| c == '0') {
+            return Ok(None);
         }
+        return Ok(Some(sha.to_string()));
     }
 
     Ok(None)

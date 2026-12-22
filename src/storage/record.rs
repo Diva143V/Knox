@@ -97,15 +97,14 @@ pub fn find_dedupe_candidate_conn(
             return Ok(Some(ActionId::from(id)));
         }
 
-        if let Some(ref cand_vec) = candidate_vec {
-            if let Some(blob) =
+        if let Some(ref cand_vec) = candidate_vec
+            && let Some(blob) =
                 super::embeddings::get_embedding_blob_conn(conn, &ActionId::from(id.clone()))?
-            {
-                let existing_vec = super::embeddings::blob_to_vector(&blob);
-                let sim = super::embeddings::cosine_similarity(cand_vec, &existing_vec);
-                if sim >= 0.88 {
-                    return Ok(Some(ActionId::from(id)));
-                }
+        {
+            let existing_vec = super::embeddings::blob_to_vector(&blob);
+            let sim = super::embeddings::cosine_similarity(cand_vec, &existing_vec);
+            if sim >= 0.88 {
+                return Ok(Some(ActionId::from(id)));
             }
         }
     }
@@ -150,8 +149,8 @@ pub fn resolve_target_project_conn(
     }
 
     let target_str = target.as_str();
-    if let Some((kind, val)) = target_str.split_once(':') {
-        if matches!(
+    if let Some((kind, val)) = target_str.split_once(':')
+        && matches!(
             kind,
             "file"
                 | "symbol"
@@ -162,17 +161,17 @@ pub fn resolve_target_project_conn(
                 | "requirement"
                 | "defect"
                 | "issue"
-        ) && !val.is_empty()
-        {
-            let now = Utc::now().to_rfc3339();
-            let proj_str = current_project.map(|p| p.as_str());
-            conn.execute(
-                "INSERT OR IGNORE INTO refs (id, kind, value, project_id, created_at)
+        )
+        && !val.is_empty()
+    {
+        let now = Utc::now().to_rfc3339();
+        let proj_str = current_project.map(|p| p.as_str());
+        conn.execute(
+            "INSERT OR IGNORE INTO refs (id, kind, value, project_id, created_at)
                  VALUES (?1, ?2, ?3, (SELECT id FROM projects WHERE id = ?4), ?5)",
-                params![target_str, kind, val, proj_str, now],
-            )?;
-            return Ok(Some(proj_str.map(|s| s.to_string())));
-        }
+            params![target_str, kind, val, proj_str, now],
+        )?;
+        return Ok(Some(proj_str.map(|s| s.to_string())));
     }
 
     Ok(None)
@@ -323,16 +322,16 @@ pub fn check_and_persist_contradictions_conn(
     };
 
     for est_act in decisions {
-        if let Ok(eval) = router.check_contradiction(&proposed_text, &est_act) {
-            if eval.contradicts {
-                insert_contradiction_edge_conn(conn, &action.id, &est_act.id, &eval.explanation)?;
-                warnings.push(serde_json::json!({
-                    "code": "contradiction_detected",
-                    "action_id": action.id.as_str(),
-                    "established_id": est_act.id.as_str(),
-                    "explanation": eval.explanation,
-                }));
-            }
+        if let Ok(eval) = router.check_contradiction(&proposed_text, &est_act)
+            && eval.contradicts
+        {
+            insert_contradiction_edge_conn(conn, &action.id, &est_act.id, &eval.explanation)?;
+            warnings.push(serde_json::json!({
+                "code": "contradiction_detected",
+                "action_id": action.id.as_str(),
+                "established_id": est_act.id.as_str(),
+                "explanation": eval.explanation,
+            }));
         }
     }
 

@@ -49,10 +49,10 @@ impl KnoxDb {
     /// Opens or creates the SQLite database at the given filesystem path.
     /// Ensures parent directories exist, sets WAL mode and foreign keys, and applies migrations.
     pub fn open(path: &Path) -> KnoxResult<Self> {
-        if let Some(parent) = path.parent() {
-            if !parent.as_os_str().is_empty() {
-                fs::create_dir_all(parent)?;
-            }
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            fs::create_dir_all(parent)?;
         }
 
         let conn = Connection::open(path)?;
@@ -180,8 +180,8 @@ impl KnoxDb {
         Ok(())
     }
 
-    /// Executes a read closure against the raw connection reference.
-    pub fn with_conn<T, F>(&self, f: F) -> KnoxResult<T>
+    /// Executes a read closure against the raw connection reference within `src/storage/`.
+    pub(super) fn with_conn<T, F>(&self, f: F) -> KnoxResult<T>
     where
         F: FnOnce(&Connection) -> KnoxResult<T>,
     {

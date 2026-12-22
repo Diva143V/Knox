@@ -23,7 +23,7 @@
 | 4 | Online Integration & Auth | Phase 6 (G3) | `ADR-0003` | `crates/knox-gateway/` (new workspace crate), `projects.egress` gate |
 | 5 | Knowledge Graph UI | Phase 4 (G2) | Dual-Layer Canvas | `ui/src/components/graph/`, `KnoxGraphCanvas.tsx`, `GraphToolbars.tsx` |
 | 6 | Lean Traversal Token Validation | Phase 0 (G0) | Token Harness | `fixtures/`, `tests/test_bench.rs`, `src/metrics.rs` |
-| 7 | Publish Key (Open Source) | Phase 5 (G3) | Release Trust | `.github/workflows/release.yml`, `src-tauri/tauri.conf.json` |
+| 7 | Publish Key (Open Source) | Phase 5 (G3) `[DEFERRED — LATER]` | Release Trust | `.github/workflows/release.yml`, `src-tauri/tauri.conf.json` |
 | 8 | Specs & Product Standards | Phase 0 (G0) | CI / SemVer | `.github/workflows/ci.yml`, `src/storage/subgraph.rs`, `docs/rfcs/` |
 | 9 | Activity Meter (Saved Tokens) | Phase 3 (G2) | `TokenLedger` | `src/storage/telemetry.rs`, `ui/src/components/layout/`, `StatsView.tsx` |
 | 10 | MCP / Agent-Driven Ingestion | Phase 3 (G2) | Tier 1 + Tier 2 | `src/ingest/rules.rs`, `src/mcp/handlers/record.rs`, `src/mcp/handlers/handoff.rs`, `src/models/router.rs` |
@@ -44,7 +44,7 @@ flowchart LR
     P2["Phase 2 (G1): Graphify JSON Importer & Cypher Trace"]
     P3["Phase 3 (G2): Hybrid Ingestion, OTel Spans & TokenLedger"]
     P4["Phase 4 (G2): Dual-Layer KG UI & Grounded AgentView"]
-    P5["Phase 5 (G3): Signing Keys, Attestations & Release Automation"]
+    P5["Phase 5 (G3) [DEFERRED — LATER]: External Signing Keys & Trust"]
     P6["Phase 6 (G3): crates/knox-gateway (Streamable HTTP + OAuth 2.1)"]
 
     P0 --> P1A
@@ -287,21 +287,34 @@ flowchart LR
 
 ---
 
-### Phase 5 (Gate 3 — Week 7): Open-Source Release Trust Chain & Automated SemVer
-**Items Covered:** `#7`, `#8`
+### Phase 5 (Gate 3 — Week 7) `[DEFERRED — LATER]`: Open-Source Release Trust Chain
+**Items Covered:** `#7`, `#8` (Item 7 external signing/trust accounts deferred; automated SemVer PR workflow tracked separately under Item 8)
 
-- **Files:**
+> [!NOTE]
+> **`[DEFERRED — LATER]` per user request:** External signing, notarization, and registry-trust onboarding are deferred until needed for public distribution.
+>
+> **Already wired today:**
+> - `actions/attest-build-provenance@v2` is already configured in [release.yml](file:///d:/Knox/.github/workflows/release.yml#L129-L138) for both the release archives (`.tar.gz` / `.zip`) and the Windows NSIS installer (`Knox_*_x64-setup.exe`).
+> - Automated Conventional Commit → SemVer release PRs are wired via `.github/workflows/release-plz.yml` and [release-plz.toml](file:///d:/Knox/release-plz.toml) (`command: release-pr`, `publish = false`).
+>
+> **Deferred external accounts / secrets:**
+> 1. `TAURI_SIGNING_PRIVATE_KEY` (+ password) and Tauri updater public key embedding in `src-tauri/tauri.conf.json`
+> 2. **Sigstore Cosign** keyless/keyed artifact signing across all 4 release targets
+> 3. **SignPath.io** Windows Authenticode signing (to remove SmartScreen warnings on `Knox_*_x64-setup.exe`)
+> 4. **Apple Developer ID** certificate & notarization for macOS builds
+> 5. **OIDC Trusted Publishing** for future `crates.io` / `npm` / Homebrew wrapper packages
+
+- **Files (when resumed):**
   - [.github/workflows/release.yml](file:///d:/Knox/.github/workflows/release.yml)
   - [src-tauri/tauri.conf.json](file:///d:/Knox/src-tauri/tauri.conf.json)
-  - `release-plz.toml` (or `cargo-dist` config)
-- **Tasks:**
+  - [release-plz.toml](file:///d:/Knox/release-plz.toml)
+- **Deferred Tasks:**
   1. Generate dedicated Tauri updater keypair; store `TAURI_SIGNING_PRIVATE_KEY` (+ password) in GitHub Actions Secrets and embed only the public key in `src-tauri/tauri.conf.json`.
-  2. Add keyless GitHub Artifact Attestations (`actions/attest-build-provenance`) + Sigstore Cosign signing to all 4 release targets (Linux x64, macOS x64/arm64, Windows x64 NSIS).
+  2. Add Sigstore Cosign signing alongside the already-wired `actions/attest-build-provenance@v2` steps across all 4 release targets (Linux x64, macOS x64/arm64, Windows x64 NSIS).
   3. Submit application to [SignPath.io](https://signpath.io/) for free OSS Windows Authenticode signing to eliminate SmartScreen warnings on `Knox_*_x64-setup.exe`. Document macOS Developer ID notarization trigger criteria.
   4. Configure OIDC Trusted Publishing for any future `crates.io` / `npm` / Homebrew wrapper packages (zero long-lived API tokens).
-  5. Automate Conventional Commit → SemVer PRs so tags, `Cargo.toml`, `package.json`, `ui/package.json`, `tauri.conf.json`, and GitHub Releases can never drift again.
 
-- **Exit Criteria:** `gh attestation verify` passes on all 4 release artifacts; Tauri updater signature verifies cleanly; zero long-lived registry keys stored in GitHub Secrets.
+- **Exit Criteria (when resumed):** `gh attestation verify` passes on all 4 release artifacts; Sigstore Cosign and Tauri updater signatures verify cleanly; Windows/macOS installers are signed; zero long-lived registry keys stored in GitHub Secrets.
 
 ---
 

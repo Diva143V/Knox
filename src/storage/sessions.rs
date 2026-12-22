@@ -56,10 +56,10 @@ fn resolve_project_identifier_conn(
     if let Some(normalized) = normalize_remote_url(clean_path) {
         remote_candidates.push(normalized);
     }
-    if let Some(hint) = remote_hint {
-        if !remote_candidates.iter().any(|r| r == hint) {
-            remote_candidates.push(hint.to_string());
-        }
+    if let Some(hint) = remote_hint
+        && !remote_candidates.iter().any(|r| r == hint)
+    {
+        remote_candidates.push(hint.to_string());
     }
     for remote in remote_candidates {
         let mut stmt =
@@ -90,23 +90,21 @@ fn resolve_project_identifier_conn(
     if path_obj.exists() {
         if path_obj.is_dir() {
             let knox_md = path_obj.join("knox.md");
-            if knox_md.exists() {
-                if let Ok(content) = std::fs::read_to_string(&knox_md) {
-                    for line in content.lines() {
-                        let trimmed = line.trim();
-                        if let Some(rest) = trimmed.strip_prefix("project_id: \"") {
-                            if let Some(id) = rest.strip_suffix('"') {
-                                let by_knox_md: Option<String> = conn
-                                    .query_row(
-                                        "SELECT id FROM projects WHERE id = ?1",
-                                        params![id],
-                                        |r| r.get(0),
-                                    )
-                                    .optional()?;
-                                if by_knox_md.is_some() {
-                                    return Ok(by_knox_md);
-                                }
-                            }
+            if knox_md.exists()
+                && let Ok(content) = std::fs::read_to_string(&knox_md)
+            {
+                for line in content.lines() {
+                    let trimmed = line.trim();
+                    if let Some(rest) = trimmed.strip_prefix("project_id: \"")
+                        && let Some(id) = rest.strip_suffix('"')
+                    {
+                        let by_knox_md: Option<String> = conn
+                            .query_row("SELECT id FROM projects WHERE id = ?1", params![id], |r| {
+                                r.get(0)
+                            })
+                            .optional()?;
+                        if by_knox_md.is_some() {
+                            return Ok(by_knox_md);
                         }
                     }
                 }
@@ -412,10 +410,10 @@ fn get_session_last_activity(
         .ok();
     if let Some(mut stmt) = act_stmt {
         let latest: Option<i64> = stmt.query_row(params![s_id], |r| r.get(0)).unwrap_or(None);
-        if let Some(ms) = latest {
-            if let Some(dt) = DateTime::from_timestamp_millis(ms) {
-                return dt;
-            }
+        if let Some(ms) = latest
+            && let Some(dt) = DateTime::from_timestamp_millis(ms)
+        {
+            return dt;
         }
     }
     default_time

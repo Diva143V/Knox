@@ -13,6 +13,7 @@ use crate::core::profile::ProfilePaths;
 use crate::storage::relate_adapter::{OpenMode, RelateAdapter, RelateConfig};
 use crate::storage::store::KnoxStore;
 
+/// Single-writer loopback TCP daemon managing mutations for a Knox profile.
 pub struct BrokerDaemon {
     paths: ProfilePaths,
     idle_timeout: Duration,
@@ -20,6 +21,7 @@ pub struct BrokerDaemon {
 }
 
 impl BrokerDaemon {
+    /// Opens the profile store in read-write mode and prepares the broker daemon.
     pub fn open(paths: ProfilePaths, idle_timeout: Option<Duration>) -> KnoxResult<Self> {
         paths.ensure_dirs()?;
         let mut config = RelateConfig::new(&paths.store_dir, OpenMode::ReadWrite);
@@ -32,6 +34,7 @@ impl BrokerDaemon {
         })
     }
 
+    /// Binds a local TCP socket, publishes broker state, and serves requests until shutdown or idle timeout.
     pub fn serve(&self) -> KnoxResult<()> {
         let listener = TcpListener::bind("127.0.0.1:0")?;
         let addr = listener.local_addr()?.to_string();
@@ -44,7 +47,9 @@ impl BrokerDaemon {
             started_at: Utc::now().to_rfc3339(),
         };
         let state_json = serde_json::to_string_pretty(&state)?;
-        fs::write(&self.paths.broker_state_path, state_json)?;
+        let tmp_path = self.paths.broker_state_path.with_extension("json.tmp");
+        fs::write(&tmp_path, state_json)?;
+        fs::rename(&tmp_path, &self.paths.broker_state_path)?;
 
         let stop = Arc::new(AtomicBool::new(false));
         let mut last_activity = Instant::now();
@@ -53,7 +58,9 @@ impl BrokerDaemon {
             match listener.accept() {
                 Ok((stream, _)) => {
                     last_activity = Instant::now();
-                    let _ = stream.set_nonblocking(false);
+                    if let Err(err) = stream.set_nonblocking(false) {
+                        tracing::debug!(error = %err, "Failed to switch broker stream to blocking mode");
+                    }
                     if let Err(err) =
                         handle_connection(stream, &self.store, &self.paths.id.0, &stop)
                     {
@@ -67,7 +74,15 @@ impl BrokerDaemon {
                     std::thread::sleep(Duration::from_millis(25));
                 }
                 Err(err) => {
-                    let _ = fs::remove_file(&self.paths.broker_state_path);
+                    if let Err(rm_err) = fs::remove_file(&self.paths.broker_state_path)
+                        && rm_err.kind() != std::io::ErrorKind::NotFound
+                    {
+                        tracing::warn!(
+                            path = %self.paths.broker_state_path.display(),
+                            error = %rm_err,
+                            "Failed to remove broker state file after accept error"
+                        );
+                    }
                     return Err(KnoxError::Io(err));
                 }
             }
@@ -77,10 +92,19 @@ impl BrokerDaemon {
             .map(|m| m.len())
             .unwrap_or(0)
             > 1024 * 1024
+            && let Err(err) = self.store.compact()
         {
-            let _ = self.store.compact();
+            tracing::warn!(error = %err, "Broker WAL compaction on shutdown failed");
         }
-        let _ = fs::remove_file(&self.paths.broker_state_path);
+        if let Err(err) = fs::remove_file(&self.paths.broker_state_path)
+            && err.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::warn!(
+                path = %self.paths.broker_state_path.display(),
+                error = %err,
+                "Failed to remove broker state file on shutdown"
+            );
+        }
         Ok(())
     }
 }
@@ -147,6 +171,12 @@ fn handle_connection(
                 },
             }
         }
+        BrokerRequest::Compact => match store.compact() {
+            Ok(reclaimed_bytes) => BrokerResponse::Compacted { reclaimed_bytes },
+            Err(e) => BrokerResponse::Error {
+                message: e.to_string(),
+            },
+        },
     };
     writeln!(writer, "{}", serde_json::to_string(&resp)?)?;
     writer.flush()?;

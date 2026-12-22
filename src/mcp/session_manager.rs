@@ -66,11 +66,11 @@ impl SessionManager {
     /// Updates the `last_activity` timestamp for the specified session.
     /// Returns `true` if the session was found and updated, `false` otherwise.
     pub fn touch(&self, session_id: &SessionId) -> bool {
-        if let Ok(mut map) = self.sessions.write() {
-            if let Some(state) = map.get_mut(session_id) {
-                state.last_activity = Instant::now();
-                return true;
-            }
+        if let Ok(mut map) = self.sessions.write()
+            && let Some(state) = map.get_mut(session_id)
+        {
+            state.last_activity = Instant::now();
+            return true;
         }
         false
     }

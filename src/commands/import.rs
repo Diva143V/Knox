@@ -12,8 +12,10 @@ use crate::ingest::graphify::{CodeGraphImporter, GraphifyJsonAdapter};
 use crate::ingest::treesitter::TreeSitterAdapter;
 use crate::storage::store::{ImportReceipt, KnoxStore};
 
+/// Install hint shown when the local `graphify` CLI is not found.
 pub const GRAPHIFY_INSTALL_HINT: &str = "Install with `uv tool install graphify` (or `pip install graphify`), or run `knox scan --code` for native Rust tree-sitter indexing.";
 
+/// Discovery status for a locally installed `graphify` CLI binary.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GraphifyStatus {
     pub found: bool,
@@ -21,6 +23,7 @@ pub struct GraphifyStatus {
     pub install_hint: String,
 }
 
+/// Searches `PATH` and standard user bin directories for a local `graphify` executable.
 pub fn detect_local_graphify() -> GraphifyStatus {
     let candidates = graphify_candidate_paths();
     for candidate in candidates {
@@ -73,6 +76,7 @@ fn graphify_candidate_paths() -> Vec<PathBuf> {
     paths
 }
 
+/// Options controlling a debounced `graphify update` run and import.
 pub struct GraphifyRunOpts<'a> {
     pub repo_root: &'a Path,
     pub project: &'a str,
@@ -83,6 +87,7 @@ pub struct GraphifyRunOpts<'a> {
     pub no_cluster: bool,
 }
 
+/// Runs `graphify update` when not debounced and imports the resulting `graph.json` into `store`.
 pub fn run_and_import_graphify(
     store: &dyn KnoxStore,
     opts: GraphifyRunOpts<'_>,
@@ -130,6 +135,7 @@ pub fn run_and_import_graphify(
     import_graphify_file(store, &graph_json, opts.project, opts.previous_keys).map(Some)
 }
 
+/// Imports a `graphify-out/graph.json` file into the code layer of `store`.
 pub fn import_graphify_file(
     store: &dyn KnoxStore,
     graph_json_path: &Path,
@@ -141,6 +147,7 @@ pub fn import_graphify_file(
     store.import_code_graph(delta)
 }
 
+/// Scans `repo_root` with the native Rust tree-sitter adapter and imports the delta into `store`.
 pub fn scan_code_repo(
     store: &dyn KnoxStore,
     repo_root: &Path,
@@ -153,12 +160,14 @@ pub fn scan_code_repo(
     store.import_code_graph(delta)
 }
 
+/// File-backed lock and debounce guard used to throttle post-commit code scans.
 pub struct HookDebounceGuard {
     lock_path: std::path::PathBuf,
     acquired: bool,
 }
 
 impl HookDebounceGuard {
+    /// Attempts to acquire the lock file if at least `debounce` has elapsed since the previous run.
     pub fn try_acquire(lock_path: &Path, debounce: Duration) -> KnoxResult<Option<Self>> {
         if let Some(parent) = lock_path.parent() {
             fs::create_dir_all(parent)?;
@@ -180,13 +189,17 @@ impl HookDebounceGuard {
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Ok(None),
             Err(e) => return Err(KnoxError::Io(e)),
         };
-        let _ = writeln!(file, "{}", std::process::id());
+        if let Err(e) = writeln!(file, "{}", std::process::id()) {
+            tracing::warn!(path = %lock_path.display(), error = %e, "failed to write hook lock pid");
+        }
         let mut stamp = OpenOptions::new()
             .create(true)
             .write(true)
             .truncate(true)
             .open(&stamp_path)?;
-        let _ = writeln!(stamp, "{}", std::process::id());
+        if let Err(e) = writeln!(stamp, "{}", std::process::id()) {
+            tracing::warn!(path = %stamp_path.display(), error = %e, "failed to write hook debounce stamp");
+        }
         Ok(Some(Self {
             lock_path: lock_path.to_path_buf(),
             acquired: true,
@@ -196,8 +209,11 @@ impl HookDebounceGuard {
 
 impl Drop for HookDebounceGuard {
     fn drop(&mut self) {
-        if self.acquired {
-            let _ = fs::remove_file(&self.lock_path);
+        if self.acquired
+            && let Err(e) = fs::remove_file(&self.lock_path)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::debug!(path = %self.lock_path.display(), error = %e, "failed to remove hook lock file");
         }
     }
 }

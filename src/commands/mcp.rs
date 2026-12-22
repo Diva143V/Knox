@@ -527,10 +527,10 @@ pub fn cmd_inject_mcp_config(
 
     if path.exists() {
         let backup_path = path.with_extension("bak");
-        if !backup_path.exists() {
-            if let Err(e) = fs::copy(&path, &backup_path) {
-                tracing::warn!(error = %e, "failed to back up MCP config before inject");
-            }
+        if !backup_path.exists()
+            && let Err(e) = fs::copy(&path, &backup_path)
+        {
+            tracing::warn!(error = %e, "failed to back up MCP config before inject");
         }
     }
 
@@ -604,10 +604,10 @@ pub fn cmd_remove_mcp_config(file_path: &str) -> KnoxResult<bool> {
     }
 
     let backup_path = path.with_extension("bak");
-    if !backup_path.exists() {
-        if let Err(e) = fs::copy(&path, &backup_path) {
-            tracing::warn!(error = %e, "failed to back up MCP config before remove");
-        }
+    if !backup_path.exists()
+        && let Err(e) = fs::copy(&path, &backup_path)
+    {
+        tracing::warn!(error = %e, "failed to back up MCP config before remove");
     }
 
     let content = fs::read_to_string(&path)?;

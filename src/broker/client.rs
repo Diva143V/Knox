@@ -1,18 +1,27 @@
-use std::fs;
+use std::fs::{self, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
-use std::net::TcpStream;
+use std::net::{SocketAddr, TcpStream};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
-use crate::broker::{BrokerRequest, BrokerResponse, BrokerState};
+use crate::broker::{BrokerRequest, BrokerResponse, BrokerState, DEFAULT_SPAWN_TIMEOUT};
 use crate::core::error::{KnoxError, KnoxResult};
 use crate::core::ids::SessionId;
 use crate::core::profile::ProfilePaths;
 use crate::storage::store::{CodeDelta, HandoffDigest, ImportReceipt, WriteBatch, WriteReceipt};
 
+const CONNECT_TIMEOUT: Duration = Duration::from_millis(250);
+const IO_TIMEOUT: Duration = Duration::from_secs(30);
+const SPAWN_POLL_INTERVAL: Duration = Duration::from_millis(50);
+
+/// Client for sending serialized [`BrokerRequest`] messages to a running broker daemon.
 pub struct BrokerClient {
     addr: String,
 }
 
 impl BrokerClient {
+    /// Connects to the broker described by `paths.broker_state_path`.
     pub fn connect(paths: &ProfilePaths) -> KnoxResult<Self> {
         let raw = fs::read_to_string(&paths.broker_state_path).map_err(|_| {
             KnoxError::DatabaseBusy(format!(
@@ -24,12 +33,70 @@ impl BrokerClient {
         Ok(Self { addr: state.addr })
     }
 
+    /// Connects to a running broker, removing stale state and spawning one on demand if needed.
+    ///
+    /// Resolves the broker executable from `KNOX_BIN`, then `spawn_bin`, then
+    /// `std::env::current_exe()`. Uses a `spawn.lock` file so concurrent callers
+    /// do not spawn duplicate broker daemons.
+    pub fn connect_or_spawn(paths: &ProfilePaths, spawn_bin: Option<&Path>) -> KnoxResult<Self> {
+        if let Ok(client) = Self::connect(paths) {
+            if client.ping().is_ok() {
+                return Ok(client);
+            }
+            if let Err(err) = fs::remove_file(&paths.broker_state_path)
+                && err.kind() != std::io::ErrorKind::NotFound
+            {
+                tracing::debug!(
+                    path = %paths.broker_state_path.display(),
+                    error = %err,
+                    "Failed to remove stale broker state file"
+                );
+            }
+        }
+
+        paths.ensure_dirs()?;
+        let lock_path = paths.root_dir.join("spawn.lock");
+        let _spawn_guard = try_acquire_spawn_lock(&lock_path);
+
+        if _spawn_guard.is_some() {
+            let exe = resolve_broker_bin(spawn_bin)?;
+            spawn_detached_broker(&exe, paths.id.as_str())?;
+        }
+
+        let deadline = Instant::now() + DEFAULT_SPAWN_TIMEOUT;
+        while Instant::now() < deadline {
+            if let Ok(client) = Self::connect(paths)
+                && client.ping().is_ok()
+            {
+                return Ok(client);
+            }
+            std::thread::sleep(SPAWN_POLL_INTERVAL);
+        }
+
+        Err(KnoxError::DatabaseBusy(format!(
+            "Timed out waiting for Knox broker daemon for profile '{}'",
+            paths.id.as_str()
+        )))
+    }
+
+    /// Creates a client targeting an explicit TCP socket address.
     pub fn from_addr(addr: impl Into<String>) -> Self {
         Self { addr: addr.into() }
     }
 
+    /// Sends a single request line and decodes the daemon's response line.
     pub fn send(&self, request: &BrokerRequest) -> KnoxResult<BrokerResponse> {
-        let mut stream = TcpStream::connect(&self.addr)?;
+        let mut stream = if let Ok(sock) = self.addr.parse::<SocketAddr>() {
+            TcpStream::connect_timeout(&sock, CONNECT_TIMEOUT)?
+        } else {
+            TcpStream::connect(&self.addr)?
+        };
+        if let Err(err) = stream.set_read_timeout(Some(IO_TIMEOUT)) {
+            tracing::debug!(error = %err, "Failed to set broker stream read timeout");
+        }
+        if let Err(err) = stream.set_write_timeout(Some(IO_TIMEOUT)) {
+            tracing::debug!(error = %err, "Failed to set broker stream write timeout");
+        }
         let payload = serde_json::to_string(request)?;
         writeln!(stream, "{payload}")?;
         stream.flush()?;
@@ -40,18 +107,22 @@ impl BrokerClient {
         Ok(resp)
     }
 
+    /// Sends a liveness ping to the broker daemon.
     pub fn ping(&self) -> KnoxResult<BrokerResponse> {
         self.send(&BrokerRequest::Ping)
     }
 
+    /// Requests live storage status metrics from the broker daemon.
     pub fn status(&self) -> KnoxResult<BrokerResponse> {
         self.send(&BrokerRequest::Status)
     }
 
+    /// Requests graceful shutdown of the broker daemon.
     pub fn shutdown(&self) -> KnoxResult<BrokerResponse> {
         self.send(&BrokerRequest::Shutdown)
     }
 
+    /// Submits a [`WriteBatch`] to the broker daemon for atomic persistence.
     pub fn record_batch(&self, batch: WriteBatch) -> KnoxResult<WriteReceipt> {
         match self.send(&BrokerRequest::RecordBatch { batch })? {
             BrokerResponse::WriteReceipt { receipt } => Ok(receipt),
@@ -62,6 +133,7 @@ impl BrokerClient {
         }
     }
 
+    /// Submits a [`CodeDelta`] to the broker daemon for code-graph ingestion.
     pub fn import_code_graph(&self, delta: CodeDelta) -> KnoxResult<ImportReceipt> {
         match self.send(&BrokerRequest::ImportCodeGraph { delta })? {
             BrokerResponse::ImportReceipt { receipt } => Ok(receipt),
@@ -72,6 +144,7 @@ impl BrokerClient {
         }
     }
 
+    /// Asks the broker daemon to close `session_id` and return a handoff digest.
     pub fn close_session(&self, session_id: SessionId, budget: usize) -> KnoxResult<HandoffDigest> {
         match self.send(&BrokerRequest::CloseSession { session_id, budget })? {
             BrokerResponse::HandoffDigest { digest } => Ok(digest),
@@ -81,6 +154,93 @@ impl BrokerClient {
             ))),
         }
     }
+
+    /// Requests a Parquet snapshot checkpoint and WAL compaction on the broker daemon.
+    pub fn compact(&self) -> KnoxResult<u64> {
+        match self.send(&BrokerRequest::Compact)? {
+            BrokerResponse::Compacted { reclaimed_bytes } => Ok(reclaimed_bytes),
+            BrokerResponse::Error { message } => Err(KnoxError::Database(message)),
+            other => Err(KnoxError::Database(format!(
+                "Unexpected broker reply: {other:?}"
+            ))),
+        }
+    }
+}
+
+struct SpawnLockGuard {
+    path: PathBuf,
+}
+
+impl Drop for SpawnLockGuard {
+    fn drop(&mut self) {
+        if let Err(err) = fs::remove_file(&self.path)
+            && err.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::debug!(
+                path = %self.path.display(),
+                error = %err,
+                "Failed to remove broker spawn lock"
+            );
+        }
+    }
+}
+
+fn try_acquire_spawn_lock(lock_path: &Path) -> Option<SpawnLockGuard> {
+    if let Ok(meta) = fs::metadata(lock_path)
+        && let Ok(modified) = meta.modified()
+        && modified.elapsed().unwrap_or_default() > DEFAULT_SPAWN_TIMEOUT * 2
+        && let Err(err) = fs::remove_file(lock_path)
+        && err.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::debug!(
+            path = %lock_path.display(),
+            error = %err,
+            "Failed to clear stale broker spawn lock"
+        );
+    }
+    match OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(lock_path)
+    {
+        Ok(_) => Some(SpawnLockGuard {
+            path: lock_path.to_path_buf(),
+        }),
+        Err(_) => None,
+    }
+}
+
+fn resolve_broker_bin(spawn_bin: Option<&Path>) -> KnoxResult<PathBuf> {
+    if let Ok(env_bin) = std::env::var("KNOX_BIN")
+        && !env_bin.trim().is_empty()
+    {
+        return Ok(PathBuf::from(env_bin.trim()));
+    }
+    if let Some(bin) = spawn_bin {
+        return Ok(bin.to_path_buf());
+    }
+    Ok(std::env::current_exe()?)
+}
+
+fn spawn_detached_broker(exe: &Path, profile_id: &str) -> KnoxResult<()> {
+    let mut cmd = Command::new(exe);
+    cmd.args(["broker", "start", "--profile", profile_id])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd.spawn().map_err(|err| {
+        KnoxError::Io(std::io::Error::other(format!(
+            "Failed to spawn Knox broker '{}': {err}",
+            exe.display()
+        )))
+    })?;
+    Ok(())
 }
 
 #[cfg(test)]

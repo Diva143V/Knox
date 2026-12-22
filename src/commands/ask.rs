@@ -102,26 +102,24 @@ pub fn execute_ask(
     let router = ModelRouter::for_project(config, Some(db), project_id.as_deref());
     router.check_egress()?;
 
-    if router.is_enabled() {
-        if let Ok(q_vec) = router.embed(&sanitized_question) {
-            if let Ok(similar) = crate::storage::embeddings::find_similar_actions(
-                db,
-                project_id.as_deref(),
-                &q_vec,
-                10,
-                0.4,
-            ) {
-                let sim_ids: Vec<ActionId> = similar.into_iter().map(|(id, _)| id).collect();
-                if let Ok(extra_actions) = crate::storage::queries::get_actions_by_ids(db, &sim_ids)
+    if router.is_enabled()
+        && let Ok(q_vec) = router.embed(&sanitized_question)
+        && let Ok(similar) = crate::storage::embeddings::find_similar_actions(
+            db,
+            project_id.as_deref(),
+            &q_vec,
+            10,
+            0.4,
+        )
+    {
+        let sim_ids: Vec<ActionId> = similar.into_iter().map(|(id, _)| id).collect();
+        if let Ok(extra_actions) = crate::storage::queries::get_actions_by_ids(db, &sim_ids) {
+            for act in extra_actions {
+                if (project_id.is_none()
+                    || act.project_id.as_ref().map(|p| p.as_str()) == project_id.as_deref())
+                    && !candidates.iter().any(|c| c.id == act.id)
                 {
-                    for act in extra_actions {
-                        if (project_id.is_none()
-                            || act.project_id.as_ref().map(|p| p.as_str()) == project_id.as_deref())
-                            && !candidates.iter().any(|c| c.id == act.id)
-                        {
-                            candidates.push(act);
-                        }
-                    }
+                    candidates.push(act);
                 }
             }
         }
@@ -215,14 +213,14 @@ pub fn format_ask_response(val: &AskResultDto) -> String {
     if !val.citations.is_empty() {
         out.push_str("\nCitations:\n");
         for cit in &val.citations {
-            if let Some(ref file) = cit.file {
-                if !file.is_empty() {
-                    out.push_str(&format!(
-                        "  * [{}] {} ({})\n",
-                        cit.action_id, cit.summary, file
-                    ));
-                    continue;
-                }
+            if let Some(ref file) = cit.file
+                && !file.is_empty()
+            {
+                out.push_str(&format!(
+                    "  * [{}] {} ({})\n",
+                    cit.action_id, cit.summary, file
+                ));
+                continue;
             }
             out.push_str(&format!("  * [{}] {}\n", cit.action_id, cit.summary));
         }

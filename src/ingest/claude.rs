@@ -45,15 +45,15 @@ impl TranscriptMapper for ClaudeMapper {
                 continue;
             }
             if let Ok(Value::Object(map)) = serde_json::from_str::<Value>(trimmed) {
-                if let Some(model) = map.get("model").and_then(|m| m.as_str()) {
-                    if model.contains("claude") {
-                        return true;
-                    }
+                if let Some(model) = map.get("model").and_then(|m| m.as_str())
+                    && model.contains("claude")
+                {
+                    return true;
                 }
-                if let Some(tool) = map.get("tool").and_then(|t| t.as_str()) {
-                    if tool.eq_ignore_ascii_case("claude") {
-                        return true;
-                    }
+                if let Some(tool) = map.get("tool").and_then(|t| t.as_str())
+                    && tool.eq_ignore_ascii_case("claude")
+                {
+                    return true;
                 }
             }
         }
@@ -84,20 +84,19 @@ impl TranscriptMapper for ClaudeMapper {
         }
 
         // 2. Try JSON Object with chat_messages or messages array
-        if let Ok(Value::Object(root)) = serde_json::from_str::<Value>(text.trim()) {
-            if let Some(Value::Array(messages)) =
+        if let Ok(Value::Object(root)) = serde_json::from_str::<Value>(text.trim())
+            && let Some(Value::Array(messages)) =
                 root.get("chat_messages").or_else(|| root.get("messages"))
-            {
-                for item in messages {
-                    let steps = extract_steps_from_claude_value(item);
-                    for step in steps {
-                        all_actions.extend(grouper.process_step(&step));
-                    }
+        {
+            for item in messages {
+                let steps = extract_steps_from_claude_value(item);
+                for step in steps {
+                    all_actions.extend(grouper.process_step(&step));
                 }
-                all_actions.extend(grouper.finish());
-                if !all_actions.is_empty() {
-                    return Ok(all_actions);
-                }
+            }
+            all_actions.extend(grouper.finish());
+            if !all_actions.is_empty() {
+                return Ok(all_actions);
             }
         }
 

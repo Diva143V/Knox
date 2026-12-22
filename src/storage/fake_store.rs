@@ -4,10 +4,9 @@ use std::sync::{Arc, Mutex};
 use chrono::{DateTime, Utc};
 use serde_json::json;
 
-use crate::commands::trace::TraceResult;
 use crate::core::error::{KnoxError, KnoxResult};
 use crate::core::ids::{ActionId, SessionId};
-use crate::core::types::KnoxAction;
+use crate::core::types::{KnoxAction, TraceResult};
 use crate::storage::db::StorageStats;
 use crate::storage::guards::{is_noise_action, validate_action_write, validate_bitemporal_close};
 use crate::storage::store::{

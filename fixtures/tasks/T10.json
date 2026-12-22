@@ -1,0 +1,45 @@
+{
+  "id": "T10",
+  "category": "short_single_file_edit",
+  "title": "Control arm: tweak doc comment on estimate_tokens in budget.rs",
+  "prompt": "Update the doc comment on estimate_tokens in src/core/budget.rs to clarify UTF-8 char rounding behavior without changing runtime logic.",
+  "files": [
+    "src/core/budget.rs"
+  ],
+  "symbols": [
+    "estimate_tokens",
+    "DEFAULT_TRACE_BUDGET"
+  ],
+  "target_query": "budget",
+  "writes_in_band": true,
+  "seed_decisions": [
+    {
+      "id": "t10-d1",
+      "action_type": "decide",
+      "actor": "agent",
+      "summary": "Use chars().count().div_ceil(4) as conservative UTF-8 token estimate",
+      "rationale": "Avoids pulling a heavyweight tokenizer crate into the core binary for budget gating.",
+      "files": [
+        "src/core/budget.rs"
+      ],
+      "symbols": [
+        "estimate_tokens"
+      ]
+    },
+    {
+      "id": "t10-d2",
+      "action_type": "guardrail",
+      "actor": "reviewer",
+      "summary": "Keep budget.rs dependency-free and unit-tested",
+      "rationale": "Shared primitive imported by CLI, MCP, and kernel layers.",
+      "files": [
+        "src/core/budget.rs"
+      ],
+      "symbols": [
+        "DEFAULT_TRACE_BUDGET"
+      ],
+      "relation_type": "verifies",
+      "related_to": "t10-d1"
+    }
+  ]
+}

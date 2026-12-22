@@ -67,10 +67,10 @@ pub fn rank_actions_hybrid(
     let action_ids: Vec<_> = actions.iter().map(|a| a.id.clone()).collect();
     let mut embeddings: HashMap<crate::core::ids::ActionId, Vec<f32>> = HashMap::new();
 
-    if let Some(db) = db {
-        if let Ok(batch) = get_embeddings_batch(db, &action_ids) {
-            embeddings = batch;
-        }
+    if let Some(db) = db
+        && let Ok(batch) = get_embeddings_batch(db, &action_ids)
+    {
+        embeddings = batch;
     }
 
     // Embed missing actions on the fly via batching and cache if db is available
@@ -90,20 +90,20 @@ pub fn rank_actions_hybrid(
         }
     }
 
-    if let Some(db) = db {
-        if !missing_embeddings.is_empty() {
-            let _ = db.with_tx(|conn| {
-                for (id, vec) in &missing_embeddings {
-                    crate::storage::embeddings::insert_embedding_conn(
-                        conn,
-                        id,
-                        vec,
-                        &router.profile.embedding_model,
-                    )?;
-                }
-                Ok(())
-            });
-        }
+    if let Some(db) = db
+        && !missing_embeddings.is_empty()
+    {
+        let _ = db.with_tx(|conn| {
+            for (id, vec) in &missing_embeddings {
+                crate::storage::embeddings::insert_embedding_conn(
+                    conn,
+                    id,
+                    vec,
+                    &router.profile.embedding_model,
+                )?;
+            }
+            Ok(())
+        });
     }
 
     let ranking_actions = actions.clone();

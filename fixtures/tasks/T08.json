@@ -1,0 +1,65 @@
+{
+  "id": "T08",
+  "category": "adr_guardrail",
+  "title": "Verify ADR-0001 single-writer headless broker compliance",
+  "prompt": "Audit broker daemon startup, IPC client routing, protocol states, CLI commands, and ADR-0001 to verify no secondary process acquires a RelateDB write lock.",
+  "files": [
+    "src/broker/daemon.rs",
+    "src/broker/client.rs",
+    "src/broker/protocol.rs",
+    "src/commands/broker.rs",
+    "docs/adr/0001-relate-parquet-and-headless-broker.md"
+  ],
+  "symbols": [
+    "BrokerDaemon",
+    "BrokerClient",
+    "BrokerRequest",
+    "BrokerResponse",
+    "DEFAULT_IDLE_TIMEOUT",
+    "run_broker_start",
+    "run_broker_status",
+    "run_broker_stop"
+  ],
+  "target_query": "BrokerDaemon",
+  "writes_in_band": false,
+  "seed_decisions": [
+    {
+      "id": "t08-d1",
+      "action_type": "guardrail",
+      "actor": "architect",
+      "summary": "Only BrokerDaemon may hold the RelateDB write lock; clients use OpenMode::Follow for reads",
+      "rationale": "ADR-0001 eliminates Error::Locked collisions across CLI, MCP STDIO, git hook, and Tauri desktop.",
+      "files": [
+        "src/broker/daemon.rs",
+        "src/broker/client.rs",
+        "docs/adr/0001-relate-parquet-and-headless-broker.md"
+      ],
+      "symbols": [
+        "BrokerDaemon",
+        "BrokerClient"
+      ],
+      "rejected_alternatives": [
+        "Require Tauri desktop app to hold the write lock",
+        "Use single-file .rl bundles that block concurrent readers"
+      ]
+    },
+    {
+      "id": "t08-d2",
+      "action_type": "decide",
+      "actor": "architect",
+      "summary": "Auto-exit idle BrokerDaemon after DEFAULT_IDLE_TIMEOUT (5 minutes)",
+      "rationale": "Prevents lingering background daemons on headless developer machines while keeping burst writes fast.",
+      "files": [
+        "src/broker/protocol.rs",
+        "src/commands/broker.rs"
+      ],
+      "symbols": [
+        "DEFAULT_IDLE_TIMEOUT",
+        "BrokerState",
+        "run_broker_stop"
+      ],
+      "relation_type": "implements",
+      "related_to": "t08-d1"
+    }
+  ]
+}

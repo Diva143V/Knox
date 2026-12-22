@@ -9,10 +9,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-pub use auth::{AuthVerifier, JwtClaimsVerifier, Principal, Scope, TokenVerifier};
+pub use auth::{
+    AuthVerifier, CompositeVerifier, JwtClaimsVerifier, Principal, Scope, TokenVerifier, sign_hs256,
+};
 use knox::core::types::KnoxAction;
 use knox::kernel::KnoxKernel;
 use knox::storage::store::{ContextScope, GuardrailCheck, TraceAnchor, TraceOpts, WriteBatch};
+use ring::digest;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 pub use sync::{
@@ -20,7 +23,9 @@ pub use sync::{
     SyncStore,
 };
 
+/// MCP Streamable HTTP protocol specification version advertised by the gateway.
 pub const MCP_SPEC_VERSION: &str = "2026-07-28";
+/// Canonical list of Knox MCP tools exposed by the gateway.
 pub const TOOL_NAMES: &[&str] = &[
     "knox_begin",
     "knox_context",
@@ -32,50 +37,122 @@ pub const TOOL_NAMES: &[&str] = &[
     "knox_update",
 ];
 
+/// Runtime configuration controlling CORS origins, OAuth discovery, and outbound sync egress.
 #[derive(Clone, Debug)]
 pub struct GatewayConfig {
+    /// Explicit browser `Origin` allow-list; `"*"` permits any origin.
     pub allowed_origins: HashSet<String>,
+    /// Whether outbound `/sync/decisions` endpoints are enabled.
     pub egress_enabled: bool,
+    /// Optional public base URL advertised in RFC 9728 metadata and `WWW-Authenticate` challenges.
+    pub public_url: Option<String>,
+    /// Optional OAuth 2.1 authorization server URL advertised in RFC 9728 metadata.
+    pub authorization_server: Option<String>,
 }
 
 impl GatewayConfig {
+    /// Creates a new configuration with an empty origin allow-list.
     pub fn new(egress_enabled: bool) -> Self {
         Self {
             allowed_origins: HashSet::new(),
             egress_enabled,
+            public_url: None,
+            authorization_server: None,
         }
     }
 
+    /// Adds an allowed browser `Origin` value (or `"*"` to allow all origins).
     pub fn allow_origin(mut self, origin: impl Into<String>) -> Self {
         self.allowed_origins.insert(origin.into());
         self
     }
 
+    /// Sets the public base URL used to construct RFC 9728 resource metadata URLs.
+    ///
+    /// Empty or whitespace-only values are normalized to `None`.
+    pub fn with_public_url(mut self, url: impl Into<String>) -> Self {
+        let trimmed = url.into().trim().trim_end_matches('/').to_string();
+        self.public_url = if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed)
+        };
+        self
+    }
+
+    /// Sets the OAuth 2.1 authorization server URL advertised in RFC 9728 metadata.
+    ///
+    /// Empty or whitespace-only values are normalized to `None`.
+    pub fn with_authorization_server(mut self, url: impl Into<String>) -> Self {
+        let trimmed = url.into().trim().trim_end_matches('/').to_string();
+        self.authorization_server = if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed)
+        };
+        self
+    }
+
+    /// Returns the RFC 9728 protected-resource metadata URL advertised in `401` challenges.
+    pub fn resource_metadata_url(&self) -> String {
+        match self.public_url.as_deref() {
+            Some(base) => {
+                let normalized = base.trim_end_matches('/');
+                if normalized.is_empty() {
+                    "/.well-known/oauth-protected-resource".to_string()
+                } else {
+                    format!("{normalized}/.well-known/oauth-protected-resource")
+                }
+            }
+            None => "/.well-known/oauth-protected-resource".to_string(),
+        }
+    }
+
+    /// Returns whether the request `Origin` header is permitted.
+    ///
+    /// Absent `Origin` headers are allowed for non-browser CLI/MCP clients.
+    /// Present `Origin` headers are allowed only if `allowed_origins` explicitly
+    /// contains that origin or `"*"`.
     pub fn is_origin_allowed(&self, origin: Option<&str>) -> bool {
         match origin {
             None => true,
-            Some(o) => self.allowed_origins.is_empty() || self.allowed_origins.contains(o),
+            Some(o) => self.allowed_origins.contains("*") || self.allowed_origins.contains(o),
         }
     }
 }
 
+/// Parsed HTTP request passed into [`KnoxGateway::handle`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HttpRequest {
+    /// HTTP method verb (for example, `"POST"` or `"GET"`).
     pub method: String,
+    /// Request target path including optional query string.
     pub path: String,
+    /// Raw `Authorization` header value, if provided.
     pub authorization: Option<String>,
+    /// Raw `Origin` header value, if provided.
     pub origin: Option<String>,
+    /// Whether the client requested `text/event-stream` via `Accept`.
     pub accept_sse: bool,
+    /// Request body decoded as UTF-8.
     pub body: String,
 }
 
+/// Serialized HTTP response returned by [`KnoxGateway::handle`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HttpResponse {
+    /// HTTP status code.
     pub status: u16,
+    /// Response `Content-Type` header value.
     pub content_type: String,
+    /// Optional `WWW-Authenticate` header value (for example, RFC 9728 `401` challenge).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub www_authenticate: Option<String>,
+    /// Response body text.
     pub body: String,
 }
 
+/// Remote Streamable HTTP MCP and delta-sync gateway backed by Knox.
 pub struct KnoxGateway {
     config: GatewayConfig,
     auth: Arc<dyn TokenVerifier>,
@@ -84,6 +161,7 @@ pub struct KnoxGateway {
 }
 
 impl KnoxGateway {
+    /// Creates a gateway using a static [`AuthVerifier`].
     pub fn new(config: GatewayConfig, auth: AuthVerifier) -> Self {
         Self {
             config,
@@ -93,6 +171,7 @@ impl KnoxGateway {
         }
     }
 
+    /// Creates a gateway using any [`TokenVerifier`] implementation.
     pub fn with_verifier(config: GatewayConfig, auth: Arc<dyn TokenVerifier>) -> Self {
         Self {
             config,
@@ -102,36 +181,33 @@ impl KnoxGateway {
         }
     }
 
+    /// Attaches a [`KnoxKernel`] to serve live MCP tool calls.
     pub fn with_kernel(mut self, kernel: Arc<KnoxKernel>) -> Self {
         self.kernel = Some(kernel);
         self
     }
 
+    /// Attaches a custom [`SyncStore`] implementation for `/sync/decisions`.
     pub fn with_sync_store(mut self, sync_store: Arc<dyn SyncStore>) -> Self {
         self.sync_store = sync_store;
         self
     }
 
+    /// Returns the number of canonical Knox MCP tools exposed by this gateway.
     pub fn tool_count(&self) -> usize {
         TOOL_NAMES.len()
     }
 
+    /// Routes and handles a single [`HttpRequest`].
     pub fn handle(&self, req: &HttpRequest) -> HttpResponse {
         if !self.config.is_origin_allowed(req.origin.as_deref()) {
             return HttpResponse {
                 status: 403,
                 content_type: "application/json".to_string(),
+                www_authenticate: None,
                 body: json!({ "error": "origin_rejected" }).to_string(),
             };
         }
-
-        let Some(principal) = self.auth.verify(req.authorization.as_deref()) else {
-            return HttpResponse {
-                status: 401,
-                content_type: "application/json".to_string(),
-                body: json!({ "error": "unauthorized" }).to_string(),
-            };
-        };
 
         let (route, query) = req
             .path
@@ -139,12 +215,29 @@ impl KnoxGateway {
             .map(|(p, q)| (p, Some(q)))
             .unwrap_or((req.path.as_str(), None));
 
+        if req.method == "GET" && route == "/.well-known/oauth-protected-resource" {
+            return self.oauth_protected_resource_metadata();
+        }
+
+        let Some(principal) = self.auth.verify(req.authorization.as_deref()) else {
+            let resource_meta_url = self.config.resource_metadata_url();
+            return HttpResponse {
+                status: 401,
+                content_type: "application/json".to_string(),
+                www_authenticate: Some(format!(
+                    r#"Bearer resource_metadata="{resource_meta_url}""#
+                )),
+                body: json!({ "error": "unauthorized" }).to_string(),
+            };
+        };
+
         match (req.method.as_str(), route) {
             ("POST", "/mcp") => {
                 if !principal.scopes.contains(&Scope::Read) {
                     return HttpResponse {
                         status: 403,
                         content_type: "application/json".to_string(),
+                        www_authenticate: None,
                         body: json!({ "error": "insufficient_scope" }).to_string(),
                     };
                 }
@@ -153,12 +246,14 @@ impl KnoxGateway {
                     HttpResponse {
                         status: 200,
                         content_type: "text/event-stream".to_string(),
+                        www_authenticate: None,
                         body: format!("event: message\ndata: {payload}\n\n"),
                     }
                 } else {
                     HttpResponse {
                         status: 200,
                         content_type: "application/json".to_string(),
+                        www_authenticate: None,
                         body: payload,
                     }
                 }
@@ -168,6 +263,7 @@ impl KnoxGateway {
                     return HttpResponse {
                         status: 403,
                         content_type: "application/json".to_string(),
+                        www_authenticate: None,
                         body: json!({
                             "error": "egress_disabled",
                             "message": "Outbound delta sync blocked because projects.egress = 0"
@@ -179,6 +275,7 @@ impl KnoxGateway {
                     return HttpResponse {
                         status: 403,
                         content_type: "application/json".to_string(),
+                        www_authenticate: None,
                         body: json!({ "error": "write_scope_required" }).to_string(),
                     };
                 }
@@ -187,11 +284,13 @@ impl KnoxGateway {
                     Ok(receipt) => HttpResponse {
                         status: 200,
                         content_type: "application/json".to_string(),
+                        www_authenticate: None,
                         body: serde_json::to_string(&receipt).unwrap_or_else(|_| "{}".to_string()),
                     },
                     Err(e) => HttpResponse {
                         status: 500,
                         content_type: "application/json".to_string(),
+                        www_authenticate: None,
                         body: json!({ "error": e.to_string() }).to_string(),
                     },
                 }
@@ -201,6 +300,7 @@ impl KnoxGateway {
                     return HttpResponse {
                         status: 403,
                         content_type: "application/json".to_string(),
+                        www_authenticate: None,
                         body: json!({
                             "error": "egress_disabled",
                             "message": "Outbound delta sync blocked because projects.egress = 0"
@@ -212,6 +312,7 @@ impl KnoxGateway {
                     return HttpResponse {
                         status: 403,
                         content_type: "application/json".to_string(),
+                        www_authenticate: None,
                         body: json!({ "error": "insufficient_scope" }).to_string(),
                     };
                 }
@@ -220,11 +321,13 @@ impl KnoxGateway {
                     Ok(resp) => HttpResponse {
                         status: 200,
                         content_type: "application/json".to_string(),
+                        www_authenticate: None,
                         body: serde_json::to_string(&resp).unwrap_or_else(|_| "{}".to_string()),
                     },
                     Err(e) => HttpResponse {
                         status: 500,
                         content_type: "application/json".to_string(),
+                        www_authenticate: None,
                         body: json!({ "error": e.to_string() }).to_string(),
                     },
                 }
@@ -232,8 +335,38 @@ impl KnoxGateway {
             _ => HttpResponse {
                 status: 404,
                 content_type: "application/json".to_string(),
+                www_authenticate: None,
                 body: json!({ "error": "not_found" }).to_string(),
             },
+        }
+    }
+
+    fn oauth_protected_resource_metadata(&self) -> HttpResponse {
+        let resource = self
+            .config
+            .public_url
+            .as_deref()
+            .map(|u| u.trim_end_matches('/').to_string())
+            .filter(|u| !u.is_empty())
+            .unwrap_or_else(|| "/".to_string());
+        let authorization_servers: Vec<&str> = self
+            .config
+            .authorization_server
+            .as_deref()
+            .filter(|u| !u.is_empty())
+            .map(|u| vec![u])
+            .unwrap_or_default();
+        HttpResponse {
+            status: 200,
+            content_type: "application/json".to_string(),
+            www_authenticate: None,
+            body: json!({
+                "resource": resource,
+                "authorization_servers": authorization_servers,
+                "scopes_supported": ["knox:read", "knox:write"],
+                "bearer_methods_supported": ["header"],
+            })
+            .to_string(),
         }
     }
 
@@ -413,6 +546,7 @@ impl KnoxGateway {
     }
 }
 
+/// Handle to a running background HTTP gateway listener.
 pub struct RunningGateway {
     addr: SocketAddr,
     stop: Arc<AtomicBool>,
@@ -420,26 +554,35 @@ pub struct RunningGateway {
 }
 
 impl RunningGateway {
+    /// Returns the bound local socket address.
     pub fn addr(&self) -> SocketAddr {
         self.addr
     }
 
+    /// Signals the listener to stop and waits for its background thread to exit.
     pub fn stop(mut self) {
+        self.shutdown();
+    }
+
+    fn shutdown(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
-        let _ = TcpStream::connect(self.addr);
         if let Some(h) = self.handle.take() {
-            let _ = h.join();
+            if let Err(err) = TcpStream::connect(self.addr) {
+                eprintln!(
+                    "knox-gateway shutdown wakeup failed for {}: {err}",
+                    self.addr
+                );
+            }
+            if h.join().is_err() {
+                eprintln!("knox-gateway listener thread panicked during shutdown");
+            }
         }
     }
 }
 
 impl Drop for RunningGateway {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::SeqCst);
-        let _ = TcpStream::connect(self.addr);
-        if let Some(h) = self.handle.take() {
-            let _ = h.join();
-        }
+        self.shutdown();
     }
 }
 
@@ -455,6 +598,17 @@ fn parse_cursor_param(query: Option<&str>) -> usize {
         }
     }
     0
+}
+
+fn sha256_hex(input: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let hash = digest::digest(&digest::SHA256, input);
+    let mut out = String::with_capacity(hash.as_ref().len() * 2);
+    for &b in hash.as_ref() {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0x0f) as usize] as char);
+    }
+    out
 }
 
 fn parse_sync_items(body: &str, principal: &Principal) -> Vec<SyncDecision> {
@@ -480,8 +634,30 @@ fn parse_sync_items(body: &str, principal: &Principal) -> Vec<SyncDecision> {
             let id = item
                 .get("id")
                 .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
                 .map(ToString::to_string)
-                .unwrap_or_else(|| format!("{}-{}", principal.org, summary.len()));
+                .unwrap_or_else(|| {
+                    let author = item
+                        .get("author")
+                        .or_else(|| item.get("actor"))
+                        .and_then(Value::as_str)
+                        .unwrap_or(&principal.subject);
+                    let timestamp = match item.get("timestamp") {
+                        Some(Value::String(s)) => s.clone(),
+                        Some(Value::Null) | None => String::new(),
+                        Some(other) => other.to_string(),
+                    };
+                    let decision_key = item
+                        .get("decision_key")
+                        .and_then(Value::as_str)
+                        .unwrap_or("");
+                    let canonical = format!(
+                        "{}|{}|{}|{}|{}",
+                        principal.org, author, summary, timestamp, decision_key
+                    );
+                    sha256_hex(canonical.as_bytes())
+                });
             Some(SyncDecision {
                 id,
                 org: principal.org.clone(),
@@ -493,6 +669,7 @@ fn parse_sync_items(body: &str, principal: &Principal) -> Vec<SyncDecision> {
         .collect()
 }
 
+/// Binds a TCP listener on `addr` and serves `gateway` on a background thread.
 pub fn spawn_http_gateway(
     gateway: Arc<KnoxGateway>,
     addr: &str,
@@ -512,10 +689,14 @@ pub fn spawn_http_gateway(
                     }
                     let gw = gateway.clone();
                     thread::spawn(move || {
-                        let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+                        if let Err(err) = stream.set_read_timeout(Some(Duration::from_secs(5))) {
+                            eprintln!("knox-gateway failed to set read timeout: {err}");
+                        }
                         if let Some(req) = read_http_request(&mut stream) {
                             let resp = gw.handle(&req);
-                            let _ = write_http_response(&mut stream, &resp);
+                            if let Err(err) = write_http_response(&mut stream, &resp) {
+                                eprintln!("knox-gateway failed to write HTTP response: {err}");
+                            }
                         }
                     });
                 }
@@ -600,11 +781,21 @@ fn write_http_response(stream: &mut TcpStream, resp: &HttpResponse) -> std::io::
         404 => "Not Found",
         _ => "Error",
     };
+    let cache_header = if resp.content_type == "text/event-stream" {
+        "Cache-Control: no-cache\r\n"
+    } else {
+        ""
+    };
+    let auth_header = match resp.www_authenticate.as_deref() {
+        Some(val) => format!("WWW-Authenticate: {val}\r\n"),
+        None => String::new(),
+    };
     let head = format!(
-        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\n{}{auth_header}Content-Length: {}\r\nConnection: close\r\n\r\n",
         resp.status,
         reason,
         resp.content_type,
+        cache_header,
         resp.body.len()
     );
     stream.write_all(head.as_bytes())?;
@@ -626,6 +817,7 @@ mod tests {
                 subject: "alice".to_string(),
                 org: "acme".to_string(),
                 scopes,
+                teams: Vec::new(),
             },
         );
         let config = GatewayConfig::new(egress).allow_origin("https://ide.example.com");
@@ -644,6 +836,51 @@ mod tests {
             body: "{}".to_string(),
         });
         assert_eq!(resp.status, 401);
+        assert_eq!(
+            resp.www_authenticate.as_deref(),
+            Some(r#"Bearer resource_metadata="/.well-known/oauth-protected-resource""#)
+        );
+    }
+
+    #[test]
+    fn test_oauth_protected_resource_metadata_defaults_and_configured() {
+        let gw_default = gateway(false);
+        let resp = gw_default.handle(&HttpRequest {
+            method: "GET".to_string(),
+            path: "/.well-known/oauth-protected-resource".to_string(),
+            authorization: None,
+            origin: None,
+            accept_sse: false,
+            body: String::new(),
+        });
+        assert_eq!(resp.status, 200);
+        let meta: Value = serde_json::from_str(&resp.body).unwrap();
+        assert_eq!(meta["resource"], "/");
+        assert_eq!(meta["authorization_servers"], json!([]));
+        assert_eq!(meta["scopes_supported"], json!(["knox:read", "knox:write"]));
+        assert_eq!(meta["bearer_methods_supported"], json!(["header"]));
+
+        let gw_pub = KnoxGateway::new(
+            GatewayConfig::new(false)
+                .with_public_url("https://knox.example.com/")
+                .with_authorization_server("https://auth.example.com/"),
+            AuthVerifier::new(),
+        );
+        let unauth = gw_pub.handle(&HttpRequest {
+            method: "POST".to_string(),
+            path: "/mcp".to_string(),
+            authorization: None,
+            origin: None,
+            accept_sse: false,
+            body: "{}".to_string(),
+        });
+        assert_eq!(unauth.status, 401);
+        assert_eq!(
+            unauth.www_authenticate.as_deref(),
+            Some(
+                r#"Bearer resource_metadata="https://knox.example.com/.well-known/oauth-protected-resource""#
+            )
+        );
     }
 
     #[test]
@@ -693,9 +930,69 @@ mod tests {
     }
 
     #[test]
-    fn test_jsonl_sync_push_pull_persists_across_reopen() {
+    fn test_empty_allowed_origins_rejects_browser_origin_but_allows_absent() {
+        let mut auth = AuthVerifier::new();
+        let mut scopes = HashSet::new();
+        scopes.insert(Scope::Read);
+        auth.register_token(
+            "tok-read",
+            Principal {
+                subject: "alice".to_string(),
+                org: "acme".to_string(),
+                scopes,
+                teams: Vec::new(),
+            },
+        );
+        let gw = KnoxGateway::new(GatewayConfig::new(false), auth);
+
+        let browser_resp = gw.handle(&HttpRequest {
+            method: "POST".to_string(),
+            path: "/mcp".to_string(),
+            authorization: Some("Bearer tok-read".to_string()),
+            origin: Some("https://evil.example".to_string()),
+            accept_sse: false,
+            body: "{}".to_string(),
+        });
+        assert_eq!(browser_resp.status, 403);
+
+        let cli_resp = gw.handle(&HttpRequest {
+            method: "POST".to_string(),
+            path: "/mcp".to_string(),
+            authorization: Some("Bearer tok-read".to_string()),
+            origin: None,
+            accept_sse: false,
+            body: "{}".to_string(),
+        });
+        assert_eq!(cli_resp.status, 200);
+    }
+
+    #[test]
+    fn test_sync_items_distinct_ids_for_equal_length_summaries() {
+        let mut scopes = HashSet::new();
+        scopes.insert(Scope::Write);
+        let principal = Principal {
+            subject: "alice".to_string(),
+            org: "acme".to_string(),
+            scopes,
+            teams: Vec::new(),
+        };
+        let body = r#"{"items":[{"summary":"alpha"},{"summary":"bravo"}]}"#;
+        let items = parse_sync_items(body, &principal);
+        assert_eq!(items.len(), 2);
+        assert_ne!(items[0].id, items[1].id);
+        assert_eq!(items[0].id.len(), 64);
+
+        let repeat = parse_sync_items(body, &principal);
+        assert_eq!(items[0].id, repeat[0].id);
+        assert_eq!(items[1].id, repeat[1].id);
+    }
+
+    #[test]
+    fn test_jsonl_sync_push_pull_persists_and_deduplicates() {
         let dir = std::env::temp_dir().join(format!("knox-gw-sync-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        if dir.exists() {
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
         let sync = JsonlSyncAdapter::new(&dir);
         let push = sync
             .push_decisions(
@@ -712,86 +1009,178 @@ mod tests {
         assert_eq!(push.accepted, 1);
         assert_eq!(push.cursor, 1);
 
+        let dup_push = sync
+            .push_decisions(
+                "acme",
+                vec![
+                    SyncDecision {
+                        id: "d1".to_string(),
+                        org: "acme".to_string(),
+                        actor: "alice".to_string(),
+                        summary: "Use KnoxStore seam".to_string(),
+                        payload: json!({}),
+                    },
+                    SyncDecision {
+                        id: "d2".to_string(),
+                        org: "acme".to_string(),
+                        actor: "alice".to_string(),
+                        summary: "Deduplicate sync IDs".to_string(),
+                        payload: json!({}),
+                    },
+                ],
+            )
+            .unwrap();
+        assert_eq!(dup_push.accepted, 1);
+        assert_eq!(dup_push.cursor, 2);
+
         let reopened = JsonlSyncAdapter::new(&dir);
         let pull = reopened.pull_decisions("acme", 0).unwrap();
-        assert_eq!(pull.items.len(), 1);
-        assert_eq!(pull.next_cursor, 1);
+        assert_eq!(pull.items.len(), 2);
+        assert_eq!(pull.next_cursor, 2);
         assert_eq!(pull.items[0].summary, "Use KnoxStore seam");
-        let empty = reopened.pull_decisions("acme", 1).unwrap();
+        assert_eq!(pull.items[1].id, "d2");
+        let empty = reopened.pull_decisions("acme", 2).unwrap();
         assert!(empty.items.is_empty());
-        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
-    fn test_jwt_claims_verifier_validates_iss_aud_exp_and_scopes() {
-        fn b64url(s: &str) -> String {
-            const TBL: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-            let bytes = s.as_bytes();
-            let mut out = String::new();
-            let mut i = 0;
-            while i < bytes.len() {
-                let b0 = bytes[i] as u32;
-                let b1 = if i + 1 < bytes.len() {
-                    bytes[i + 1] as u32
-                } else {
-                    0
-                };
-                let b2 = if i + 2 < bytes.len() {
-                    bytes[i + 2] as u32
-                } else {
-                    0
-                };
-                let n = (b0 << 16) | (b1 << 8) | b2;
-                out.push(TBL[((n >> 18) & 63) as usize] as char);
-                out.push(TBL[((n >> 12) & 63) as usize] as char);
-                if i + 1 < bytes.len() {
-                    out.push(TBL[((n >> 6) & 63) as usize] as char);
-                }
-                if i + 2 < bytes.len() {
-                    out.push(TBL[(n & 63) as usize] as char);
-                }
-                i += 3;
-            }
-            out
-        }
+    fn test_jwt_hs256_verifier_validates_signature_alg_iss_aud_exp_and_scopes() {
+        use base64::Engine as _;
+        use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
+        let secret = b"super-secret-hs256-key-for-tests".to_vec();
         let future = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_secs()
             + 3600;
-        let verifier = JwtClaimsVerifier::new("https://token.github.com", "knox-gw", "default");
-        let good_payload = format!(
-            r#"{{"iss":"https://token.github.com","aud":"knox-gw","exp":{future},"sub":"bob","org":"acme","scope":"knox:read knox:write"}}"#
+        assert!(
+            JwtClaimsVerifier::new_hs256(
+                Vec::new(),
+                "https://token.github.com",
+                "knox-gw",
+                "default"
+            )
+            .is_err()
         );
-        let good = format!(
-            "Bearer {}.{}.sig",
-            b64url(r#"{"alg":"none"}"#),
-            b64url(&good_payload)
+        let verifier = Arc::new(
+            JwtClaimsVerifier::new_hs256(
+                secret.clone(),
+                "https://token.github.com",
+                "knox-gw",
+                "default",
+            )
+            .unwrap(),
         );
-        let p = verifier.verify(Some(&good)).unwrap();
+        let gw = KnoxGateway::with_verifier(
+            GatewayConfig::new(false).allow_origin("https://ide.example.com"),
+            verifier.clone(),
+        );
+
+        let good_jwt = sign_hs256(
+            &secret,
+            &json!({
+                "iss": "https://token.github.com",
+                "aud": "knox-gw",
+                "exp": future,
+                "sub": "bob",
+                "org": "acme",
+                "scope": "knox:read knox:write"
+            }),
+        )
+        .unwrap();
+        let good_header = format!("Bearer {good_jwt}");
+        let p = verifier.verify(Some(&good_header)).unwrap();
         assert_eq!(p.subject, "bob");
         assert_eq!(p.org, "acme");
         assert!(p.scopes.contains(&Scope::Read));
         assert!(p.scopes.contains(&Scope::Write));
 
-        let expired_payload =
-            r#"{"iss":"https://token.github.com","aud":"knox-gw","exp":1,"sub":"bob"}"#;
-        let expired = format!(
-            "Bearer {}.{}.sig",
-            b64url(r#"{"alg":"none"}"#),
-            b64url(expired_payload)
-        );
-        assert!(verifier.verify(Some(&expired)).is_none());
+        let ok_resp = gw.handle(&HttpRequest {
+            method: "POST".to_string(),
+            path: "/mcp".to_string(),
+            authorization: Some(good_header),
+            origin: Some("https://ide.example.com".to_string()),
+            accept_sse: false,
+            body: "{}".to_string(),
+        });
+        assert_eq!(ok_resp.status, 200);
 
-        let bad_aud_payload = format!(
-            r#"{{"iss":"https://token.github.com","aud":"other","exp":{future},"sub":"bob"}}"#
+        // alg: "none" must be rejected with 401.
+        let none_header = URL_SAFE_NO_PAD.encode(br#"{"alg":"none"}"#);
+        let none_payload = URL_SAFE_NO_PAD.encode(
+            serde_json::to_vec(&json!({
+                "iss": "https://token.github.com",
+                "aud": "knox-gw",
+                "exp": future,
+                "sub": "bob",
+                "scope": "knox:read"
+            }))
+            .unwrap(),
         );
-        let bad_aud = format!(
-            "Bearer {}.{}.sig",
-            b64url(r#"{"alg":"none"}"#),
-            b64url(&bad_aud_payload)
+        let alg_none_resp = gw.handle(&HttpRequest {
+            method: "POST".to_string(),
+            path: "/mcp".to_string(),
+            authorization: Some(format!("Bearer {none_header}.{none_payload}.sig")),
+            origin: Some("https://ide.example.com".to_string()),
+            accept_sse: false,
+            body: "{}".to_string(),
+        });
+        assert_eq!(alg_none_resp.status, 401);
+
+        // Tampered signature must be rejected with 401.
+        let mut tampered_chars: Vec<char> = good_jwt.chars().collect();
+        let last = tampered_chars.last_mut().unwrap();
+        *last = if *last == 'A' { 'B' } else { 'A' };
+        let tampered_jwt: String = tampered_chars.into_iter().collect();
+        let tampered_resp = gw.handle(&HttpRequest {
+            method: "POST".to_string(),
+            path: "/mcp".to_string(),
+            authorization: Some(format!("Bearer {tampered_jwt}")),
+            origin: Some("https://ide.example.com".to_string()),
+            accept_sse: false,
+            body: "{}".to_string(),
+        });
+        assert_eq!(tampered_resp.status, 401);
+
+        // Expired token must be rejected with 401.
+        let expired_jwt = sign_hs256(
+            &secret,
+            &json!({
+                "iss": "https://token.github.com",
+                "aud": "knox-gw",
+                "exp": 1,
+                "sub": "bob",
+                "scope": "knox:read"
+            }),
+        )
+        .unwrap();
+        let expired_resp = gw.handle(&HttpRequest {
+            method: "POST".to_string(),
+            path: "/mcp".to_string(),
+            authorization: Some(format!("Bearer {expired_jwt}")),
+            origin: Some("https://ide.example.com".to_string()),
+            accept_sse: false,
+            body: "{}".to_string(),
+        });
+        assert_eq!(expired_resp.status, 401);
+
+        // Wrong audience must be rejected.
+        let bad_aud_jwt = sign_hs256(
+            &secret,
+            &json!({
+                "iss": "https://token.github.com",
+                "aud": "other",
+                "exp": future,
+                "sub": "bob"
+            }),
+        )
+        .unwrap();
+        assert!(
+            verifier
+                .verify(Some(&format!("Bearer {bad_aud_jwt}")))
+                .is_none()
         );
-        assert!(verifier.verify(Some(&bad_aud)).is_none());
     }
 }

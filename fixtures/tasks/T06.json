@@ -1,0 +1,81 @@
+{
+  "id": "T06",
+  "category": "refactor_blast_radius",
+  "title": "Add bridge edge schema index across RelateAdapter and migration pipeline",
+  "prompt": "Evaluate the blast radius of introducing a new code-to-decision bridge edge index across RelateAdapter, Cypher schema constants, SQLite snapshot export, migration apply/restore, and JSONL transfer.",
+  "files": [
+    "src/storage/relate_adapter.rs",
+    "src/storage/migrate.rs",
+    "src/storage/schema_cypher.rs",
+    "src/storage/snapshot.rs",
+    "src/storage/transfer.rs"
+  ],
+  "symbols": [
+    "RelateAdapter",
+    "RelateConfig",
+    "OpenMode",
+    "MigrationReport",
+    "migration_apply",
+    "BRIDGE_EDGE_TYPES",
+    "CYPHER_INDEXES",
+    "export_sqlite_snapshot",
+    "import_jsonl_record_conn"
+  ],
+  "target_query": "migration_apply",
+  "writes_in_band": true,
+  "seed_decisions": [
+    {
+      "id": "t06-d1",
+      "action_type": "decide",
+      "actor": "architect",
+      "summary": "Keep Cypher constraints, indexes, and bridge edge labels centralized in schema_cypher.rs",
+      "rationale": "Ensures RelateAdapter initialization and migration_apply stay aligned on graph schema shape.",
+      "files": [
+        "src/storage/schema_cypher.rs",
+        "src/storage/relate_adapter.rs"
+      ],
+      "symbols": [
+        "CYPHER_CONSTRAINTS",
+        "CYPHER_INDEXES",
+        "BRIDGE_EDGE_TYPES",
+        "RelateAdapter"
+      ]
+    },
+    {
+      "id": "t06-d2",
+      "action_type": "decide",
+      "actor": "agent",
+      "summary": "Snapshot SQLite into SqliteSnapshot before one-way migration_apply and support migration_restore",
+      "rationale": "Gives users a reversible safety net without maintaining permanent dual-write mode.",
+      "files": [
+        "src/storage/snapshot.rs",
+        "src/storage/migrate.rs"
+      ],
+      "symbols": [
+        "SqliteSnapshot",
+        "export_sqlite_snapshot",
+        "migration_apply",
+        "migration_restore"
+      ],
+      "relation_type": "depends_on",
+      "related_to": "t06-d1"
+    },
+    {
+      "id": "t06-d3",
+      "action_type": "guardrail",
+      "actor": "reviewer",
+      "summary": "Preserve JSONL transfer parity via import_jsonl_record_conn when adding new edge metadata",
+      "rationale": "Portable JSONL exports must round-trip cleanly outside git (ADR-0002).",
+      "files": [
+        "src/storage/transfer.rs",
+        "src/storage/migrate.rs"
+      ],
+      "symbols": [
+        "import_jsonl_record_conn",
+        "MigrationReport"
+      ],
+      "relation_type": "verifies",
+      "related_to": "t06-d2"
+    }
+  ]
+}
