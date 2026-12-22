@@ -225,6 +225,8 @@ pub fn run() {
             commands::thoughts::resolve_doubt,
             commands::doctor::run_doctor,
             commands::ledger::get_token_ledger_summary,
+            commands::ledger::get_recent_spans,
+            commands::ledger::scan_code_layer,
         ])
         .setup(setup_tray)
         .on_window_event(handle_window_event);

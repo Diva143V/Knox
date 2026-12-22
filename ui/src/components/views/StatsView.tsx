@@ -35,6 +35,17 @@ export const StatsView: React.FC = () => {
     avoidedFileTokensEst: 0,
     mcpActive: false,
   });
+  const [recentSpans, setRecentSpans] = useState<
+    {
+      span_id: string;
+      tool: string;
+      latency_ms: number;
+      rows_returned: number;
+      write_tokens: number;
+      read_tokens: number;
+      error: string | null;
+    }[]
+  >([]);
 
   useEffect(() => {
     if (!isTauriEnv) return;
@@ -56,6 +67,23 @@ export const StatsView: React.FC = () => {
             avoidedFileTokensEst: s.total_avoided_file_tokens_est ?? 0,
             mcpActive: (s.total_calls ?? 0) > 0,
           });
+        }
+      })
+      .catch(() => {});
+    invoke<
+      {
+        span_id: string;
+        tool: string;
+        latency_ms: number;
+        rows_returned: number;
+        write_tokens: number;
+        read_tokens: number;
+        error: string | null;
+      }[]
+    >("get_recent_spans", { profile: null, limit: 15 })
+      .then((spans) => {
+        if (!cancelled && Array.isArray(spans)) {
+          setRecentSpans(spans);
         }
       })
       .catch(() => {});
@@ -270,6 +298,46 @@ export const StatsView: React.FC = () => {
             </CardContent>
           </Card>
         </div>
+      )}
+
+      {recentSpans.length > 0 && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Recent Observability Spans</CardTitle>
+          </CardHeader>
+          <CardContent className="overflow-x-auto">
+            <table className="w-full text-xs font-mono">
+              <thead>
+                <tr className="border-b border-border text-left text-muted-foreground">
+                  <th className="py-1.5 pr-3">Tool</th>
+                  <th className="py-1.5 pr-3">Latency</th>
+                  <th className="py-1.5 pr-3">Rows</th>
+                  <th className="py-1.5 pr-3">Write tok</th>
+                  <th className="py-1.5 pr-3">Read tok</th>
+                  <th className="py-1.5">Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {recentSpans.map((sp) => (
+                  <tr key={sp.span_id} className="border-b border-border/40">
+                    <td className="py-1.5 pr-3 text-foreground">{sp.tool}</td>
+                    <td className="py-1.5 pr-3">{sp.latency_ms.toFixed(1)} ms</td>
+                    <td className="py-1.5 pr-3">{sp.rows_returned}</td>
+                    <td className="py-1.5 pr-3">{sp.write_tokens}</td>
+                    <td className="py-1.5 pr-3">{sp.read_tokens}</td>
+                    <td className="py-1.5">
+                      {sp.error ? (
+                        <Badge variant="warning">error</Badge>
+                      ) : (
+                        <Badge variant="success">ok</Badge>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </CardContent>
+        </Card>
       )}
     </div>
   );

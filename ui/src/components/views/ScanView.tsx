@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import {
   ShieldCheck,
   GitCommit,
@@ -30,6 +31,14 @@ export const ScanView: React.FC = () => {
   const [scanError, setScanError] = useState<string | null>(null);
   const [hookInstalled, setHookInstalled] = useState<boolean | null>(null);
   const [isCheckingHook, setIsCheckingHook] = useState(false);
+  const [isScanningCode, setIsScanningCode] = useState(false);
+  const [codeReceipt, setCodeReceipt] = useState<{
+    nodes_upserted: number;
+    edges_upserted: number;
+    bridge_edges_extracted: number;
+    bridge_edges_inferred: number;
+    soft_invalidated: number;
+  } | null>(null);
 
   const checkHook = useCallback(async (path: string) => {
     setIsCheckingHook(true);
@@ -94,6 +103,35 @@ export const ScanView: React.FC = () => {
       showToast(msg, true);
     } finally {
       setIsScanning(false);
+    }
+  };
+
+  const handleScanCodeLayer = async () => {
+    try {
+      setIsScanningCode(true);
+      setScanError(null);
+      const res = await invoke<{
+        nodes_upserted: number;
+        edges_upserted: number;
+        bridge_edges_extracted: number;
+        bridge_edges_inferred: number;
+        soft_invalidated: number;
+      }>("scan_code_layer", {
+        repoPath: projectPath,
+        profile: null,
+        cluster: true,
+      });
+      setCodeReceipt(res);
+      showToast(
+        `Code layer indexed: ${res.nodes_upserted} nodes, ${res.edges_upserted} edges.`
+      );
+      await refreshData();
+    } catch (err) {
+      const msg = String(err);
+      setScanError(msg);
+      showToast(msg, true);
+    } finally {
+      setIsScanningCode(false);
     }
   };
 
@@ -168,8 +206,23 @@ export const ScanView: React.FC = () => {
                   {!isScanning && <GitPullRequest className="size-3.5" />}
                   {isScanning ? "Scanning…" : "Scan staged"}
                 </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={handleScanCodeLayer}
+                  disabled={isScanningCode}
+                  loading={isScanningCode}
+                >
+                  {!isScanningCode && <FileCode className="size-3.5" />}
+                  {isScanningCode ? "Indexing…" : "Scan Code Layer"}
+                </Button>
               </div>
             </div>
+            {codeReceipt && (
+              <div className="mt-2 rounded-md border border-border bg-background px-3 py-2 text-xs font-mono text-muted-foreground">
+                nodes={codeReceipt.nodes_upserted} edges={codeReceipt.edges_upserted} extracted_bridge={codeReceipt.bridge_edges_extracted} inferred_bridge={codeReceipt.bridge_edges_inferred} soft_invalidated={codeReceipt.soft_invalidated}
+              </div>
+            )}
             <p id="scan-path-hint" className="text-sm text-muted-foreground">
               Requires a valid git repository. Failures often mean path is not a repo
               or git is unavailable.
