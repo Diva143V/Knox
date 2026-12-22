@@ -60,21 +60,35 @@ impl KnoxStore for SqliteAdapter {
         }
         let guard = self.db.lock().unwrap_or_else(|p| p.into_inner());
         let mut receipt = WriteReceipt::default();
-        for mut action in batch.actions {
-            if is_noise_action(&action) {
-                receipt.skipped_noise += 1;
-                continue;
+        let batch_session = batch.session_id;
+        let batch_project = batch.project_id;
+        let batch_actor = batch.actor;
+        let actions = batch.actions;
+        guard.with_tx(|_conn| {
+            for action in &actions {
+                let mut action = action.clone();
+                if is_noise_action(&action) {
+                    receipt.skipped_noise += 1;
+                    continue;
+                }
+                if let Err(err) = validate_action_write(&action) {
+                    receipt.warnings.push(err.to_string());
+                    continue;
+                }
+                if action.session_id.is_none() {
+                    action.session_id = batch_session.clone();
+                }
+                if action.project_id.is_none() {
+                    action.project_id = batch_project.clone();
+                }
+                if action.actor.trim().is_empty() {
+                    action.actor = batch_actor.clone();
+                }
+                insert_action(&guard, &action)?;
+                receipt.committed_ids.push(action.id);
             }
-            if let Err(err) = validate_action_write(&action) {
-                receipt.warnings.push(err.to_string());
-                continue;
-            }
-            if action.session_id.is_none() {
-                action.session_id = batch.session_id.clone();
-            }
-            insert_action(&guard, &action)?;
-            receipt.committed_ids.push(action.id);
-        }
+            Ok(())
+        })?;
         Ok(receipt)
     }
 
@@ -84,16 +98,19 @@ impl KnoxStore for SqliteAdapter {
             project: scope.project,
             files: scope.files,
             symbols: scope.symbols,
+            query: scope.query,
+            cursor: scope.cursor,
             budget: Some(budget),
             ..ContextParams::default()
         };
         let out = cmd_context(&guard, input)?;
+        let actions = serde_json::from_value(out.results).unwrap_or_default();
         Ok(ContextResult {
-            actions: Vec::new(),
+            actions,
             markdown: out.markdown.unwrap_or_default(),
             budget_used: out.budget_used,
             truncated: out.truncated,
-            next_cursor: None,
+            next_cursor: out.next,
         })
     }
 

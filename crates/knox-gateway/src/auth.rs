@@ -15,6 +15,8 @@ pub enum Scope {
     Read,
     /// Write access to mutating MCP tools and sync push endpoints.
     Write,
+    /// Administrative access to manage members, tokens, and audit logs.
+    Admin,
 }
 
 /// Authenticated caller identity extracted from a verified token.
@@ -295,4 +297,54 @@ pub fn sign_hs256(secret: &[u8], claims: &Value) -> Option<String> {
 /// Strictly decodes an unpadded base64url (RFC 4648 §5) string.
 pub fn base64url_decode(input: &str) -> Option<Vec<u8>> {
     URL_SAFE_NO_PAD.decode(input).ok()
+}
+
+/// Configuration scaffold for Phase 4 OIDC / JWKS asymmetric JWT verification (GitHub, Okta, Keycloak).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OidcConfig {
+    pub issuer: String,
+    pub audience: String,
+    pub jwks_url: String,
+    pub default_org: String,
+    #[serde(default)]
+    pub allowed_teams: Vec<String>,
+}
+
+impl OidcConfig {
+    pub fn from_env() -> Option<Self> {
+        let issuer = std::env::var("KNOX_OIDC_ISSUER")
+            .ok()
+            .filter(|s| !s.trim().is_empty())?;
+        let jwks_url = std::env::var("KNOX_OIDC_JWKS_URL")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| {
+                format!("{}/.well-known/jwks.json", issuer.trim_end_matches('/'))
+            });
+        let audience = std::env::var("KNOX_OIDC_AUDIENCE")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "knox-gateway".to_string());
+        let default_org = std::env::var("KNOX_OIDC_DEFAULT_ORG")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "default".to_string());
+        let allowed_teams = std::env::var("KNOX_ALLOWED_TEAMS")
+            .ok()
+            .map(|raw| {
+                raw.split(',')
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(ToString::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        Some(Self {
+            issuer,
+            audience,
+            jwks_url,
+            default_org,
+            allowed_teams,
+        })
+    }
 }

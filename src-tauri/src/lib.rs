@@ -88,8 +88,9 @@ fn setup_tray(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
             "quit" => {
-                if let Some(state) = app.try_state::<AppState>() {
-                    let db = state.db.blocking_lock();
+                if let Some(state) = app.try_state::<AppState>()
+                    && let Ok(db) = state.db.try_lock()
+                {
                     let _ = db.checkpoint_truncate();
                 }
                 app.exit(0);
@@ -239,6 +240,11 @@ pub fn run() {
             commands::ledger::get_recent_spans,
             commands::ledger::scan_code_layer,
             commands::ledger::get_code_layer_graph,
+            commands::people::list_people,
+            commands::people::add_person,
+            commands::people::set_active_person,
+            commands::people::remove_person,
+            commands::people::import_local_person_from_git,
             commands::graph::explain_node,
             commands::graph::trace_path,
         ])
@@ -257,8 +263,8 @@ pub fn run() {
     app.run(|app_handle, event| {
         if let (tauri::RunEvent::ExitRequested { .. }, Some(state)) =
             (event, app_handle.try_state::<AppState>())
+            && let Ok(db) = state.db.try_lock()
         {
-            let db = state.db.blocking_lock();
             let _ = db.checkpoint_truncate();
         }
     });

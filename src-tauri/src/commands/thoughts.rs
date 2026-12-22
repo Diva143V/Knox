@@ -1,6 +1,7 @@
 //! IPC adapters for recording quick thoughts and resolving doubts.
 
 use knox::commands::{RecordQuickThoughtParams, cmd_record_quick_thought, cmd_resolve_doubt};
+use knox::core::profile::AuthorIdentity;
 use tauri::State;
 
 use crate::AppState;
@@ -16,6 +17,9 @@ pub async fn record_quick_thought(
     files: Option<Vec<String>>,
     project: Option<String>,
 ) -> Result<String, String> {
+    let resolved_actor = actor
+        .filter(|a| !a.trim().is_empty())
+        .unwrap_or_else(|| AuthorIdentity::from_active_or_env().principal);
     let db = state.db.clone();
     tokio::task::spawn_blocking(move || {
         let db = db.blocking_lock();
@@ -24,7 +28,7 @@ pub async fn record_quick_thought(
             &RecordQuickThoughtParams {
                 summary,
                 category,
-                actor,
+                actor: Some(resolved_actor),
                 context_summary,
                 files,
                 project,

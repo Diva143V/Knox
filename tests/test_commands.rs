@@ -284,6 +284,7 @@ fn test_command_ask_and_check_cli_dispatch() {
     // Ancestor trace from child
     let trace_anc_args = knox::cli::args::TraceArgs {
         from: Some(child_action.id.to_string()),
+        to: None,
         file: None,
         depth: 10,
         max_nodes: 200,
@@ -296,6 +297,7 @@ fn test_command_ask_and_check_cli_dispatch() {
     // Descendant (impact) trace from root
     let trace_desc_args = knox::cli::args::TraceArgs {
         from: Some(action.id.to_string()),
+        to: None,
         file: None,
         depth: 10,
         max_nodes: 200,

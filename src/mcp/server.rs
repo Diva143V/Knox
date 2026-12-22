@@ -11,15 +11,16 @@ use crate::core::error::{KnoxError, KnoxResult};
 use crate::core::ledger::{InMemoryLedger, JsonlLedgerAdapter, TokenLedger};
 use crate::core::profile::{ProfileId, ProfilePaths};
 use crate::core::telemetry::SpanWriter;
-use crate::kernel::{KnoxKernel, ToolEvent};
+use crate::kernel::{
+    KnoxKernel, MAX_AVOIDED_TOKENS_PER_CALL, ToolEvent, estimate_avoided_file_tokens,
+    extract_referenced_files,
+};
 use crate::mcp::handlers::dispatch_request;
 use crate::mcp::protocol::{McpError, McpRequest, McpResponse};
 use crate::mcp::session_manager::SessionManager;
 use crate::mcp::tools::all_tools;
 use crate::storage::db::KnoxDb;
 use crate::storage::sqlite_adapter::SqliteAdapter;
-
-const MAX_AVOIDED_TOKENS_PER_CALL: usize = 4_000;
 
 fn compute_schema_tax_per_call() -> usize {
     let serialized = serde_json::to_vec(&all_tools()).unwrap_or_default();
@@ -108,7 +109,7 @@ where
         let db_guard = shared_db.lock().unwrap_or_else(|p| p.into_inner());
         match db_guard.path() {
             Some(p) => {
-                let id = ProfileId::from_repo(p, None);
+                let id = ProfileId::from_db_path(p);
                 let paths = ProfilePaths::resolve(id.clone());
                 if let Err(e) = paths.ensure_dirs() {
                     tracing::warn!(
@@ -261,14 +262,19 @@ fn handle_line(
                 } else {
                     0
                 };
-                let avoided_file_tokens_est =
-                    if resp.error.is_none() && is_retrieval_tool(tool) && read_tokens > 0 {
-                        read_tokens
-                            .saturating_mul(2)
-                            .min(MAX_AVOIDED_TOKENS_PER_CALL)
-                    } else {
-                        0
-                    };
+                let avoided_file_tokens_est = if resp.error.is_none() && is_retrieval_tool(tool) {
+                    let mut refs = resp
+                        .result
+                        .as_ref()
+                        .map(extract_referenced_files)
+                        .unwrap_or_default();
+                    if let Some(args) = tool_args {
+                        refs.extend(extract_referenced_files(args));
+                    }
+                    estimate_avoided_file_tokens(&refs).min(MAX_AVOIDED_TOKENS_PER_CALL)
+                } else {
+                    0
+                };
                 let session_id = extract_session_id(tool_args, resp.result.as_ref());
                 kernel.record_tool_event(ToolEvent {
                     tool: tool.clone(),

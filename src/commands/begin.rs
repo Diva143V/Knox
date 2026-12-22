@@ -161,21 +161,17 @@ pub fn cmd_begin(db: &KnoxDb, input: BeginParams) -> KnoxResult<BeginResult> {
                 .cloned()
                 .collect();
 
-            let active_candidates = if !project_candidates.is_empty() {
-                project_candidates
-            } else {
-                candidates
-            };
-
-            if active_candidates.len() == 1 {
-                let disc_path = std::path::Path::new(&active_candidates[0].path);
-                if let Ok(report) = crate::commands::ingest::cmd_ingest_incremental(
+            // Only auto-ingest transcripts scoped inside this project root (never unscoped global IDE transcripts).
+            if project_candidates.len() == 1 {
+                let disc_path = std::path::Path::new(&project_candidates[0].path);
+                match crate::commands::ingest::cmd_ingest_incremental(
                     disc_path,
                     db,
                     Some(&session.id),
                     Some(&input.workspace),
                 ) {
-                    actions_captured = report.actions_imported;
+                    Ok(report) => actions_captured = report.actions_imported,
+                    Err(e) => tracing::warn!(path = %disc_path.display(), error = %e, "Auto-ingest skipped"),
                 }
             }
         }

@@ -1,8 +1,11 @@
+use std::collections::HashSet;
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::commands::trace::TraceResult;
 use crate::core::error::{KnoxError, KnoxResult};
@@ -10,10 +13,105 @@ use crate::core::ids::SessionId;
 use crate::core::ledger::{TokenEntry, TokenLedger};
 use crate::core::telemetry::{OtelSpan, SpanWriter};
 use crate::core::tools_catalog::{LISTED_TOOL_NAMES, TOOL_COUNT};
+use crate::models::profile::ModelProfileKind;
+use crate::models::router::ModelRouter;
+use crate::models::traits::AskRequest;
 use crate::storage::store::{
     ContextResult, ContextScope, GuardrailCheck, GuardrailReport, HandoffDigest, KnoxStore,
     TraceAnchor, TraceOpts, WriteBatch, WriteReceipt,
 };
+
+const MAX_FILES_MEASURED: usize = 20;
+/// Maximum avoided raw file-read tokens attributed to a single tool invocation.
+pub const MAX_AVOIDED_TOKENS_PER_CALL: usize = 4_000;
+
+fn resolve_safe_workspace_path(raw: &str, cwd: &Path) -> Option<PathBuf> {
+    let candidate = Path::new(raw);
+    if candidate
+        .components()
+        .any(|c| matches!(c, Component::ParentDir))
+    {
+        return None;
+    }
+    let joined = if candidate.is_absolute() {
+        candidate.to_path_buf()
+    } else {
+        cwd.join(candidate)
+    };
+    let canonical = std::fs::canonicalize(&joined).ok()?;
+    if !canonical.starts_with(cwd) || !canonical.is_file() {
+        return None;
+    }
+    Some(canonical)
+}
+
+/// Estimates avoided raw file-read tokens solely from real existing files inside the current workspace.
+///
+/// Rejects path traversal (`..`) and files outside the current working directory,
+/// deduplicates `file_paths`, caps measurement at 20 files / 4,000 tokens, and
+/// returns `0` when no safe referenced file exists.
+pub fn estimate_avoided_file_tokens(file_paths: &[String]) -> usize {
+    let Ok(cwd) = std::env::current_dir().and_then(std::fs::canonicalize) else {
+        return 0;
+    };
+    estimate_avoided_file_tokens_in(file_paths, &cwd)
+}
+
+fn estimate_avoided_file_tokens_in(file_paths: &[String], cwd: &Path) -> usize {
+    let mut seen = HashSet::new();
+    let mut total_bytes: u64 = 0;
+    for raw in file_paths {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() || !seen.insert(trimmed.replace('\\', "/")) {
+            continue;
+        }
+        if seen.len() > MAX_FILES_MEASURED {
+            break;
+        }
+        if let Some(safe_path) = resolve_safe_workspace_path(trimmed, cwd)
+            && let Ok(meta) = std::fs::metadata(&safe_path)
+        {
+            total_bytes = total_bytes.saturating_add(meta.len());
+        }
+    }
+    ((total_bytes / 4) as usize).min(MAX_AVOIDED_TOKENS_PER_CALL)
+}
+
+/// Extracts unique referenced file paths from a tool result or request JSON payload.
+pub fn extract_referenced_files(value: &Value) -> Vec<String> {
+    fn walk(val: &Value, out: &mut Vec<String>) {
+        match val {
+            Value::Object(map) => {
+                for (k, v) in map {
+                    if matches!(k.as_str(), "file" | "file_path" | "path")
+                        && let Some(s) = v.as_str()
+                    {
+                        out.push(s.to_string());
+                    } else if k == "files"
+                        && let Some(arr) = v.as_array()
+                    {
+                        for item in arr {
+                            if let Some(s) = item.as_str() {
+                                out.push(s.to_string());
+                            }
+                        }
+                    } else {
+                        walk(v, out);
+                    }
+                }
+            }
+            Value::Array(arr) => {
+                for item in arr {
+                    walk(item, out);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    walk(value, &mut out);
+    out
+}
 
 /// Canonical answer returned when `knox_ask` has no supporting graph evidence.
 pub const INSUFFICIENT_GRAPH_EVIDENCE: &str = "Insufficient graph evidence";
@@ -46,6 +144,7 @@ pub struct KnoxKernel {
     store: Arc<dyn KnoxStore>,
     ledger: Arc<dyn TokenLedger>,
     span_writer: Option<SpanWriter>,
+    model_router: Option<Arc<ModelRouter>>,
     profile_id: String,
     egress_enabled: bool,
     schema_tax_per_call: usize,
@@ -63,10 +162,17 @@ impl KnoxKernel {
             store,
             ledger,
             span_writer: None,
+            model_router: None,
             profile_id: profile_id.into(),
             egress_enabled,
             schema_tax_per_call: 0,
         }
+    }
+
+    /// Attaches an optional [`ModelRouter`] used by [`Self::ask`] to synthesize grounded answers.
+    pub fn with_model_router(mut self, router: Arc<ModelRouter>) -> Self {
+        self.model_router = Some(router);
+        self
     }
 
     /// Attaches an OpenTelemetry JSONL span writer to record per-call timings.
@@ -118,43 +224,39 @@ impl KnoxKernel {
 
     /// Starts or resumes a scoped session and returns budgeted context.
     pub fn begin(&self, scope: ContextScope, budget: usize) -> KnoxResult<ContextResult> {
-        let start = Instant::now();
-        let res = self.store.read_context(scope, budget);
-        let (rows, read_tokens, avoided) = match &res {
-            Ok(c) => (
-                c.actions.len(),
-                c.budget_used,
-                c.actions.len().saturating_mul(600),
-            ),
-            Err(_) => (0, 0, 0),
-        };
-        self.emit(ToolEvent {
-            tool: "knox_begin".to_string(),
-            session_id: None,
-            latency_ms: start.elapsed().as_secs_f64() * 1000.0,
-            rows_returned: rows,
-            write_tokens: 0,
-            read_tokens,
-            avoided_file_tokens_est: avoided,
-            error: res.as_ref().err().map(ToString::to_string),
-        });
-        res
+        self.retrieve_context_and_emit("knox_begin", scope, budget)
     }
 
     /// Retrieves budgeted context matching `scope`.
     pub fn context(&self, scope: ContextScope, budget: usize) -> KnoxResult<ContextResult> {
+        self.retrieve_context_and_emit("knox_context", scope, budget)
+    }
+
+    fn retrieve_context_and_emit(
+        &self,
+        tool: &str,
+        scope: ContextScope,
+        budget: usize,
+    ) -> KnoxResult<ContextResult> {
         let start = Instant::now();
         let res = self.store.read_context(scope, budget);
         let (rows, read_tokens, avoided) = match &res {
-            Ok(c) => (
-                c.actions.len(),
-                c.budget_used,
-                c.actions.len().saturating_mul(600),
-            ),
+            Ok(c) => {
+                let files: Vec<String> = c
+                    .actions
+                    .iter()
+                    .flat_map(|a| a.files.iter().cloned())
+                    .collect();
+                (
+                    c.actions.len(),
+                    c.budget_used,
+                    estimate_avoided_file_tokens(&files),
+                )
+            }
             Err(_) => (0, 0, 0),
         };
         self.emit(ToolEvent {
-            tool: "knox_context".to_string(),
+            tool: tool.to_string(),
             session_id: None,
             latency_ms: start.elapsed().as_secs_f64() * 1000.0,
             rows_returned: rows,
@@ -169,8 +271,14 @@ impl KnoxKernel {
     /// Evaluates proposed work against stored guardrails.
     pub fn check(&self, req: GuardrailCheck) -> KnoxResult<GuardrailReport> {
         let start = Instant::now();
+        let files = req.files.clone();
         let res = self.store.check_guardrails(req);
         let rows = res.as_ref().map(|r| r.violations.len()).unwrap_or(0);
+        let avoided = if rows > 0 {
+            estimate_avoided_file_tokens(&files)
+        } else {
+            0
+        };
         self.emit(ToolEvent {
             tool: "knox_check".to_string(),
             session_id: None,
@@ -178,7 +286,7 @@ impl KnoxKernel {
             rows_returned: rows,
             write_tokens: 0,
             read_tokens: 0,
-            avoided_file_tokens_est: rows.saturating_mul(200),
+            avoided_file_tokens_est: avoided,
             error: res.as_ref().err().map(ToString::to_string),
         });
         res
@@ -187,16 +295,26 @@ impl KnoxKernel {
     /// Traces causal ancestry or impact from `anchor` with bounded traversal options.
     pub fn trace(&self, anchor: TraceAnchor, opts: TraceOpts) -> KnoxResult<TraceResult> {
         let start = Instant::now();
+        let anchor_files: Vec<String> = match &anchor {
+            TraceAnchor::FilePath(p) => vec![p.clone()],
+            TraceAnchor::CodeSymbol { file_path, .. } => vec![file_path.clone()],
+            _ => Vec::new(),
+        };
         let res = self.store.trace(anchor, opts);
         let (rows, read_tokens, avoided) = match &res {
             Ok(t) => {
                 let nodes = t
-                    .frontier
+                    .chain
                     .as_ref()
-                    .and_then(|v| v.as_u64())
-                    .map(|n| n as usize)
-                    .unwrap_or(1);
-                (nodes, t.budget_used, nodes.saturating_mul(450))
+                    .and_then(|v| v.as_array())
+                    .map(|a| a.len())
+                    .unwrap_or(0);
+                let avoided = if nodes > 0 {
+                    estimate_avoided_file_tokens(&anchor_files)
+                } else {
+                    0
+                };
+                (nodes, t.budget_used, avoided)
             }
             Err(_) => (0, 0, 0),
         };
@@ -225,13 +343,16 @@ impl KnoxKernel {
             rows_returned: 1,
             write_tokens: 0,
             read_tokens,
-            avoided_file_tokens_est: read_tokens.saturating_mul(2),
+            avoided_file_tokens_est: 0,
             error: res.as_ref().err().map(ToString::to_string),
         });
         res
     }
 
     /// Answers a question strictly grounded in graph evidence while enforcing the egress gate.
+    ///
+    /// When a [`ModelRouter`] is attached and permitted by the egress gate, synthesizes a
+    /// concise answer from the retrieved nodes; otherwise returns the grounded graph excerpt.
     pub fn ask(&self, question: &str, require_remote: bool) -> KnoxResult<GroundedAnswer> {
         let start = Instant::now();
         if require_remote && !self.egress_enabled {
@@ -259,26 +380,13 @@ impl KnoxKernel {
             },
             1200,
         )?;
-        let answer = if ctx.actions.is_empty() {
-            GroundedAnswer {
-                answer: INSUFFICIENT_GRAPH_EVIDENCE.to_string(),
-                citations: Vec::new(),
-                grounded: false,
-                egress_used: false,
-            }
-        } else {
-            let citations: Vec<String> = ctx.actions.iter().map(|a| a.id.0.clone()).collect();
-            GroundedAnswer {
-                answer: format!(
-                    "Grounded in {} graph node(s):\n{}",
-                    ctx.actions.len(),
-                    ctx.markdown
-                ),
-                citations,
-                grounded: true,
-                egress_used: false,
-            }
-        };
+        let files: Vec<String> = ctx
+            .actions
+            .iter()
+            .flat_map(|a| a.files.iter().cloned())
+            .collect();
+        let avoided = estimate_avoided_file_tokens(&files);
+        let answer = self.synthesize_grounded_answer(question, &ctx);
         self.emit(ToolEvent {
             tool: "knox_ask".to_string(),
             session_id: None,
@@ -286,10 +394,68 @@ impl KnoxKernel {
             rows_returned: ctx.actions.len(),
             write_tokens: 0,
             read_tokens: ctx.budget_used,
-            avoided_file_tokens_est: ctx.actions.len().saturating_mul(500),
+            avoided_file_tokens_est: avoided,
             error: None,
         });
         Ok(answer)
+    }
+
+    fn synthesize_grounded_answer(&self, question: &str, ctx: &ContextResult) -> GroundedAnswer {
+        if ctx.actions.is_empty() {
+            return GroundedAnswer {
+                answer: INSUFFICIENT_GRAPH_EVIDENCE.to_string(),
+                citations: Vec::new(),
+                grounded: false,
+                egress_used: false,
+            };
+        }
+        let default_citations: Vec<String> = ctx.actions.iter().map(|a| a.id.0.clone()).collect();
+        let excerpt = || GroundedAnswer {
+            answer: format!(
+                "Grounded in {} graph node(s):\n{}",
+                ctx.actions.len(),
+                ctx.markdown
+            ),
+            citations: default_citations.clone(),
+            grounded: true,
+            egress_used: false,
+        };
+        let Some(ref router) = self.model_router else {
+            return excerpt();
+        };
+        if router.answering().is_none() {
+            return excerpt();
+        }
+        let is_cloud = router.profile.kind == ModelProfileKind::Cloud;
+        if is_cloud && !self.egress_enabled {
+            tracing::debug!("Skipping cloud ModelRouter because egress gate is disabled");
+            return excerpt();
+        }
+        let req = AskRequest {
+            question: question.to_string(),
+            file_path: None,
+            project: None,
+            strict_citations: true,
+        };
+        match router.answer(&req, &ctx.actions) {
+            Ok(resp) => {
+                let citations: Vec<String> = if resp.citations.is_empty() {
+                    default_citations
+                } else {
+                    resp.citations.into_iter().map(|c| c.action_id.0).collect()
+                };
+                GroundedAnswer {
+                    answer: resp.answer,
+                    citations,
+                    grounded: resp.grounded,
+                    egress_used: is_cloud && self.egress_enabled,
+                }
+            }
+            Err(err) => {
+                tracing::warn!(error = %err, "ModelRouter synthesis failed; returning grounded graph excerpt");
+                excerpt()
+            }
+        }
     }
 
     /// Updates existing actions via a write batch and records write telemetry.
@@ -406,5 +572,56 @@ mod tests {
         let grounded = kernel.ask("OAuth", false).unwrap();
         assert!(grounded.grounded);
         assert_eq!(grounded.citations.len(), 1);
+    }
+
+    #[test]
+    fn test_estimate_avoided_file_tokens_rejects_traversal_and_outside_paths() {
+        let workspace = tempfile::tempdir().expect("workspace");
+        let outside = tempfile::tempdir().expect("outside");
+        let inside_file = workspace.path().join("lib.rs");
+        let outside_file = outside.path().join("secret.txt");
+        std::fs::write(&inside_file, "a".repeat(400)).expect("write inside");
+        std::fs::write(&outside_file, "b".repeat(800)).expect("write outside");
+
+        let cwd = std::fs::canonicalize(workspace.path()).expect("canonical cwd");
+        let refs = vec![
+            "lib.rs".to_string(),
+            "../outside/secret.txt".to_string(),
+            outside_file.to_string_lossy().to_string(),
+        ];
+        assert_eq!(estimate_avoided_file_tokens_in(&refs, &cwd), 100);
+    }
+
+    #[test]
+    fn test_kernel_ask_skips_cloud_router_when_egress_disabled() {
+        use crate::models::profile::ModelProfile;
+
+        let store = Arc::new(FakeStore::new());
+        let ledger = Arc::new(InMemoryLedger::new());
+        let mut cloud_profile = ModelProfile::off();
+        cloud_profile.kind = ModelProfileKind::Cloud;
+        cloud_profile.allow_cloud_egress = true;
+        cloud_profile.endpoint = "https://127.0.0.1:1".to_string();
+        let router = Arc::new(ModelRouter::from_profile(cloud_profile));
+        assert!(router.answering().is_some());
+
+        let kernel = KnoxKernel::new(store, ledger, "repo-cloud", false).with_model_router(router);
+        kernel
+            .record(WriteBatch {
+                actor: "agent".to_string(),
+                actions: vec![KnoxAction {
+                    actor: "agent".to_string(),
+                    action_type: "decision".to_string(),
+                    summary: "Use TLS 1.3 for gateway".to_string(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            })
+            .unwrap();
+
+        let answer = kernel.ask("TLS", false).unwrap();
+        assert!(answer.grounded);
+        assert!(!answer.egress_used);
+        assert!(answer.answer.starts_with("Grounded in 1 graph node(s):"));
     }
 }

@@ -3,6 +3,7 @@ import {
   SlidersHorizontal,
   X,
   Palette,
+  Users,
   Database,
   BrainCircuit,
   Network,
@@ -20,6 +21,7 @@ import { Button } from "@/components/ui/Button";
 import type { SettingsTabId } from "@/types/ui";
 import {
   AppearanceTab,
+  PeopleTab,
   StorageTab,
   ModelTab,
   GraphTab,
@@ -44,6 +46,12 @@ const CATEGORIES: CategoryDef[] = [
     label: "Appearance",
     desc: "Theme, density, animations and startup view",
     icon: <Palette className="size-4" />,
+  },
+  {
+    id: "people",
+    label: "People & Team",
+    desc: "Local profiles, authorship switcher and gateway setup",
+    icon: <Users className="size-4" />,
   },
   {
     id: "storage",
@@ -208,6 +216,7 @@ export const SettingsModal: React.FC = () => {
           {/* Right Scrollable Setting Area */}
           <main className="flex-1 min-w-0 overflow-y-auto p-4 sm:p-6 bg-background space-y-6">
             {activeSettingsTab === "general" && <AppearanceTab />}
+            {activeSettingsTab === "people" && <PeopleTab />}
             {activeSettingsTab === "storage" && <StorageTab />}
             {activeSettingsTab === "model" && <ModelTab />}
             {activeSettingsTab === "graph" && <GraphTab />}

@@ -32,6 +32,39 @@ Knox acts as an external long-term memory for AI agents, providing contextual co
 
 ---
 
+## See it in action
+
+<p align="center">
+  <img src="docs/demo-path.svg" alt="knox path query: a terminal asks for the shortest causal path between act_plan and act_verify, and the answer lights up hop by hop across the knowledge graph" width="900">
+</p>
+
+Once Knox records decisions, plans, and actions, you can query the causal graph directly instead of grepping through transcripts or files:
+
+```text
+$ knox explain act_impl
+Node: act_impl (decision)
+  Summary:   Enable SQLite WAL
+  Source:    src/storage/db.rs
+  Actor:     claude-code
+  Degree:    2 (1 out, 1 in)
+
+Connections (2):
+  --> act_verify (Add WAL test) [verifies] [INFERRED]
+  <-- act_plan (Use WAL mode) [implements] [EXTRACTED]
+
+$ knox path act_plan act_verify
+Shortest path from `act_plan` to `act_verify` (2 hops):
+  act_plan --implements [EXTRACTED]--> act_impl --verifies [INFERRED]--> act_verify
+
+1. `[act_plan]` **plan** - Use WAL mode | `src/storage/db.rs`
+2. `[act_impl]` **decision** - Enable SQLite WAL | `src/storage/db.rs`
+3. `[act_verify]` **write** - Add WAL test | `tests/db.rs`
+```
+
+Every edge carries a **provenance tag** (`EXTRACTED`, `INFERRED`, or the recording tool/actor) so you can tell what was explicitly linked from what was inferred. `knox query "<pattern>"` returns matching actions, `knox explain <id|file>` inspects a node's incoming and outgoing connections, and `knox path <from> <to>` (alias for `knox trace --from <from> --to <to>`) traces the shortest causal path hop by hop.
+
+---
+
 ## Architecture
 
 Knox v2.1.0 is organized into three clean layers:
@@ -260,6 +293,9 @@ Knox ships with a unified binary `knox.exe`. For Windows Command Prompt and Powe
 | `knox hook <ACTION>` | Installs or uninstalls the Git pre-commit hook (`install` \| `uninstall`). | `knox hook install` |
 | `knox ask <QUESTION>` | Grounded technical question answering across project memory. | `knox ask "Why SQLite?"` |
 | `knox check <FILES...>` | Pre-flight guardrail check against active architectural constraints. | `knox check src/db.rs --intent "Use Redis"` |
+| `knox explain <ID\|FILE>` | Explains a node's metadata, degree, and typed connections with provenance tags. | `knox explain act_impl` |
+| `knox path <FROM> <TO>` | Finds the shortest directed causal path between two actions with edge labels. | `knox path act_plan act_verify` |
+| `knox trace --from <ID>` | Traces causal ancestry, downstream impact, or shortest path (`--to <ID>`). | `knox trace --from act_plan --to act_verify` |
 | `knox serve` | Launches the MCP stdio JSON-RPC server (`--stdio`). | `knox serve --stdio` |
 | `knox --version` | Displays current version (`knox 2.1.0`). | `knox --version` |
 | `knox --help` | Displays command-line help and usage documentation. | `knox --help` |

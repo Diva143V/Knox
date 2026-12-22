@@ -49,6 +49,7 @@ review/
 # Documentation and design screenshots
 docs/*
 !docs/*.md
+!docs/demo-path.svg
 
 # Audit and UI/UX reports
 AUDIT.md

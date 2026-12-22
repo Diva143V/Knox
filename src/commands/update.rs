@@ -49,9 +49,8 @@ pub fn cmd_update(
                 path.display()
             )));
         }
-        if let Ok(meta) = std::fs::metadata(path)
-            && meta.len() > MAX_INGEST_FILE_BYTES
-        {
+        let meta = std::fs::metadata(path)?;
+        if meta.len() > MAX_INGEST_FILE_BYTES {
             return Err(KnoxError::InvalidInput(format!(
                 "Transcript file exceeds maximum allowed size ({} MB limit): {}",
                 MAX_INGEST_FILE_BYTES / (1024 * 1024),
@@ -88,11 +87,8 @@ pub fn cmd_update(
             .cloned()
             .collect();
 
-        let active_candidates = if !project_candidates.is_empty() {
-            project_candidates
-        } else {
-            file_candidates
-        };
+        // Never fall back from project_candidates to unscoped global IDE transcripts.
+        let active_candidates = project_candidates;
 
         if active_candidates.is_empty() {
             return Ok(UpdateReport {

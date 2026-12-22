@@ -212,13 +212,13 @@ fn measure_arm_b_write_tax(fixture: &TaskFixture) -> usize {
 fn test_live_llm_ab_benchmark() {
     if std::env::var("KNOX_RUN_LIVE_BENCH").as_deref() != Ok("1") {
         println!(
-            "Skipping live LLM A/B benchmark (set KNOX_RUN_LIVE_BENCH=1 with OPENAI_API_KEY, ANTHROPIC_API_KEY, or GEMINI_API_KEY)."
+            "Skipping live LLM A/B benchmark (set KNOX_RUN_LIVE_BENCH=1 with OPENAI_API_KEY, ANTHROPIC_API_KEY, GEMINI_API_KEY, XAI_API_KEY/GROK_API_KEY, or OPENROUTER_API_KEY)."
         );
         return;
     }
 
     let provider = LiveProvider::from_env().expect(
-        "KNOX_RUN_LIVE_BENCH=1 requires one of OPENAI_API_KEY, ANTHROPIC_API_KEY, or GEMINI_API_KEY/GOOGLE_API_KEY",
+        "KNOX_RUN_LIVE_BENCH=1 requires one of OPENAI_API_KEY, ANTHROPIC_API_KEY, GEMINI_API_KEY/GOOGLE_API_KEY, XAI_API_KEY/GROK_API_KEY, or OPENROUTER_API_KEY",
     );
     let fixtures = load_fixtures();
     let tools_json = serde_json::to_string(&all_tools()).expect("serialize MCP tools");
@@ -341,7 +341,8 @@ fn test_live_llm_ab_benchmark() {
 }
 
 enum LiveProvider {
-    OpenAi {
+    OpenAiCompat {
+        provider_name: &'static str,
         api_key: String,
         base_url: String,
         model: String,
@@ -361,11 +362,37 @@ impl LiveProvider {
         if let Ok(api_key) = std::env::var("OPENAI_API_KEY")
             && !api_key.trim().is_empty()
         {
-            return Some(Self::OpenAi {
+            return Some(Self::OpenAiCompat {
+                provider_name: "openai",
                 api_key,
                 base_url: std::env::var("OPENAI_BASE_URL")
                     .unwrap_or_else(|_| "https://api.openai.com/v1".to_string()),
                 model: std::env::var("OPENAI_MODEL").unwrap_or_else(|_| "gpt-4o-mini".to_string()),
+            });
+        }
+        if let Ok(api_key) = std::env::var("XAI_API_KEY").or_else(|_| std::env::var("GROK_API_KEY"))
+            && !api_key.trim().is_empty()
+        {
+            return Some(Self::OpenAiCompat {
+                provider_name: "grok",
+                api_key,
+                base_url: std::env::var("XAI_BASE_URL")
+                    .unwrap_or_else(|_| "https://api.x.ai/v1".to_string()),
+                model: std::env::var("GROK_MODEL")
+                    .or_else(|_| std::env::var("XAI_MODEL"))
+                    .unwrap_or_else(|_| "grok-3-mini".to_string()),
+            });
+        }
+        if let Ok(api_key) = std::env::var("OPENROUTER_API_KEY")
+            && !api_key.trim().is_empty()
+        {
+            return Some(Self::OpenAiCompat {
+                provider_name: "openrouter",
+                api_key,
+                base_url: std::env::var("OPENROUTER_BASE_URL")
+                    .unwrap_or_else(|_| "https://openrouter.ai/api/v1".to_string()),
+                model: std::env::var("OPENROUTER_MODEL")
+                    .unwrap_or_else(|_| "openai/gpt-4o-mini".to_string()),
             });
         }
         if let Ok(api_key) = std::env::var("ANTHROPIC_API_KEY")
@@ -392,7 +419,7 @@ impl LiveProvider {
 
     fn name(&self) -> &'static str {
         match self {
-            Self::OpenAi { .. } => "openai",
+            Self::OpenAiCompat { provider_name, .. } => provider_name,
             Self::Anthropic { .. } => "anthropic",
             Self::Gemini { .. } => "gemini",
         }
@@ -400,7 +427,7 @@ impl LiveProvider {
 
     fn model(&self) -> &str {
         match self {
-            Self::OpenAi { model, .. }
+            Self::OpenAiCompat { model, .. }
             | Self::Anthropic { model, .. }
             | Self::Gemini { model, .. } => model,
         }
@@ -411,10 +438,11 @@ impl LiveProvider {
             .timeout(std::time::Duration::from_secs(60))
             .build();
         match self {
-            Self::OpenAi {
+            Self::OpenAiCompat {
                 api_key,
                 base_url,
                 model,
+                ..
             } => {
                 let url = format!("{}/chat/completions", base_url.trim_end_matches('/'));
                 let body = json!({

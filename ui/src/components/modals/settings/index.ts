@@ -1,4 +1,5 @@
 export { AppearanceTab } from "./AppearanceTab";
+export { PeopleTab } from "./PeopleTab";
 export { StorageTab } from "./StorageTab";
 export { ModelTab } from "./ModelTab";
 export { GraphTab } from "./GraphTab";

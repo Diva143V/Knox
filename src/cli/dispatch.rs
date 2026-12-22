@@ -171,8 +171,8 @@ pub fn handle_trace(args: TraceArgs, db: &KnoxDb) -> anyhow::Result<()> {
 }
 
 pub fn handle_explain(args: ExplainArgs, db: &KnoxDb) -> anyhow::Result<()> {
-    let res = cmd_explain(db, &args.target, args.max_nodes)
-        .context("Failed to execute knox explain")?;
+    let res =
+        cmd_explain(db, &args.target, args.max_nodes).context("Failed to execute knox explain")?;
     if args.json {
         println!("{}", serde_json::to_string_pretty(&res)?);
     } else {

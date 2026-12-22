@@ -515,3 +515,48 @@ select,
   inset: -7px;
   border-radius: 9999px;
 }
+
+/* ── Live Trace & Path Replay animations ── */
+@keyframes knox-edge-flow {
+  to {
+    stroke-dashoffset: -26;
+  }
+}
+
+@keyframes knox-trace-pulse {
+  0%, 100% {
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--success) 75%, transparent),
+      0 0 18px color-mix(in srgb, var(--success) 45%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 5px color-mix(in srgb, var(--success) 40%, transparent),
+      0 0 28px color-mix(in srgb, var(--success) 65%, transparent);
+  }
+}
+
+.react-flow__node.knox-trace-active {
+  z-index: 40 !important;
+  opacity: 1 !important;
+  border-radius: var(--radius-card);
+  animation: knox-trace-pulse 1.5s ease-in-out infinite;
+  transition: opacity 220ms ease;
+}
+
+.react-flow__node.knox-trace-dim {
+  opacity: 0.22 !important;
+  transition: opacity 220ms ease;
+}
+
+.knox-edge-active {
+  animation: knox-edge-flow 0.9s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .react-flow__node.knox-trace-active {
+    animation: none;
+    box-shadow: 0 0 0 2px var(--success);
+  }
+  .knox-edge-active {
+    animation: none;
+  }
+}

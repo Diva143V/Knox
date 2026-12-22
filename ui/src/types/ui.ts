@@ -2,6 +2,7 @@
 
 export type SettingsTabId =
   | "general"
+  | "people"
   | "storage"
   | "model"
   | "graph"

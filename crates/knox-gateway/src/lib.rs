@@ -1,26 +1,31 @@
+pub mod admin;
 pub mod auth;
+mod http;
 pub mod sync;
 
-use std::collections::HashSet;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::collections::{HashMap, HashSet};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-pub use auth::{
-    AuthVerifier, CompositeVerifier, JwtClaimsVerifier, Principal, Scope, TokenVerifier, sign_hs256,
+pub use admin::{
+    AdminStore, ApiTokenSummary, AuditEntry, CreatedToken, Member, scopes_for_role,
 };
+pub use auth::{
+    AuthVerifier, CompositeVerifier, JwtClaimsVerifier, OidcConfig, Principal, Scope,
+    TokenVerifier, sign_hs256,
+};
+use knox::core::profile::Role;
 use knox::core::types::KnoxAction;
 use knox::kernel::KnoxKernel;
 use knox::storage::store::{ContextScope, GuardrailCheck, TraceAnchor, TraceOpts, WriteBatch};
-use ring::digest;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 pub use sync::{
     InMemorySyncAdapter, JsonlSyncAdapter, SyncDecision, SyncPullResponse, SyncPushReceipt,
-    SyncStore,
+    SyncRecordKind, SyncStore,
 };
 
 /// MCP Streamable HTTP protocol specification version advertised by the gateway.
@@ -48,6 +53,8 @@ pub struct GatewayConfig {
     pub public_url: Option<String>,
     /// Optional OAuth 2.1 authorization server URL advertised in RFC 9728 metadata.
     pub authorization_server: Option<String>,
+    /// Optional team/group allow-list enforced uniformly across ALL token verifiers.
+    pub allowed_teams: Vec<String>,
 }
 
 impl GatewayConfig {
@@ -58,7 +65,22 @@ impl GatewayConfig {
             egress_enabled,
             public_url: None,
             authorization_server: None,
+            allowed_teams: Vec::new(),
         }
+    }
+
+    /// Restricts all authenticated callers (static, DB-backed, and JWT) to at least one listed team.
+    pub fn with_allowed_teams(
+        mut self,
+        teams: impl IntoIterator<Item = impl Into<String>>,
+    ) -> Self {
+        self.allowed_teams = teams
+            .into_iter()
+            .map(Into::into)
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty())
+            .collect();
+        self
     }
 
     /// Adds an allowed browser `Origin` value (or `"*"` to allow all origins).
@@ -157,7 +179,10 @@ pub struct KnoxGateway {
     config: GatewayConfig,
     auth: Arc<dyn TokenVerifier>,
     kernel: Option<Arc<KnoxKernel>>,
+    kernel_org: Option<String>,
+    org_kernels: HashMap<String, Arc<KnoxKernel>>,
     sync_store: Arc<dyn SyncStore>,
+    admin_store: Arc<AdminStore>,
 }
 
 impl KnoxGateway {
@@ -167,7 +192,10 @@ impl KnoxGateway {
             config,
             auth: Arc::new(auth),
             kernel: None,
+            kernel_org: None,
+            org_kernels: HashMap::new(),
             sync_store: Arc::new(InMemorySyncAdapter::new()),
+            admin_store: Arc::new(AdminStore::in_memory()),
         }
     }
 
@@ -177,8 +205,44 @@ impl KnoxGateway {
             config,
             auth,
             kernel: None,
+            kernel_org: None,
+            org_kernels: HashMap::new(),
             sync_store: Arc::new(InMemorySyncAdapter::new()),
+            admin_store: Arc::new(AdminStore::in_memory()),
         }
+    }
+
+    /// Attaches a per-organization [`KnoxKernel`] ensuring strict multi-tenant isolation.
+    pub fn with_org_kernel(mut self, org: impl Into<String>, kernel: Arc<KnoxKernel>) -> Self {
+        self.org_kernels.insert(org.into(), kernel);
+        self
+    }
+
+    /// Restricts the fallback single-kernel instance to one owning organization.
+    pub fn with_kernel_org(mut self, org: impl Into<String>) -> Self {
+        self.kernel_org = Some(org.into());
+        self
+    }
+
+    fn kernel_for_org(&self, org: &str) -> Result<Option<&Arc<KnoxKernel>>, &'static str> {
+        if let Some(k) = self.org_kernels.get(org) {
+            return Ok(Some(k));
+        }
+        if let Some(k) = &self.kernel {
+            if let Some(owner) = self.kernel_org.as_deref()
+                && owner != org
+            {
+                return Err("cross_org_denied");
+            }
+            return Ok(Some(k));
+        }
+        Ok(None)
+    }
+
+    /// Attaches a persistent [`AdminStore`] for member/token/audit endpoints.
+    pub fn with_admin_store(mut self, admin_store: Arc<AdminStore>) -> Self {
+        self.admin_store = admin_store;
+        self
     }
 
     /// Attaches a [`KnoxKernel`] to serve live MCP tool calls.
@@ -215,6 +279,24 @@ impl KnoxGateway {
             .map(|(p, q)| (p, Some(q)))
             .unwrap_or((req.path.as_str(), None));
 
+        if req.method == "OPTIONS" {
+            return HttpResponse {
+                status: 204,
+                content_type: "text/plain".to_string(),
+                www_authenticate: None,
+                body: String::new(),
+            };
+        }
+
+        if req.method == "GET" && (route == "/healthz" || route == "/health") {
+            return HttpResponse {
+                status: 200,
+                content_type: "application/json".to_string(),
+                www_authenticate: None,
+                body: json!({ "status": "ok" }).to_string(),
+            };
+        }
+
         if req.method == "GET" && route == "/.well-known/oauth-protected-resource" {
             return self.oauth_protected_resource_metadata();
         }
@@ -231,6 +313,30 @@ impl KnoxGateway {
             };
         };
 
+        // Enforce member deactivation uniformly across static, DB-backed, and JWT verifiers.
+        if !self.admin_store.is_member_active(&principal.org, &principal.subject) {
+            return HttpResponse {
+                status: 401,
+                content_type: "application/json".to_string(),
+                www_authenticate: None,
+                body: json!({ "error": "member_deactivated" }).to_string(),
+            };
+        }
+
+        if !self.config.allowed_teams.is_empty()
+            && !principal
+                .teams
+                .iter()
+                .any(|t| self.config.allowed_teams.contains(t))
+        {
+            return HttpResponse {
+                status: 403,
+                content_type: "application/json".to_string(),
+                www_authenticate: None,
+                body: json!({ "error": "team_not_allowed" }).to_string(),
+            };
+        }
+
         match (req.method.as_str(), route) {
             ("POST", "/mcp") => {
                 if !principal.scopes.contains(&Scope::Read) {
@@ -241,7 +347,14 @@ impl KnoxGateway {
                         body: json!({ "error": "insufficient_scope" }).to_string(),
                     };
                 }
-                let payload = self.dispatch_mcp_body(&req.body, &principal);
+                let Some(payload) = self.dispatch_mcp_body(&req.body, &principal) else {
+                    return HttpResponse {
+                        status: 202,
+                        content_type: "application/json".to_string(),
+                        www_authenticate: None,
+                        body: String::new(),
+                    };
+                };
                 if req.accept_sse {
                     HttpResponse {
                         status: 200,
@@ -317,12 +430,112 @@ impl KnoxGateway {
                     };
                 }
                 let cursor = parse_cursor_param(query);
-                match self.sync_store.pull_decisions(&principal.org, cursor) {
-                    Ok(resp) => HttpResponse {
+                let repo_filter = parse_query_param(query, "repo");
+                match self.sync_store.pull_decisions_filtered(
+                    &principal.org,
+                    cursor,
+                    repo_filter.as_deref(),
+                ) {
+                    Ok(mut resp) => {
+                        // Apply the same targeted handoff visibility filter as knox_begin.
+                        resp.items.retain(|item| {
+                            item.kind != SyncRecordKind::Handoff
+                                || item.target_actors.is_empty()
+                                || item.actor == principal.subject
+                                || item.target_actors.contains(&principal.subject)
+                                || principal.teams.iter().any(|t| {
+                                    item.target_actors.contains(&format!("team:{t}"))
+                                })
+                        });
+                        HttpResponse {
+                            status: 200,
+                            content_type: "application/json".to_string(),
+                            www_authenticate: None,
+                            body: serde_json::to_string(&resp).unwrap_or_else(|_| "{}".to_string()),
+                        }
+                    }
+                    Err(e) => HttpResponse {
+                        status: 500,
+                        content_type: "application/json".to_string(),
+                        www_authenticate: None,
+                        body: json!({ "error": e.to_string() }).to_string(),
+                    },
+                }
+            }
+            ("GET", "/admin/members") => {
+                if !principal.scopes.contains(&Scope::Admin) {
+                    return HttpResponse {
+                        status: 403,
+                        content_type: "application/json".to_string(),
+                        www_authenticate: None,
+                        body: json!({ "error": "admin_scope_required" }).to_string(),
+                    };
+                }
+                let members = self.admin_store.list_members(&principal.org);
+                HttpResponse {
+                    status: 200,
+                    content_type: "application/json".to_string(),
+                    www_authenticate: None,
+                    body: serde_json::to_string(&json!({ "members": members }))
+                        .unwrap_or_else(|_| "{}".to_string()),
+                }
+            }
+            ("POST", "/admin/members") => {
+                if !principal.scopes.contains(&Scope::Admin) {
+                    return HttpResponse {
+                        status: 403,
+                        content_type: "application/json".to_string(),
+                        www_authenticate: None,
+                        body: json!({ "error": "admin_scope_required" }).to_string(),
+                    };
+                }
+                let Ok(val) = serde_json::from_str::<Value>(&req.body) else {
+                    return HttpResponse {
+                        status: 400,
+                        content_type: "application/json".to_string(),
+                        www_authenticate: None,
+                        body: json!({ "error": "invalid_json" }).to_string(),
+                    };
+                };
+                let Some(subject) = val.get("subject").and_then(Value::as_str).filter(|s| !s.trim().is_empty()) else {
+                    return HttpResponse {
+                        status: 400,
+                        content_type: "application/json".to_string(),
+                        www_authenticate: None,
+                        body: json!({ "error": "subject_required" }).to_string(),
+                    };
+                };
+                let display_name = val.get("display_name").and_then(Value::as_str).unwrap_or(subject);
+                let email = val.get("email").and_then(Value::as_str).map(ToString::to_string);
+                let role = match val.get("role").and_then(Value::as_str) {
+                    Some(raw) => match Role::parse_strict(raw) {
+                        Some(r) => r,
+                        None => {
+                            return HttpResponse {
+                                status: 400,
+                                content_type: "application/json".to_string(),
+                                www_authenticate: None,
+                                body: json!({ "error": "invalid_role" }).to_string(),
+                            };
+                        }
+                    },
+                    None => Role::Member,
+                };
+                let teams = parse_string_vec(val.get("teams"));
+                match self.admin_store.upsert_member(
+                    &principal.subject,
+                    subject,
+                    display_name,
+                    email,
+                    &principal.org,
+                    role,
+                    teams,
+                ) {
+                    Ok(member) => HttpResponse {
                         status: 200,
                         content_type: "application/json".to_string(),
                         www_authenticate: None,
-                        body: serde_json::to_string(&resp).unwrap_or_else(|_| "{}".to_string()),
+                        body: serde_json::to_string(&member).unwrap_or_else(|_| "{}".to_string()),
                     },
                     Err(e) => HttpResponse {
                         status: 500,
@@ -330,6 +543,195 @@ impl KnoxGateway {
                         www_authenticate: None,
                         body: json!({ "error": e.to_string() }).to_string(),
                     },
+                }
+            }
+            ("POST", "/admin/members/active") => {
+                if !principal.scopes.contains(&Scope::Admin) {
+                    return HttpResponse {
+                        status: 403,
+                        content_type: "application/json".to_string(),
+                        www_authenticate: None,
+                        body: json!({ "error": "admin_scope_required" }).to_string(),
+                    };
+                }
+                let Ok(val) = serde_json::from_str::<Value>(&req.body) else {
+                    return HttpResponse {
+                        status: 400,
+                        content_type: "application/json".to_string(),
+                        www_authenticate: None,
+                        body: json!({ "error": "invalid_json" }).to_string(),
+                    };
+                };
+                let Some(subject) = val.get("subject").and_then(Value::as_str).filter(|s| !s.trim().is_empty()) else {
+                    return HttpResponse {
+                        status: 400,
+                        content_type: "application/json".to_string(),
+                        www_authenticate: None,
+                        body: json!({ "error": "subject_required" }).to_string(),
+                    };
+                };
+                let Some(active) = val.get("active").and_then(Value::as_bool) else {
+                    return HttpResponse {
+                        status: 400,
+                        content_type: "application/json".to_string(),
+                        www_authenticate: None,
+                        body: json!({ "error": "active_bool_required" }).to_string(),
+                    };
+                };
+                match self.admin_store.set_member_active(&principal.subject, &principal.org, subject, active) {
+                    Ok(updated) => HttpResponse {
+                        status: if updated { 200 } else { 404 },
+                        content_type: "application/json".to_string(),
+                        www_authenticate: None,
+                        body: json!({ "updated": updated, "subject": subject, "active": active }).to_string(),
+                    },
+                    Err(e) => HttpResponse {
+                        status: 500,
+                        content_type: "application/json".to_string(),
+                        www_authenticate: None,
+                        body: json!({ "error": e.to_string() }).to_string(),
+                    },
+                }
+            }
+            ("GET", "/admin/tokens") => {
+                if !principal.scopes.contains(&Scope::Admin) {
+                    return HttpResponse {
+                        status: 403,
+                        content_type: "application/json".to_string(),
+                        www_authenticate: None,
+                        body: json!({ "error": "admin_scope_required" }).to_string(),
+                    };
+                }
+                let tokens = self.admin_store.list_tokens(&principal.org);
+                HttpResponse {
+                    status: 200,
+                    content_type: "application/json".to_string(),
+                    www_authenticate: None,
+                    body: serde_json::to_string(&json!({ "tokens": tokens }))
+                        .unwrap_or_else(|_| "{}".to_string()),
+                }
+            }
+            ("POST", "/admin/tokens") => {
+                if !principal.scopes.contains(&Scope::Admin) {
+                    return HttpResponse {
+                        status: 403,
+                        content_type: "application/json".to_string(),
+                        www_authenticate: None,
+                        body: json!({ "error": "admin_scope_required" }).to_string(),
+                    };
+                }
+                let Ok(val) = serde_json::from_str::<Value>(&req.body) else {
+                    return HttpResponse {
+                        status: 400,
+                        content_type: "application/json".to_string(),
+                        www_authenticate: None,
+                        body: json!({ "error": "invalid_json" }).to_string(),
+                    };
+                };
+                let Some(subject) = val.get("subject").and_then(Value::as_str).filter(|s| !s.trim().is_empty()) else {
+                    return HttpResponse {
+                        status: 400,
+                        content_type: "application/json".to_string(),
+                        www_authenticate: None,
+                        body: json!({ "error": "subject_required" }).to_string(),
+                    };
+                };
+                let label = val.get("label").and_then(Value::as_str).unwrap_or("");
+                let role = match val.get("role").and_then(Value::as_str) {
+                    Some(raw) => match Role::parse_strict(raw) {
+                        Some(r) => r,
+                        None => {
+                            return HttpResponse {
+                                status: 400,
+                                content_type: "application/json".to_string(),
+                                www_authenticate: None,
+                                body: json!({ "error": "invalid_role" }).to_string(),
+                            };
+                        }
+                    },
+                    None => Role::Member,
+                };
+                let teams = parse_string_vec(val.get("teams"));
+                let ttl_seconds = val.get("ttl_seconds").and_then(Value::as_u64);
+                match self.admin_store.create_token(
+                    &principal.subject,
+                    label,
+                    subject,
+                    &principal.org,
+                    role,
+                    teams,
+                    ttl_seconds,
+                ) {
+                    Ok(created) => HttpResponse {
+                        status: 201,
+                        content_type: "application/json".to_string(),
+                        www_authenticate: None,
+                        body: serde_json::to_string(&created).unwrap_or_else(|_| "{}".to_string()),
+                    },
+                    Err(e) => HttpResponse {
+                        status: 500,
+                        content_type: "application/json".to_string(),
+                        www_authenticate: None,
+                        body: json!({ "error": e.to_string() }).to_string(),
+                    },
+                }
+            }
+            ("POST", "/admin/tokens/revoke") => {
+                if !principal.scopes.contains(&Scope::Admin) {
+                    return HttpResponse {
+                        status: 403,
+                        content_type: "application/json".to_string(),
+                        www_authenticate: None,
+                        body: json!({ "error": "admin_scope_required" }).to_string(),
+                    };
+                }
+                let Ok(val) = serde_json::from_str::<Value>(&req.body) else {
+                    return HttpResponse {
+                        status: 400,
+                        content_type: "application/json".to_string(),
+                        www_authenticate: None,
+                        body: json!({ "error": "invalid_json" }).to_string(),
+                    };
+                };
+                let Some(token_id) = val.get("id").and_then(Value::as_str).filter(|s| !s.trim().is_empty()) else {
+                    return HttpResponse {
+                        status: 400,
+                        content_type: "application/json".to_string(),
+                        www_authenticate: None,
+                        body: json!({ "error": "token_id_required" }).to_string(),
+                    };
+                };
+                match self.admin_store.revoke_token(&principal.subject, &principal.org, token_id) {
+                    Ok(revoked) => HttpResponse {
+                        status: if revoked { 200 } else { 404 },
+                        content_type: "application/json".to_string(),
+                        www_authenticate: None,
+                        body: json!({ "revoked": revoked, "id": token_id }).to_string(),
+                    },
+                    Err(e) => HttpResponse {
+                        status: 500,
+                        content_type: "application/json".to_string(),
+                        www_authenticate: None,
+                        body: json!({ "error": e.to_string() }).to_string(),
+                    },
+                }
+            }
+            ("GET", "/admin/audit") => {
+                if !principal.scopes.contains(&Scope::Admin) {
+                    return HttpResponse {
+                        status: 403,
+                        content_type: "application/json".to_string(),
+                        www_authenticate: None,
+                        body: json!({ "error": "admin_scope_required" }).to_string(),
+                    };
+                }
+                let entries = self.admin_store.list_audit(&principal.org);
+                HttpResponse {
+                    status: 200,
+                    content_type: "application/json".to_string(),
+                    www_authenticate: None,
+                    body: serde_json::to_string(&json!({ "audit": entries }))
+                        .unwrap_or_else(|_| "{}".to_string()),
                 }
             }
             _ => HttpResponse {
@@ -370,56 +772,132 @@ impl KnoxGateway {
         }
     }
 
-    fn dispatch_mcp_body(&self, body: &str, principal: &Principal) -> String {
-        let parsed: Value = serde_json::from_str(body).unwrap_or_else(|_| json!({}));
+    fn dispatch_mcp_body(&self, body: &str, principal: &Principal) -> Option<String> {
+        let parsed: Value = match serde_json::from_str(body) {
+            Ok(v) => v,
+            Err(_) => {
+                return Some(
+                    json!({
+                        "jsonrpc": "2.0",
+                        "id": Value::Null,
+                        "error": { "code": -32700, "message": "Parse error" }
+                    })
+                    .to_string(),
+                );
+            }
+        };
+        let has_id = parsed.get("id").is_some();
         let id = parsed.get("id").cloned().unwrap_or(Value::Null);
         let method = parsed.get("method").and_then(Value::as_str).unwrap_or("");
         let params = parsed.get("params").cloned().unwrap_or_else(|| json!({}));
 
-        if let Some(ref kernel) = self.kernel {
-            match method {
-                "tools/list" => {
-                    return json!({
-                        "jsonrpc": "2.0",
-                        "id": id,
-                        "result": { "tools": kernel.tool_names() }
-                    })
-                    .to_string();
-                }
-                "tools/call" => {
-                    let name = params.get("name").and_then(Value::as_str).unwrap_or("");
-                    let args = params
-                        .get("arguments")
-                        .cloned()
-                        .unwrap_or_else(|| json!({}));
-                    let res = self.call_kernel_tool(kernel, name, &args, principal);
-                    return match res {
-                        Ok(val) => json!({
-                            "jsonrpc": "2.0",
-                            "id": id,
-                            "result": val
-                        })
-                        .to_string(),
-                        Err(msg) => json!({
-                            "jsonrpc": "2.0",
-                            "id": id,
-                            "error": { "code": -32000, "message": msg }
-                        })
-                        .to_string(),
-                    };
-                }
-                _ => {}
-            }
+        // JSON-RPC notifications carry no `id` and expect 202 Accepted with an empty body.
+        if !has_id && method.starts_with("notifications/") {
+            return None;
         }
 
-        json!({
-            "jsonrpc": "2.0",
-            "id": id,
-            "protocolVersion": MCP_SPEC_VERSION,
-            "tools": TOOL_NAMES,
-            "principal": principal.subject,
-        })
-        .to_string()
+        match method {
+            "initialize" => {
+                Some(
+                    json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "result": {
+                            "protocolVersion": MCP_SPEC_VERSION,
+                            "capabilities": {
+                                "tools": { "listChanged": false }
+                            },
+                            "serverInfo": {
+                                "name": "knox",
+                                "version": env!("CARGO_PKG_VERSION")
+                            }
+                        }
+                    })
+                    .to_string(),
+                )
+            }
+            "ping" => Some(
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "result": {}
+                })
+                .to_string(),
+            ),
+            "tools/list" => {
+                let tools: Vec<Value> = knox::mcp::tools::all_tools()
+                    .into_iter()
+                    .map(|t| {
+                        json!({
+                            "name": t.name,
+                            "description": t.description,
+                            "inputSchema": t.input_schema,
+                        })
+                    })
+                    .collect();
+                Some(
+                    json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "result": { "tools": tools }
+                    })
+                    .to_string(),
+                )
+            }
+            "tools/call" => {
+                let kernel = match self.kernel_for_org(&principal.org) {
+                    Ok(k) => k,
+                    Err(err) => {
+                        return Some(
+                            json!({
+                                "jsonrpc": "2.0",
+                                "id": id,
+                                "error": { "code": -32003, "message": err }
+                            })
+                            .to_string(),
+                        );
+                    }
+                };
+                let Some(kernel) = kernel else {
+                    return Some(
+                        json!({
+                            "jsonrpc": "2.0",
+                            "id": id,
+                            "error": { "code": -32000, "message": "kernel_not_attached" }
+                        })
+                        .to_string(),
+                    );
+                };
+                let name = params.get("name").and_then(Value::as_str).unwrap_or("");
+                let args = params
+                    .get("arguments")
+                    .cloned()
+                    .unwrap_or_else(|| json!({}));
+                let res = self.call_kernel_tool(kernel, name, &args, principal);
+                Some(match res {
+                    Ok(val) => json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "result": val
+                    })
+                    .to_string(),
+                    Err(msg) => json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "error": { "code": -32000, "message": msg }
+                    })
+                    .to_string(),
+                })
+            }
+            _ => Some(
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "error": { "code": -32601, "message": format!("Method not found: {method}") }
+                })
+                .to_string(),
+            ),
+        }
     }
 
     fn call_kernel_tool(
@@ -442,47 +920,72 @@ impl KnoxGateway {
                     .map_err(|e| e.to_string())
             }
             "knox_context" | "knox_begin" => {
-                let query = args
-                    .get("query")
-                    .and_then(Value::as_str)
-                    .map(ToString::to_string);
+                let project = opt_str(args, "project");
+                let query = opt_str(args, "query");
+                let cursor = opt_str(args, "cursor");
+                let files = str_vec(args, "files");
+                let symbols = str_vec(args, "symbols");
                 let budget = args
                     .get("budget")
                     .and_then(Value::as_u64)
                     .map(|n| n as usize)
                     .unwrap_or(1200);
                 let scope = ContextScope {
+                    project,
+                    files,
+                    symbols,
                     query,
-                    ..ContextScope::default()
+                    cursor,
                 };
                 let res = if name == "knox_begin" {
                     kernel.begin(scope, budget)
                 } else {
                     kernel.context(scope, budget)
                 };
-                res.and_then(|c| serde_json::to_value(c).map_err(Into::into))
-                    .map_err(|e| e.to_string())
+                let mut val = res
+                    .and_then(|c| serde_json::to_value(c).map_err(Into::into))
+                    .map_err(|e| e.to_string())?;
+                if name == "knox_begin" && self.config.egress_enabled
+                    && let Ok(pulled) = self.sync_store.pull_decisions_filtered(
+                        &principal.org,
+                        0,
+                        opt_str(args, "project").as_deref(),
+                    )
+                {
+                    let handoffs: Vec<&SyncDecision> = pulled
+                        .items
+                        .iter()
+                        .filter(|item| {
+                            item.kind == SyncRecordKind::Handoff
+                                && (item.target_actors.is_empty()
+                                    || item.target_actors.contains(&principal.subject)
+                                    || principal.teams.iter().any(|t| {
+                                        item.target_actors.contains(&format!("team:{t}"))
+                                    }))
+                        })
+                        .collect();
+                    if let Some(obj) = val.as_object_mut() {
+                        obj.insert(
+                            "remote_handoffs".to_string(),
+                            serde_json::to_value(handoffs).unwrap_or_else(|_| json!([])),
+                        );
+                    }
+                }
+                Ok(val)
             }
             "knox_check" => {
-                let files = args
-                    .get("files")
-                    .and_then(Value::as_array)
-                    .map(|arr| {
-                        arr.iter()
-                            .filter_map(Value::as_str)
-                            .map(ToString::to_string)
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                let intent = args
-                    .get("intent")
-                    .and_then(Value::as_str)
-                    .map(ToString::to_string);
+                let project = opt_str(args, "project");
+                let files = str_vec(args, "files");
+                let symbols = str_vec(args, "symbols");
+                let intent = opt_str(args, "intent");
+                let strict = args.get("strict").and_then(Value::as_bool).unwrap_or(false);
                 kernel
                     .check(GuardrailCheck {
+                        project,
                         files,
+                        symbols,
                         intent,
-                        ..GuardrailCheck::default()
+                        strict,
                     })
                     .and_then(|r| serde_json::to_value(r).map_err(Into::into))
                     .map_err(|e| e.to_string())
@@ -491,38 +994,116 @@ impl KnoxGateway {
                 if !principal.scopes.contains(&Scope::Write) {
                     return Err("write_scope_required".to_string());
                 }
-                let summary = args
-                    .get("summary")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string();
-                let action_type = args
-                    .get("action_type")
-                    .and_then(Value::as_str)
-                    .unwrap_or("decision")
-                    .to_string();
+                let batch_session =
+                    opt_str(args, "session_id").map(knox::core::ids::SessionId::from);
+                let batch_project = opt_str(args, "project").map(knox::core::ids::ProjectId::from);
+                let raw_entries: Vec<Value> = args
+                    .get("entries")
+                    .or_else(|| args.get("actions"))
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_else(|| vec![args.clone()]);
+                let actions: Vec<KnoxAction> = raw_entries
+                    .iter()
+                    .map(|entry| {
+                        parse_action_entry(
+                            entry,
+                            &principal.subject,
+                            &batch_session,
+                            &batch_project,
+                        )
+                    })
+                    .collect();
                 let batch = WriteBatch {
+                    project_id: batch_project,
+                    session_id: batch_session,
                     actor: principal.subject.clone(),
-                    actions: vec![KnoxAction {
-                        actor: principal.subject.clone(),
-                        action_type,
-                        summary,
-                        ..Default::default()
-                    }],
-                    ..Default::default()
+                    actions,
+                };
+                let sync_decisions: Vec<SyncDecision> = if self.config.egress_enabled && name == "knox_record" {
+                    let project_str = opt_str(args, "project");
+                    raw_entries
+                        .iter()
+                        .filter_map(|entry| {
+                            let summary = entry.get("summary").and_then(Value::as_str)?.to_string();
+                            let id = admin::sha256_hex(
+                                format!("{}|{}|{}", principal.org, principal.subject, summary).as_bytes(),
+                            );
+                            Some(SyncDecision {
+                                id,
+                                org: principal.org.clone(),
+                                actor: principal.subject.clone(),
+                                summary,
+                                payload: entry.clone(),
+                                repo: project_str.clone(),
+                                kind: SyncRecordKind::Decision,
+                                team: principal.teams.first().cloned(),
+                                target_actors: parse_string_vec(entry.get("target_actors")),
+                                supersedes: opt_str(entry, "supersedes"),
+                                created_at: opt_str(entry, "timestamp"),
+                                refs: parse_string_vec(entry.get("refs")),
+                            })
+                        })
+                        .collect()
+                } else {
+                    Vec::new()
                 };
                 let res = if name == "knox_update" {
                     kernel.update(batch)
                 } else {
                     kernel.record(batch)
                 };
-                res.and_then(|r| serde_json::to_value(r).map_err(Into::into))
-                    .map_err(|e| e.to_string())
+                let out = res
+                    .and_then(|r| serde_json::to_value(r).map_err(Into::into))
+                    .map_err(|e| e.to_string())?;
+                if !sync_decisions.is_empty()
+                    && let Err(e) = self.sync_store.push_decisions(&principal.org, sync_decisions)
+                {
+                    eprintln!(
+                        "knox-gateway error: failed to sync knox_record for org={}: {e}",
+                        principal.org
+                    );
+                }
+                Ok(out)
             }
             "knox_trace" => {
-                let fp = args.get("file_path").and_then(Value::as_str).unwrap_or("");
+                let from = opt_str(args, "from");
+                let to = opt_str(args, "to");
+                let file_path = opt_str(args, "file_path");
+                let symbol = opt_str(args, "symbol");
+                let anchor = match (from, to, file_path, symbol) {
+                    (Some(f), Some(t), _, _) => TraceAnchor::Path {
+                        from: knox::core::ids::ActionId::from(f),
+                        to: knox::core::ids::ActionId::from(t),
+                    },
+                    (_, _, Some(fp), Some(sym)) => TraceAnchor::CodeSymbol {
+                        file_path: fp,
+                        symbol: sym,
+                    },
+                    (Some(f), None, _, _) => {
+                        TraceAnchor::Action(knox::core::ids::ActionId::from(f))
+                    }
+                    (_, _, Some(fp), _) => TraceAnchor::FilePath(fp),
+                    _ => TraceAnchor::FilePath(String::new()),
+                };
+                let mut opts = TraceOpts {
+                    project: opt_str(args, "project"),
+                    ..TraceOpts::default()
+                };
+                if let Some(d) = args.get("depth").and_then(Value::as_u64) {
+                    opts.depth = d as usize;
+                }
+                if let Some(m) = args.get("max_nodes").and_then(Value::as_u64) {
+                    opts.max_nodes = m as usize;
+                }
+                if let Some(b) = args.get("budget").and_then(Value::as_u64) {
+                    opts.budget = b as usize;
+                }
+                if let Some(dir) = opt_str(args, "direction") {
+                    opts.direction = dir;
+                }
                 kernel
-                    .trace(TraceAnchor::FilePath(fp.to_string()), TraceOpts::default())
+                    .trace(anchor, opts)
                     .and_then(|t| serde_json::to_value(t).map_err(Into::into))
                     .map_err(|e| e.to_string())
             }
@@ -536,10 +1117,41 @@ impl KnoxGateway {
                     .and_then(Value::as_u64)
                     .map(|n| n as usize)
                     .unwrap_or(800);
-                kernel
+                let out = kernel
                     .handoff(&knox::core::ids::SessionId::from(sid), budget)
                     .and_then(|h| serde_json::to_value(h).map_err(Into::into))
-                    .map_err(|e| e.to_string())
+                    .map_err(|e| e.to_string())?;
+                if self.config.egress_enabled && principal.scopes.contains(&Scope::Write) {
+                    let summary = opt_str(args, "summary")
+                        .unwrap_or_else(|| format!("Handoff from {} (session {sid})", principal.subject));
+                    let id = admin::sha256_hex(
+                        format!("handoff|{}|{}|{sid}|{summary}", principal.org, principal.subject)
+                            .as_bytes(),
+                    );
+                    if let Err(e) = self.sync_store.push_decisions(
+                        &principal.org,
+                        vec![SyncDecision {
+                            id,
+                            org: principal.org.clone(),
+                            actor: principal.subject.clone(),
+                            summary,
+                            payload: out.clone(),
+                            repo: opt_str(args, "project"),
+                            kind: SyncRecordKind::Handoff,
+                            team: principal.teams.first().cloned(),
+                            target_actors: parse_string_vec(args.get("target_actors")),
+                            supersedes: None,
+                            created_at: None,
+                            refs: parse_string_vec(args.get("files")),
+                        }],
+                    ) {
+                        eprintln!(
+                            "knox-gateway error: failed to sync knox_handoff for org={}: {e}",
+                            principal.org
+                        );
+                    }
+                }
+                Ok(out)
             }
             other => Err(format!("unknown_tool: {other}")),
         }
@@ -587,28 +1199,59 @@ impl Drop for RunningGateway {
 }
 
 fn parse_cursor_param(query: Option<&str>) -> usize {
-    let Some(q) = query else {
-        return 0;
-    };
+    parse_query_param(query, "cursor")
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(0)
+}
+
+fn parse_query_param(query: Option<&str>, key: &str) -> Option<String> {
+    let q = query?;
     for pair in q.split('&') {
         if let Some((k, v)) = pair.split_once('=')
-            && k == "cursor"
+            && k == key
         {
-            return v.parse::<usize>().unwrap_or(0);
+            return Some(percent_decode(v));
         }
     }
-    0
+    None
+}
+
+fn percent_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 3])
+            && let Ok(val) = u8::from_str_radix(hex, 16)
+        {
+            out.push(val);
+            i += 3;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn parse_string_vec(value: Option<&Value>) -> Vec<String> {
+    value
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 fn sha256_hex(input: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let hash = digest::digest(&digest::SHA256, input);
-    let mut out = String::with_capacity(hash.as_ref().len() * 2);
-    for &b in hash.as_ref() {
-        out.push(HEX[(b >> 4) as usize] as char);
-        out.push(HEX[(b & 0x0f) as usize] as char);
-    }
-    out
+    admin::sha256_hex(input)
 }
 
 fn parse_sync_items(body: &str, principal: &Principal) -> Vec<SyncDecision> {
@@ -658,12 +1301,51 @@ fn parse_sync_items(body: &str, principal: &Principal) -> Vec<SyncDecision> {
                     );
                     sha256_hex(canonical.as_bytes())
                 });
+            let repo = item
+                .get("repo")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string);
+            let kind = item
+                .get("kind")
+                .and_then(|v| serde_json::from_value::<SyncRecordKind>(v.clone()).ok())
+                .unwrap_or_default();
+            let team = item
+                .get("team")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string)
+                .or_else(|| principal.teams.first().cloned());
+            let target_actors = parse_string_vec(item.get("target_actors"));
+            let supersedes = item
+                .get("supersedes")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string);
+            let created_at = item
+                .get("created_at")
+                .or_else(|| item.get("timestamp"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string);
+            let refs = parse_string_vec(item.get("refs"));
             Some(SyncDecision {
                 id,
                 org: principal.org.clone(),
                 actor: principal.subject.clone(),
                 summary,
                 payload: item,
+                repo,
+                kind,
+                team,
+                target_actors,
+                supersedes,
+                created_at,
+                refs,
             })
         })
         .collect()
@@ -674,11 +1356,20 @@ pub fn spawn_http_gateway(
     gateway: Arc<KnoxGateway>,
     addr: &str,
 ) -> std::io::Result<RunningGateway> {
+    const MAX_CONCURRENT_CONNECTIONS: usize = 128;
+    struct ConnGuard(Arc<AtomicUsize>);
+    impl Drop for ConnGuard {
+        fn drop(&mut self) {
+            self.0.fetch_sub(1, Ordering::AcqRel);
+        }
+    }
+
     let listener = TcpListener::bind(addr)?;
     let local_addr = listener.local_addr()?;
     listener.set_nonblocking(false)?;
     let stop = Arc::new(AtomicBool::new(false));
     let stop_bg = stop.clone();
+    let active_conns = Arc::new(AtomicUsize::new(0));
 
     let handle = thread::spawn(move || {
         while !stop_bg.load(Ordering::SeqCst) {
@@ -687,14 +1378,32 @@ pub fn spawn_http_gateway(
                     if stop_bg.load(Ordering::SeqCst) {
                         break;
                     }
+                    let prev = active_conns.fetch_add(1, Ordering::AcqRel);
+                    if prev >= MAX_CONCURRENT_CONNECTIONS {
+                        active_conns.fetch_sub(1, Ordering::AcqRel);
+                        let busy = HttpResponse {
+                            status: 503,
+                            content_type: "application/json".to_string(),
+                            www_authenticate: None,
+                            body: json!({ "error": "server_busy" }).to_string(),
+                        };
+                        let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+                        let _ = http::write_http_response(&mut stream, &busy);
+                        continue;
+                    }
                     let gw = gateway.clone();
+                    let guard = ConnGuard(active_conns.clone());
                     thread::spawn(move || {
+                        let _guard = guard;
                         if let Err(err) = stream.set_read_timeout(Some(Duration::from_secs(5))) {
                             eprintln!("knox-gateway failed to set read timeout: {err}");
                         }
-                        if let Some(req) = read_http_request(&mut stream) {
+                        if let Err(err) = stream.set_write_timeout(Some(Duration::from_secs(5))) {
+                            eprintln!("knox-gateway failed to set write timeout: {err}");
+                        }
+                        if let Some(req) = http::read_http_request(&mut stream) {
                             let resp = gw.handle(&req);
-                            if let Err(err) = write_http_response(&mut stream, &resp) {
+                            if let Err(err) = http::write_http_response(&mut stream, &resp) {
                                 eprintln!("knox-gateway failed to write HTTP response: {err}");
                             }
                         }
@@ -712,95 +1421,60 @@ pub fn spawn_http_gateway(
     })
 }
 
-const MAX_HTTP_BODY_BYTES: usize = 16 * 1024 * 1024;
-
-fn read_http_request(stream: &mut TcpStream) -> Option<HttpRequest> {
-    let mut reader = BufReader::new(stream.try_clone().ok()?);
-    let mut request_line = String::new();
-    if reader.read_line(&mut request_line).ok()? == 0 {
-        return None;
-    }
-    let mut parts = request_line.split_whitespace();
-    let method = parts.next()?.to_string();
-    let path = parts.next()?.to_string();
-
-    let mut authorization = None;
-    let mut origin = None;
-    let mut accept_sse = false;
-    let mut content_length = 0usize;
-
-    loop {
-        let mut line = String::new();
-        if reader.read_line(&mut line).ok()? == 0 {
-            break;
-        }
-        let trimmed = line.trim_end_matches(['\r', '\n']);
-        if trimmed.is_empty() {
-            break;
-        }
-        if let Some((k, v)) = trimmed.split_once(':') {
-            let key = k.trim().to_ascii_lowercase();
-            let val = v.trim();
-            match key.as_str() {
-                "authorization" => authorization = Some(val.to_string()),
-                "origin" => origin = Some(val.to_string()),
-                "accept" => accept_sse = val.to_ascii_lowercase().contains("text/event-stream"),
-                "content-length" => {
-                    let len = val.parse::<usize>().ok()?;
-                    if len > MAX_HTTP_BODY_BYTES {
-                        return None;
-                    }
-                    content_length = len;
-                }
-                _ => {}
-            }
-        }
-    }
-
-    let mut body_bytes = vec![0u8; content_length];
-    if content_length > 0 {
-        reader.read_exact(&mut body_bytes).ok()?;
-    }
-    let body = String::from_utf8_lossy(&body_bytes).to_string();
-
-    Some(HttpRequest {
-        method,
-        path,
-        authorization,
-        origin,
-        accept_sse,
-        body,
-    })
+fn opt_str(val: &Value, key: &str) -> Option<String> {
+    val.get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string)
 }
 
-fn write_http_response(stream: &mut TcpStream, resp: &HttpResponse) -> std::io::Result<()> {
-    let reason = match resp.status {
-        200 => "OK",
-        401 => "Unauthorized",
-        403 => "Forbidden",
-        404 => "Not Found",
-        _ => "Error",
+fn str_vec(val: &Value, key: &str) -> Vec<String> {
+    val.get(key)
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(ToString::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn parse_action_entry(
+    entry: &Value,
+    default_actor: &str,
+    default_session: &Option<knox::core::ids::SessionId>,
+    default_project: &Option<knox::core::ids::ProjectId>,
+) -> KnoxAction {
+    let mut action = KnoxAction {
+        // Always bind actor to the authenticated principal to prevent attribution spoofing.
+        actor: default_actor.to_string(),
+        action_type: opt_str(entry, "action_type").unwrap_or_else(|| "decision".to_string()),
+        summary: opt_str(entry, "summary").unwrap_or_default(),
+        rationale: opt_str(entry, "rationale"),
+        context_summary: opt_str(entry, "context_summary"),
+        files: str_vec(entry, "files"),
+        symbols: str_vec(entry, "symbols"),
+        tags: str_vec(entry, "tags"),
+        rejected_alternatives: str_vec(entry, "rejected_alternatives"),
+        session_id: opt_str(entry, "session_id")
+            .map(knox::core::ids::SessionId::from)
+            .or_else(|| default_session.clone()),
+        project_id: opt_str(entry, "project")
+            .map(knox::core::ids::ProjectId::from)
+            .or_else(|| default_project.clone()),
+        parent_action_id: opt_str(entry, "parent_action_id").map(knox::core::ids::ActionId::from),
+        supersedes: opt_str(entry, "supersedes").map(knox::core::ids::ActionId::from),
+        ..Default::default()
     };
-    let cache_header = if resp.content_type == "text/event-stream" {
-        "Cache-Control: no-cache\r\n"
-    } else {
-        ""
-    };
-    let auth_header = match resp.www_authenticate.as_deref() {
-        Some(val) => format!("WWW-Authenticate: {val}\r\n"),
-        None => String::new(),
-    };
-    let head = format!(
-        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\n{}{auth_header}Content-Length: {}\r\nConnection: close\r\n\r\n",
-        resp.status,
-        reason,
-        resp.content_type,
-        cache_header,
-        resp.body.len()
-    );
-    stream.write_all(head.as_bytes())?;
-    stream.write_all(resp.body.as_bytes())?;
-    stream.flush()
+    if let Some(id) = opt_str(entry, "id") {
+        action.id = knox::core::ids::ActionId::from(id);
+    }
+    if let Some(sig) = opt_str(entry, "significance") {
+        action.significance = Some(sig);
+    }
+    action
 }
 
 #[cfg(test)]
@@ -1003,6 +1677,13 @@ mod tests {
                     actor: "alice".to_string(),
                     summary: "Use KnoxStore seam".to_string(),
                     payload: json!({}),
+                    repo: None,
+                    kind: SyncRecordKind::Decision,
+                    team: None,
+                    target_actors: Vec::new(),
+                    supersedes: None,
+                    created_at: None,
+                    refs: Vec::new(),
                 }],
             )
             .unwrap();
@@ -1019,6 +1700,13 @@ mod tests {
                         actor: "alice".to_string(),
                         summary: "Use KnoxStore seam".to_string(),
                         payload: json!({}),
+                        repo: None,
+                        kind: SyncRecordKind::Decision,
+                        team: None,
+                        target_actors: Vec::new(),
+                        supersedes: None,
+                        created_at: None,
+                        refs: Vec::new(),
                     },
                     SyncDecision {
                         id: "d2".to_string(),
@@ -1026,6 +1714,13 @@ mod tests {
                         actor: "alice".to_string(),
                         summary: "Deduplicate sync IDs".to_string(),
                         payload: json!({}),
+                        repo: None,
+                        kind: SyncRecordKind::Decision,
+                        team: None,
+                        target_actors: Vec::new(),
+                        supersedes: None,
+                        created_at: None,
+                        refs: Vec::new(),
                     },
                 ],
             )

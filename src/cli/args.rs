@@ -54,6 +54,10 @@ pub enum Commands {
     Check(CheckArgs),
     /// Trace causal ancestry or downstream impact for an action or file.
     Trace(TraceArgs),
+    /// Explain a node's metadata, degree, and typed connections with provenance.
+    Explain(ExplainArgs),
+    /// Find the shortest causal path between two actions.
+    Path(PathArgs),
     /// Ingest new lines from an agent conversation transcript into project memory.
     Update(UpdateArgs),
     /// Manage the headless single-writer RelateDB broker daemon.
@@ -358,6 +362,10 @@ pub struct TraceArgs {
     #[arg(long)]
     pub from: Option<String>,
 
+    /// Optional destination action ID to compute the shortest causal path.
+    #[arg(long)]
+    pub to: Option<String>,
+
     /// Target file path to trace.
     #[arg(short, long)]
     pub file: Option<String>,
@@ -375,6 +383,47 @@ pub struct TraceArgs {
     pub direction: String,
 
     /// Token budget for trace output (default: 800).
+    #[arg(short, long, default_value = "800")]
+    pub budget: usize,
+
+    /// Format output as JSON instead of human-readable Markdown.
+    #[arg(long)]
+    pub json: bool,
+}
+
+/// Arguments for `knox explain`.
+#[derive(Args, Clone, Debug, PartialEq, Eq)]
+pub struct ExplainArgs {
+    /// Action ID or file path to explain.
+    pub target: String,
+
+    /// Maximum neighborhood nodes to explore.
+    #[arg(long, default_value = "200")]
+    pub max_nodes: usize,
+
+    /// Format output as JSON instead of human-readable text.
+    #[arg(long)]
+    pub json: bool,
+}
+
+/// Arguments for `knox path`.
+#[derive(Args, Clone, Debug, PartialEq, Eq)]
+pub struct PathArgs {
+    /// Source action ID.
+    pub from: String,
+
+    /// Target action ID.
+    pub to: String,
+
+    /// Traversal search depth limit.
+    #[arg(short, long, default_value = "10")]
+    pub depth: usize,
+
+    /// Maximum nodes to explore in the component.
+    #[arg(long, default_value = "200")]
+    pub max_nodes: usize,
+
+    /// Token budget for path output (default: 800).
     #[arg(short, long, default_value = "800")]
     pub budget: usize,
 
@@ -763,6 +812,8 @@ mod tests {
             "trace",
             "--from",
             "act_123",
+            "--to",
+            "act_456",
             "--direction",
             "descendants",
             "--depth",
@@ -773,11 +824,43 @@ mod tests {
         match cli.command {
             Some(Commands::Trace(args)) => {
                 assert_eq!(args.from, Some("act_123".to_string()));
+                assert_eq!(args.to, Some("act_456".to_string()));
                 assert_eq!(args.direction, "descendants");
                 assert_eq!(args.depth, 5);
                 assert!(args.json);
             }
             _ => panic!("Expected Trace subcommand"),
+        }
+    }
+
+    #[test]
+    fn test_parse_explain_subcommand() {
+        let cli =
+            KnoxCli::try_parse_from(["knox", "explain", "act_123", "--max-nodes", "50", "--json"])
+                .unwrap();
+        match cli.command {
+            Some(Commands::Explain(args)) => {
+                assert_eq!(args.target, "act_123");
+                assert_eq!(args.max_nodes, 50);
+                assert!(args.json);
+            }
+            _ => panic!("Expected Explain subcommand"),
+        }
+    }
+
+    #[test]
+    fn test_parse_path_subcommand() {
+        let cli =
+            KnoxCli::try_parse_from(["knox", "path", "act_1", "act_2", "--depth", "6", "--json"])
+                .unwrap();
+        match cli.command {
+            Some(Commands::Path(args)) => {
+                assert_eq!(args.from, "act_1");
+                assert_eq!(args.to, "act_2");
+                assert_eq!(args.depth, 6);
+                assert!(args.json);
+            }
+            _ => panic!("Expected Path subcommand"),
         }
     }
 }

@@ -345,18 +345,24 @@ mod tests {
     #[test]
     fn traces_shortest_path_with_edge_labels_and_provenance() {
         let db = KnoxDb::open_memory().unwrap();
-        let make = |id: &str, kind: &str, summary: &str, file: &str| crate::core::types::KnoxAction {
-            id: crate::core::ids::ActionId::from(id),
-            actor: "claude-code".to_string(),
-            action_type: kind.to_string(),
-            summary: summary.to_string(),
-            files: vec![file.to_string()],
-            timestamp: chrono::Utc::now(),
-            is_current: true,
-            ..Default::default()
-        };
+        let make =
+            |id: &str, kind: &str, summary: &str, file: &str| crate::core::types::KnoxAction {
+                id: crate::core::ids::ActionId::from(id),
+                actor: "claude-code".to_string(),
+                action_type: kind.to_string(),
+                summary: summary.to_string(),
+                files: vec![file.to_string()],
+                timestamp: chrono::Utc::now(),
+                is_current: true,
+                ..Default::default()
+            };
         let a = make("act_plan", "plan", "Use WAL mode", "src/storage/db.rs");
-        let b = make("act_impl", "decision", "Enable SQLite WAL", "src/storage/db.rs");
+        let b = make(
+            "act_impl",
+            "decision",
+            "Enable SQLite WAL",
+            "src/storage/db.rs",
+        );
         let c = make("act_verify", "write", "Add WAL test", "tests/db.rs");
 
         crate::storage::nodes::insert_action(&db, &a).unwrap();
@@ -398,7 +404,13 @@ mod tests {
         )
         .unwrap();
         assert_eq!(result.direction, "path");
-        assert!(result.markdown.contains("Shortest path from `act_plan` to `act_verify` (2 hops):"));
-        assert!(result.markdown.contains("act_plan --implements [EXTRACTED]--> act_impl --verifies [INFERRED]--> act_verify"));
+        assert!(
+            result
+                .markdown
+                .contains("Shortest path from `act_plan` to `act_verify` (2 hops):")
+        );
+        assert!(result.markdown.contains(
+            "act_plan --implements [EXTRACTED]--> act_impl --verifies [INFERRED]--> act_verify"
+        ));
     }
 }

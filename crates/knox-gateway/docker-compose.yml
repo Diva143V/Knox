@@ -1,0 +1,75 @@
+# Self-hosted Knox Gateway Docker Compose
+# Choose ONE exposure profile:
+#   1. Always-on VPS with Caddy auto-HTTPS:
+#        docker compose --profile caddy up -d
+#   2. Easy-free private team mesh with Tailscale (zero open ports):
+#        docker compose --profile tailscale up -d
+#   3. Easy-free public HTTPS with Cloudflare Tunnel (zero port forwarding):
+#        docker compose --profile cloudflared up -d
+#   4. Local loopback only:
+#        docker compose up -d
+
+services:
+  knox-gateway:
+    build:
+      context: ../..
+      dockerfile: crates/knox-gateway/Dockerfile
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      KNOX_GATEWAY_BIND: "0.0.0.0:8787"
+      KNOX_SYNC_DIR: "/data/sync"
+      KNOX_PROFILES_DIR: "/data/profiles"
+      KNOX_ADMIN_DIR: "/data/admin"
+    ports:
+      - "127.0.0.1:8787:8787"
+    volumes:
+      - knox-data:/data
+
+  # Option 1: Always-on VPS with automatic HTTPS via Caddy
+  caddy:
+    profiles: ["caddy"]
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - knox-gateway
+
+  # Option 2: Easy-free private network via Tailscale
+  tailscale:
+    profiles: ["tailscale"]
+    image: tailscale/tailscale:latest
+    restart: unless-stopped
+    environment:
+      TS_AUTHKEY: ${TS_AUTHKEY:-}
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_SERVE_CONFIG: /config/tailscale-serve.json
+    volumes:
+      - tailscale-state:/var/lib/tailscale
+      - ./tailscale-serve.json:/config/tailscale-serve.json:ro
+    depends_on:
+      - knox-gateway
+
+  # Option 3: Easy-free public HTTPS via Cloudflare Tunnel
+  cloudflared:
+    profiles: ["cloudflared"]
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}
+    depends_on:
+      - knox-gateway
+
+volumes:
+  knox-data:
+  caddy-data:
+  caddy-config:
+  tailscale-state:

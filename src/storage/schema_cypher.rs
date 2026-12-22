@@ -9,7 +9,7 @@ pub const CYPHER_CONSTRAINTS: &[&str] = &[
 
 pub const CYPHER_INDEXES: &[&str] = &[
     "CREATE FULLTEXT INDEX action_summary_ft IF NOT EXISTS FOR (a:Action) ON EACH [a.summary, a.action_type]",
-    "CREATE INDEX action_project_idx IF NOT EXISTS FOR (a:Action) ON (a.project_id, a.closedAt)",
+    "CREATE INDEX action_project_idx IF NOT EXISTS FOR (a:Action) ON (a.project_id, a.closed_at)",
     "CREATE INDEX code_symbol_file_idx IF NOT EXISTS FOR (s:CodeSymbol) ON (s.file_path, s.name)",
     "CREATE VECTOR INDEX action_embedding_vec IF NOT EXISTS FOR (a:Action) ON (a.embedding) OPTIONS {indexConfig: {`vector.dimensions`: 384, `vector.similarity_function`: 'cosine'}}",
 ];
@@ -29,7 +29,7 @@ pub const BRIDGE_EDGE_TYPES: &[&str] = &["DECIDED_ON", "AFFECTS_SYMBOL"];
 
 pub const CODE_EDGE_TYPES: &[&str] = &["CALLS", "IMPORTS", "IN_SUBSYSTEM"];
 
-pub const SHORTEST_PATH_CROSS_LAYER_CYPHER: &str = "MATCH (start), (target) WHERE start.key = $from OR start.id = $from MATCH p = shortestPath((start)-[:caused_by|supersedes|implements|depends_on|verifies|reverts|resolves|DECIDED_ON|AFFECTS_SYMBOL|CALLS|IMPORTS*1..$depth]-(target)) RETURN p LIMIT $limit";
+pub const SHORTEST_PATH_CROSS_LAYER_CYPHER: &str = "MATCH (start), (target) WHERE (start.key = $from OR start.id = $from) AND (target.key = $to OR target.id = $to) MATCH p = shortestPath((start)-[:caused_by|supersedes|implements|depends_on|verifies|reverts|resolves|DECIDED_ON|AFFECTS_SYMBOL|CALLS|IMPORTS*1..$depth]-(target)) RETURN p LIMIT $limit";
 
 pub fn action_labels(action_type: &str) -> &'static str {
     match action_type.to_ascii_lowercase().as_str() {

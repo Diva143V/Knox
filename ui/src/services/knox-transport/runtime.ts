@@ -2,7 +2,7 @@ export const isTauri =
   typeof window !== "undefined" &&
   ("__TAURI_INTERNALS__" in window || "__TAURI__" in window);
 
-export const isDemo = import.meta.env.VITE_DEMO === "1" || !isTauri;
+export const isDemo = import.meta.env.VITE_DEMO === "1";
 
 export function ensureRuntime(operation: string): void {
   if (!isTauri && !isDemo) {

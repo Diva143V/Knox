@@ -1,5 +1,5 @@
 use std::fs::{self, OpenOptions};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -86,11 +86,19 @@ impl BrokerClient {
 
     /// Sends a single request line and decodes the daemon's response line.
     pub fn send(&self, request: &BrokerRequest) -> KnoxResult<BrokerResponse> {
-        let mut stream = if let Ok(sock) = self.addr.parse::<SocketAddr>() {
-            TcpStream::connect_timeout(&sock, CONNECT_TIMEOUT)?
-        } else {
-            TcpStream::connect(&self.addr)?
-        };
+        const MAX_BROKER_FRAME_BYTES: u64 = 16 * 1024 * 1024;
+        let sock: SocketAddr = self.addr.parse().map_err(|_| {
+            KnoxError::InvalidInput(format!(
+                "Broker address must be a loopback socket address: {}",
+                self.addr
+            ))
+        })?;
+        if !sock.ip().is_loopback() {
+            return Err(KnoxError::InvalidInput(format!(
+                "Refusing non-loopback broker address: {sock}"
+            )));
+        }
+        let mut stream = TcpStream::connect_timeout(&sock, CONNECT_TIMEOUT)?;
         if let Err(err) = stream.set_read_timeout(Some(IO_TIMEOUT)) {
             tracing::debug!(error = %err, "Failed to set broker stream read timeout");
         }
@@ -100,9 +108,14 @@ impl BrokerClient {
         let payload = serde_json::to_string(request)?;
         writeln!(stream, "{payload}")?;
         stream.flush()?;
-        let mut reader = BufReader::new(stream);
+        let mut reader = BufReader::new(stream.take(MAX_BROKER_FRAME_BYTES + 1));
         let mut line = String::new();
-        reader.read_line(&mut line)?;
+        let bytes = reader.read_line(&mut line)?;
+        if bytes as u64 > MAX_BROKER_FRAME_BYTES {
+            return Err(KnoxError::InvalidInput(
+                "Broker response exceeded maximum frame size".to_string(),
+            ));
+        }
         let resp: BrokerResponse = serde_json::from_str(line.trim())?;
         Ok(resp)
     }

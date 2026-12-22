@@ -49,6 +49,12 @@ export const CausalEdge = memo(function CausalEdge({
 
   const relation = ((data?.relation as string) || "follows").toLowerCase();
   const style = RELATION_STYLE[relation] || RELATION_STYLE.follows;
+  const isHighlighted = Boolean(data?.highlighted);
+  const isDimmed = Boolean(data?.dimmed);
+  const provenance = (data?.provenance as string | undefined) || undefined;
+
+  const labelText =
+    isHighlighted && provenance ? `${style.label} · ${provenance}` : style.label;
 
   return (
     <>
@@ -56,11 +62,20 @@ export const CausalEdge = memo(function CausalEdge({
         id={id}
         path={edgePath}
         markerEnd={markerEnd}
+        className={isHighlighted ? "knox-edge-active" : undefined}
         style={{
-          stroke: style.stroke,
-          strokeWidth: selected ? 2 : 1.25,
-          strokeDasharray: style.dashed ? "4 3" : undefined,
-          opacity: selected ? 1 : 0.75,
+          stroke: isHighlighted ? "var(--success)" : style.stroke,
+          strokeWidth: isHighlighted ? 2.75 : selected ? 2 : 1.25,
+          strokeDasharray: isHighlighted
+            ? "8 5"
+            : style.dashed
+              ? "4 3"
+              : undefined,
+          opacity: isHighlighted ? 1 : isDimmed ? 0.14 : selected ? 1 : 0.75,
+          filter: isHighlighted
+            ? "drop-shadow(0 0 6px color-mix(in srgb, var(--success) 70%, transparent))"
+            : undefined,
+          transition: "opacity 220ms ease, stroke-width 220ms ease",
         }}
       />
       <EdgeLabelRenderer>
@@ -69,10 +84,16 @@ export const CausalEdge = memo(function CausalEdge({
             position: "absolute",
             transform: `translate(-50%, -50%) translate(${labelX}px,${labelY}px)`,
             pointerEvents: "none",
+            opacity: isHighlighted ? 1 : isDimmed ? 0.15 : 1,
+            transition: "opacity 220ms ease",
           }}
-          className="px-1 py-0.5 rounded-[var(--radius-control)] text-3xs font-mono bg-card border border-border text-muted-foreground select-none nodrag nopan"
+          className={
+            isHighlighted
+              ? "px-1.5 py-0.5 rounded-[var(--radius-control)] text-3xs font-mono font-semibold bg-card border border-success text-success shadow-sm select-none nodrag nopan"
+              : "px-1 py-0.5 rounded-[var(--radius-control)] text-3xs font-mono bg-card border border-border text-muted-foreground select-none nodrag nopan"
+          }
         >
-          {style.label}
+          {labelText}
         </div>
       </EdgeLabelRenderer>
     </>

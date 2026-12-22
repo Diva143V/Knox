@@ -1,0 +1,6 @@
+# Replace knox.example.com with your real domain
+knox.example.com {
+    reverse_proxy knox-gateway:8787 {
+        flush_interval -1
+    }
+}

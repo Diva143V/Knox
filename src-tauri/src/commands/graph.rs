@@ -43,3 +43,48 @@ pub async fn update_action(
     .await
     .map_err(|e| e.to_string())?
 }
+
+/// Explains a graph node's metadata, degree, and typed connections with provenance tags.
+#[tauri::command]
+pub async fn explain_node(
+    state: State<'_, AppState>,
+    target: String,
+    max_nodes: Option<usize>,
+) -> Result<knox::commands::explain::ExplainResult, String> {
+    let db = state.db.clone();
+    tokio::task::spawn_blocking(move || {
+        let db = db.blocking_lock();
+        knox::commands::explain::cmd_explain(&db, &target, max_nodes.unwrap_or(200))
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Traces the shortest directed causal path between two action IDs with edge provenance.
+#[tauri::command]
+pub async fn trace_path(
+    state: State<'_, AppState>,
+    from: String,
+    to: String,
+    depth: Option<usize>,
+    max_nodes: Option<usize>,
+    budget: Option<usize>,
+) -> Result<knox::core::types::TraceResult, String> {
+    let db = state.db.clone();
+    tokio::task::spawn_blocking(move || {
+        let db = db.blocking_lock();
+        let input = knox::commands::trace::TraceParams {
+            from: Some(from),
+            to: Some(to),
+            depth: depth.or(Some(10)),
+            max_nodes: max_nodes.or(Some(200)),
+            budget: budget.or(Some(1200)),
+            format: Some("json".to_string()),
+            ..Default::default()
+        };
+        knox::commands::trace::cmd_trace(&db, input).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}

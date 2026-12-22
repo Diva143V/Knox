@@ -1,5 +1,5 @@
 use std::fs;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -115,11 +115,21 @@ fn handle_connection(
     profile_id: &str,
     stop: &Arc<AtomicBool>,
 ) -> KnoxResult<()> {
-    let mut reader = BufReader::new(stream.try_clone()?);
+    const MAX_BROKER_FRAME_BYTES: u64 = 16 * 1024 * 1024;
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
+    let mut reader = BufReader::new(stream.try_clone()?.take(MAX_BROKER_FRAME_BYTES + 1));
     let mut writer = stream;
     let mut line = String::new();
     let bytes = reader.read_line(&mut line)?;
     if bytes == 0 {
+        return Ok(());
+    }
+    if bytes as u64 > MAX_BROKER_FRAME_BYTES {
+        let resp = BrokerResponse::Error {
+            message: "Broker request exceeded maximum frame size".to_string(),
+        };
+        writeln!(writer, "{}", serde_json::to_string(&resp)?)?;
         return Ok(());
     }
     let req: BrokerRequest = match serde_json::from_str(line.trim()) {

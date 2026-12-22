@@ -16,6 +16,8 @@ pub mod queries;
 pub mod record;
 pub mod registry;
 pub mod relate_adapter;
+mod relate_adapter_trace;
+mod relate_cypher;
 pub mod schema_cypher;
 pub mod sessions;
 pub mod snapshot;

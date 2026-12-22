@@ -7,8 +7,8 @@ use knox::kernel::KnoxKernel;
 use knox::storage::relate_adapter::{OpenMode, RelateAdapter, RelateConfig};
 use knox_gateway::sync::JsonlSyncAdapter;
 use knox_gateway::{
-    AuthVerifier, CompositeVerifier, GatewayConfig, JwtClaimsVerifier, KnoxGateway, Principal,
-    Scope, TokenVerifier, spawn_http_gateway,
+    AdminStore, AuthVerifier, CompositeVerifier, GatewayConfig, JwtClaimsVerifier, KnoxGateway,
+    Principal, Scope, TokenVerifier, spawn_http_gateway,
 };
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -19,6 +19,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let profile_id =
         std::env::var("KNOX_GATEWAY_PROFILE").unwrap_or_else(|_| "gateway".to_string());
     let sync_dir = std::env::var("KNOX_SYNC_DIR").unwrap_or_else(|_| ".knox-sync".to_string());
+    let admin_dir = std::env::var("KNOX_ADMIN_DIR").unwrap_or_else(|_| ".knox-admin".to_string());
 
     let mut config = GatewayConfig::new(egress);
     if let Ok(origins) = std::env::var("KNOX_ALLOWED_ORIGINS") {
@@ -43,6 +44,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .collect()
         })
         .unwrap_or_default();
+    config = config.with_allowed_teams(allowed_teams.clone());
+    if std::env::var("KNOX_OIDC_ISSUER")
+        .ok()
+        .is_some_and(|s| !s.trim().is_empty())
+    {
+        eprintln!(
+            "knox-gateway warning: KNOX_OIDC_ISSUER is set, but live JWKS/OIDC verification is not yet implemented in this build"
+        );
+    }
 
     let mut static_auth = AuthVerifier::new();
     if let Ok(tokens) = std::env::var("KNOX_STATIC_TOKENS") {
@@ -51,16 +61,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if let (Some(tok), Some(sub), Some(org)) = (parts.next(), parts.next(), parts.next()) {
                 let mut scopes = HashSet::new();
                 scopes.insert(Scope::Read);
-                if parts.next().is_some_and(|s| s == "write") {
-                    scopes.insert(Scope::Write);
+                match parts.next().map(str::trim) {
+                    Some("write") => {
+                        scopes.insert(Scope::Write);
+                    }
+                    Some("admin") => {
+                        scopes.insert(Scope::Write);
+                        scopes.insert(Scope::Admin);
+                    }
+                    _ => {}
                 }
+                let teams: Vec<String> = parts
+                    .next()
+                    .map(|raw| {
+                        raw.split('+')
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(ToString::to_string)
+                            .collect()
+                    })
+                    .unwrap_or_default();
                 static_auth.register_token(
                     tok,
                     Principal {
                         subject: sub.to_string(),
                         org: org.to_string(),
                         scopes,
-                        teams: Vec::new(),
+                        teams,
                     },
                 );
             }
@@ -97,11 +124,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Some(Arc::new(verifier) as Arc<dyn TokenVerifier>)
         }
         Err(_) => {
-            if !allowed_teams.is_empty() {
-                eprintln!(
-                    "knox-gateway warning: KNOX_ALLOWED_TEAMS is set but KNOX_JWT_SECRET is unset; team RBAC applies only to JWTs"
-                );
-            }
+    if !allowed_teams.is_empty() {
+        eprintln!(
+            "knox-gateway auth: team RBAC allow-list active for all verifiers ({})",
+            allowed_teams.join(",")
+        );
+    }
             None
         }
     };
@@ -130,21 +158,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
     }
 
-    let auth: Arc<dyn TokenVerifier> = match (has_static, jwt_verifier) {
-        (true, Some(jwt)) => Arc::new(
-            CompositeVerifier::new()
-                .with_verifier(Arc::new(static_auth))
-                .with_verifier(jwt),
-        ),
-        (false, Some(jwt)) => jwt,
-        (true, None) => Arc::new(static_auth),
-        (false, None) => {
-            eprintln!(
-                "knox-gateway warning: neither KNOX_STATIC_TOKENS nor KNOX_JWT_SECRET is set; all requests will return 401"
-            );
-            Arc::new(static_auth)
-        }
-    };
+    let admin_store = Arc::new(AdminStore::open_dir(&admin_dir)?);
+    let mut composite = CompositeVerifier::new().with_verifier(admin_store.clone());
+    if has_static {
+        composite = composite.with_verifier(Arc::new(static_auth));
+    }
+    if let Some(jwt) = jwt_verifier {
+        composite = composite.with_verifier(jwt);
+    }
+    if !has_static && std::env::var("KNOX_JWT_SECRET").is_err() {
+        eprintln!(
+            "knox-gateway info: no static or JWT auth configured; use persisted tokens in {admin_dir}"
+        );
+    }
+    let auth: Arc<dyn TokenVerifier> = Arc::new(composite);
 
     let paths = ProfilePaths::resolve(ProfileId::sanitize(&profile_id));
     paths.ensure_dirs()?;
@@ -169,7 +196,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let gateway = Arc::new(
         KnoxGateway::with_verifier(config, auth)
             .with_kernel(kernel)
-            .with_sync_store(sync_store),
+            .with_sync_store(sync_store)
+            .with_admin_store(admin_store),
     );
     let running = spawn_http_gateway(gateway, &bind)?;
     println!("knox-gateway listening on http://{}", running.addr());

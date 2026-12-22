@@ -255,9 +255,19 @@ pub fn sanitize_prompt(text: &str) -> String {
     for _ in 0..10 {
         let mut changed = false;
         for (pattern, replacement) in escape_patterns {
-            while let Some(pos) = sanitized.to_ascii_lowercase().find(pattern) {
-                sanitized.replace_range(pos..pos + pattern.len(), replacement);
-                changed = true;
+            loop {
+                // `to_ascii_lowercase` preserves exact UTF-8 byte length for every character.
+                let lower = sanitized.to_ascii_lowercase();
+                let Some(pos) = lower.find(pattern) else {
+                    break;
+                };
+                let end = pos + pattern.len();
+                if sanitized.is_char_boundary(pos) && sanitized.is_char_boundary(end) {
+                    sanitized.replace_range(pos..end, replacement);
+                    changed = true;
+                } else {
+                    break;
+                }
             }
         }
         if !changed {

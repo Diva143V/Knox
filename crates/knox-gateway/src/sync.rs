@@ -7,7 +7,18 @@ use std::sync::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// A single decision record replicated through the gateway sync endpoint.
+/// Classification of a replicated record in the shared team knowledge graph.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SyncRecordKind {
+    #[default]
+    Decision,
+    Handoff,
+    CheckRule,
+    Tombstone,
+}
+
+/// A single decision or handoff record replicated through the gateway sync endpoint.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SyncDecision {
     /// Unique identifier used for deduplication within an organization.
@@ -16,11 +27,32 @@ pub struct SyncDecision {
     pub org: String,
     /// Principal subject that submitted the decision.
     pub actor: String,
-    /// Human-readable summary of the decision.
+    /// Human-readable summary of the decision or handoff.
     pub summary: String,
     /// Raw JSON payload accompanying the decision.
     #[serde(default)]
     pub payload: Value,
+    /// Optional normalized repository identifier (`ProfileId` or `owner/repo`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo: Option<String>,
+    /// Record classification for hybrid sync and agent-to-agent handoffs.
+    #[serde(default)]
+    pub kind: SyncRecordKind,
+    /// Optional team tag associated with this record.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team: Option<String>,
+    /// Optional recipient handles or team tags (`["bob", "team:ui"]`) for handoffs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub target_actors: Vec<String>,
+    /// Optional decision ID that this record supersedes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supersedes: Option<String>,
+    /// Optional RFC 3339 creation timestamp.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_at: Option<String>,
+    /// Optional file paths or symbol references linked to this record.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refs: Vec<String>,
 }
 
 /// Receipt returned after pushing decisions into a [`SyncStore`].
@@ -56,6 +88,21 @@ pub trait SyncStore: Send + Sync {
 
     /// Returns decisions for `org` starting at `cursor`.
     fn pull_decisions(&self, org: &str, cursor: usize) -> std::io::Result<SyncPullResponse>;
+
+    /// Returns decisions for `org` optionally filtered to a single normalized `repo` identifier.
+    fn pull_decisions_filtered(
+        &self,
+        org: &str,
+        cursor: usize,
+        repo: Option<&str>,
+    ) -> std::io::Result<SyncPullResponse> {
+        let mut resp = self.pull_decisions(org, cursor)?;
+        if let Some(target_repo) = repo.map(str::trim).filter(|s| !s.is_empty()) {
+            resp.items
+                .retain(|item| item.repo.as_deref() == Some(target_repo));
+        }
+        Ok(resp)
+    }
 }
 
 /// Non-persistent in-memory [`SyncStore`] used by default and in tests.
@@ -126,17 +173,9 @@ impl JsonlSyncAdapter {
     }
 
     fn org_file(&self, org: &str) -> PathBuf {
-        let safe: String = org
-            .chars()
-            .map(|c| {
-                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
-                    c
-                } else {
-                    '_'
-                }
-            })
-            .collect();
-        self.base_dir.join(safe).join("decisions.jsonl")
+        // Use a collision-free SHA-256 digest so distinct orgs like "a/b" and "a_b" never merge.
+        let hash = crate::admin::sha256_hex(org.as_bytes());
+        self.base_dir.join(format!("org-{}", &hash[..16])).join("decisions.jsonl")
     }
 
     fn read_all(path: &Path) -> std::io::Result<Vec<SyncDecision>> {
@@ -146,15 +185,23 @@ impl JsonlSyncAdapter {
         let file = File::open(path)?;
         let reader = BufReader::new(file);
         let mut out = Vec::new();
-        for line in reader.lines() {
+        for (line_idx, line) in reader.lines().enumerate() {
             let line = line?;
             let trimmed = line.trim();
             if trimmed.is_empty() {
                 continue;
             }
-            if let Ok(item) = serde_json::from_str::<SyncDecision>(trimmed) {
-                out.push(item);
-            }
+            let item = serde_json::from_str::<SyncDecision>(trimmed).map_err(|e| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!(
+                        "Corrupt JSONL line {} in {}: {e}",
+                        line_idx + 1,
+                        path.display()
+                    ),
+                )
+            })?;
+            out.push(item);
         }
         Ok(out)
     }
@@ -188,7 +235,7 @@ impl JsonlSyncAdapter {
                 writeln!(file, "{line}")?;
                 accepted += 1;
             }
-            file.flush()?;
+            file.sync_all()?;
         }
 
         Ok(SyncPushReceipt {

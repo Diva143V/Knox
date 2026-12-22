@@ -89,6 +89,7 @@ impl GraphCache {
         // Cache miss: load from storage based on scope
         let graph = if let Some(ref fp) = key.file_path {
             let filter = QueryFilter {
+                project: key.project_id.as_ref().map(|p| p.to_string()),
                 file_path: Some(fp.clone()),
                 current_only: false,
                 limit: 100,

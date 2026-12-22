@@ -142,13 +142,14 @@ fn test_readme_has_no_bare_percentages_in_prose() {
         // Find matches of \b\d+%\b
         for word in scrubbed_env.split_whitespace() {
             let clean = word.trim_matches(|c: char| !c.is_alphanumeric() && c != '%');
-            if let Some(num_part) = clean.strip_suffix('%') {
-                if num_part.chars().all(|c| c.is_ascii_digit()) && !num_part.is_empty() {
-                    panic!(
-                        "Found bare prose percentage '{clean}' on README.md line {}: {line}",
-                        line_num + 1
-                    );
-                }
+            if let Some(num_part) = clean.strip_suffix('%')
+                && num_part.chars().all(|c| c.is_ascii_digit())
+                && !num_part.is_empty()
+            {
+                panic!(
+                    "Found bare prose percentage '{clean}' on README.md line {}: {line}",
+                    line_num + 1
+                );
             }
         }
     }
