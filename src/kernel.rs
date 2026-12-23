@@ -9,10 +9,11 @@ use serde_json::Value;
 
 use crate::commands::trace::TraceResult;
 use crate::core::error::{KnoxError, KnoxResult};
-use crate::core::ids::SessionId;
+use crate::core::ids::{ActionId, ProjectId, SessionId};
 use crate::core::ledger::{TokenEntry, TokenLedger};
 use crate::core::telemetry::{OtelSpan, SpanWriter};
 use crate::core::tools_catalog::{LISTED_TOOL_NAMES, TOOL_COUNT};
+use crate::core::types::KnoxAction;
 use crate::models::profile::ModelProfileKind;
 use crate::models::router::ModelRouter;
 use crate::models::traits::AskRequest;
@@ -482,6 +483,192 @@ impl KnoxKernel {
         res
     }
 
+    /// Dispatches one of the 8 canonical MCP tools through this kernel.
+    pub fn dispatch_tool(&self, name: &str, args: &Value, actor: &str) -> KnoxResult<Value> {
+        let opt_str = |key: &str| {
+            args.get(key)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string)
+        };
+        let str_vec = |key: &str| -> Vec<String> {
+            args.get(key)
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(ToString::to_string)
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+
+        match name {
+            "knox_context" | "knox_begin" => {
+                let budget = args
+                    .get("budget")
+                    .and_then(Value::as_u64)
+                    .map(|n| n as usize)
+                    .unwrap_or(1200);
+                let scope = ContextScope {
+                    project: opt_str("project"),
+                    files: str_vec("files"),
+                    symbols: str_vec("symbols"),
+                    query: opt_str("query"),
+                    cursor: opt_str("cursor"),
+                };
+                let res = if name == "knox_begin" {
+                    self.begin(scope, budget)?
+                } else {
+                    self.context(scope, budget)?
+                };
+                Ok(serde_json::to_value(res)?)
+            }
+            "knox_check" => {
+                let report = self.check(GuardrailCheck {
+                    project: opt_str("project"),
+                    files: str_vec("files"),
+                    symbols: str_vec("symbols"),
+                    intent: opt_str("intent"),
+                    strict: args.get("strict").and_then(Value::as_bool).unwrap_or(false),
+                })?;
+                Ok(serde_json::to_value(report)?)
+            }
+            "knox_trace" => {
+                let anchor = match (
+                    opt_str("from"),
+                    opt_str("to"),
+                    opt_str("file_path"),
+                    opt_str("symbol"),
+                ) {
+                    (Some(f), Some(t), _, _) => TraceAnchor::Path {
+                        from: ActionId::from(f),
+                        to: ActionId::from(t),
+                    },
+                    (_, _, Some(fp), Some(sym)) => TraceAnchor::CodeSymbol {
+                        file_path: fp,
+                        symbol: sym,
+                    },
+                    (Some(f), None, _, _) => TraceAnchor::Action(ActionId::from(f)),
+                    (_, _, Some(fp), _) => TraceAnchor::FilePath(fp),
+                    _ => TraceAnchor::FilePath(String::new()),
+                };
+                let mut opts = TraceOpts {
+                    project: opt_str("project"),
+                    ..TraceOpts::default()
+                };
+                if let Some(d) = args.get("depth").and_then(Value::as_u64) {
+                    opts.depth = d as usize;
+                }
+                if let Some(m) = args.get("max_nodes").and_then(Value::as_u64) {
+                    opts.max_nodes = m as usize;
+                }
+                if let Some(b) = args.get("budget").and_then(Value::as_u64) {
+                    opts.budget = b as usize;
+                }
+                if let Some(dir) = opt_str("direction") {
+                    opts.direction = dir;
+                }
+                Ok(serde_json::to_value(self.trace(anchor, opts)?)?)
+            }
+            "knox_ask" => {
+                let question = opt_str("question").unwrap_or_default();
+                let require_remote = args
+                    .get("require_remote")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                Ok(serde_json::to_value(self.ask(&question, require_remote)?)?)
+            }
+            "knox_record" | "knox_update" => {
+                let session_id = opt_str("session_id").map(SessionId::from);
+                let project_id = opt_str("project").map(ProjectId::from);
+                let raw_entries: Vec<Value> = args
+                    .get("entries")
+                    .or_else(|| args.get("actions"))
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_else(|| vec![args.clone()]);
+                let actions = raw_entries
+                    .iter()
+                    .map(|entry| {
+                        let summary = entry
+                            .get("summary")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string();
+                        let action_type = entry
+                            .get("action_type")
+                            .or_else(|| entry.get("kind"))
+                            .and_then(Value::as_str)
+                            .unwrap_or("decision")
+                            .to_string();
+                        let rationale = entry
+                            .get("rationale")
+                            .or_else(|| entry.get("why"))
+                            .and_then(Value::as_str)
+                            .map(ToString::to_string);
+                        let list = |k: &str| -> Vec<String> {
+                            entry
+                                .get(k)
+                                .and_then(Value::as_array)
+                                .map(|a| {
+                                    a.iter()
+                                        .filter_map(Value::as_str)
+                                        .map(ToString::to_string)
+                                        .collect()
+                                })
+                                .unwrap_or_default()
+                        };
+                        KnoxAction {
+                            project_id: project_id.clone(),
+                            session_id: session_id.clone(),
+                            actor: entry
+                                .get("actor")
+                                .and_then(Value::as_str)
+                                .unwrap_or(actor)
+                                .to_string(),
+                            action_type,
+                            summary,
+                            rationale,
+                            files: list("files"),
+                            symbols: list("symbols"),
+                            tags: list("tags"),
+                            ..Default::default()
+                        }
+                    })
+                    .collect();
+                let batch = WriteBatch {
+                    project_id,
+                    session_id,
+                    actor: actor.to_string(),
+                    actions,
+                };
+                let receipt = if name == "knox_update" {
+                    self.update(batch)?
+                } else {
+                    self.record(batch)?
+                };
+                Ok(serde_json::to_value(receipt)?)
+            }
+            "knox_handoff" => {
+                let sid =
+                    SessionId::from(opt_str("session_id").unwrap_or_else(|| "default".into()));
+                let budget = args
+                    .get("budget")
+                    .and_then(Value::as_u64)
+                    .map(|n| n as usize)
+                    .unwrap_or(800);
+                Ok(serde_json::to_value(self.handoff(&sid, budget)?)?)
+            }
+            _ => Err(KnoxError::InvalidInput(format!(
+                "Unknown Knox tool: {name}"
+            ))),
+        }
+    }
+
     /// Records an external tool event into both the token ledger and optional span writer.
     pub fn record_tool_event(&self, event: ToolEvent) {
         self.emit(event);
@@ -623,5 +810,44 @@ mod tests {
         assert!(answer.grounded);
         assert!(!answer.egress_used);
         assert!(answer.answer.starts_with("Grounded in 1 graph node(s):"));
+    }
+
+    #[test]
+    fn test_kernel_dispatch_tool_record_and_context_roundtrip() {
+        let store = Arc::new(FakeStore::new());
+        let ledger = Arc::new(InMemoryLedger::new());
+        let kernel = KnoxKernel::new(store, ledger, "repo-a", false);
+
+        let rec = kernel
+            .dispatch_tool(
+                "knox_record",
+                &serde_json::json!({
+                    "project": "demo",
+                    "entries": [{
+                        "kind": "decision",
+                        "summary": "Adopt RelateDB via broker",
+                        "files": ["src/broker/daemon.rs"]
+                    }]
+                }),
+                "tester",
+            )
+            .unwrap();
+        assert_eq!(rec["committed_ids"].as_array().unwrap().len(), 1);
+        assert_eq!(rec["skipped_noise"], 0);
+
+        let ctx = kernel
+            .dispatch_tool(
+                "knox_context",
+                &serde_json::json!({ "project": "demo", "budget": 500 }),
+                "tester",
+            )
+            .unwrap();
+        assert!(ctx["markdown"].as_str().unwrap_or("").contains("RelateDB"));
+
+        assert!(
+            kernel
+                .dispatch_tool("knox_nonexistent", &serde_json::json!({}), "tester")
+                .is_err()
+        );
     }
 }

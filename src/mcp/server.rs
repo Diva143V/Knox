@@ -135,8 +135,27 @@ where
     let egress_enabled = std::env::var("KNOX_ALLOW_CLOUD_EGRESS")
         .map(|v| matches!(v.as_str(), "1" | "true" | "TRUE"))
         .unwrap_or(false);
+    let use_relate_store = std::env::var("KNOX_STORE")
+        .map(|v| v.trim().eq_ignore_ascii_case("relate"))
+        .unwrap_or(false);
     let schema_tax = compute_schema_tax_per_call();
-    let kernel_store = Arc::new(SqliteAdapter::from_shared(shared_db.clone()));
+    let kernel_store: Arc<dyn crate::storage::store::KnoxStore> = if use_relate_store {
+        let paths = ProfilePaths::resolve(ProfileId::sanitize(&profile_id));
+        match crate::broker::BrokeredRelateStore::open(paths) {
+            Ok(store) => {
+                eprintln!("[knox-mcp] KNOX_STORE=relate active (BrokeredRelateStore)");
+                Arc::new(store)
+            }
+            Err(err) => {
+                eprintln!(
+                    "[knox-mcp] warning: KNOX_STORE=relate failed ({err}); falling back to SQLite"
+                );
+                Arc::new(SqliteAdapter::from_shared(shared_db.clone()))
+            }
+        }
+    } else {
+        Arc::new(SqliteAdapter::from_shared(shared_db.clone()))
+    };
     let mut kernel = KnoxKernel::new(kernel_store, ledger, profile_id, egress_enabled)
         .with_schema_tax(schema_tax);
     if let Some(writer) = span_writer {
@@ -242,11 +261,25 @@ fn handle_line(
                 ));
             }
             let start = Instant::now();
-            let db_guard = match db.lock() {
-                Ok(g) => g,
-                Err(p) => p.into_inner(),
+            let use_kernel_dispatch = std::env::var("KNOX_STORE")
+                .map(|v| v.trim().eq_ignore_ascii_case("relate"))
+                .unwrap_or(false);
+            let resp = if use_kernel_dispatch && let Some(ref tool) = tool_name {
+                let args_val = tool_args.cloned().unwrap_or(serde_json::Value::Null);
+                let actor = crate::core::profile::AuthorIdentity::from_active_or_env().principal;
+                match kernel.dispatch_tool(tool, &args_val, &actor) {
+                    Ok(val) => McpResponse::success(req.id.clone(), val),
+                    Err(e) => {
+                        McpResponse::error(req.id.clone(), McpError::invalid_params(e.to_string()))
+                    }
+                }
+            } else {
+                let db_guard = match db.lock() {
+                    Ok(g) => g,
+                    Err(p) => p.into_inner(),
+                };
+                dispatch_request(&req, &db_guard)
             };
-            let resp = dispatch_request(&req, &db_guard);
             if let Some(ref tool) = tool_name {
                 let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
                 let err_msg = resp.error.as_ref().map(|e| e.message.clone());
