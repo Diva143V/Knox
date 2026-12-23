@@ -66,6 +66,20 @@ export function normalizeUpdateError(err: unknown): string {
   return msg || "Unknown error";
 }
 
+export function clarifyUpdateError(err: unknown): string {
+  const message = normalizeUpdateError(err);
+  const lower = message.toLowerCase();
+  if (
+    lower.includes("could not fetch a valid release json") ||
+    lower.includes("release not found") ||
+    lower.includes("latest.json") ||
+    /\b404\b/.test(lower)
+  ) {
+    return "No signed update manifest is published yet. latest.json is missing from the latest GitHub release.";
+  }
+  return message;
+}
+
 let cachedUpdate: PendingUpdate | null = null;
 
 export async function checkForAppUpdate(): Promise<UpdateState> {
@@ -88,7 +102,7 @@ export async function checkForAppUpdate(): Promise<UpdateState> {
     };
   } catch (err) {
     cachedUpdate = null;
-    return { status: "error", error: normalizeUpdateError(err) };
+    return { status: "error", error: clarifyUpdateError(err) };
   }
 }
 
@@ -140,6 +154,6 @@ export async function installAppUpdate(
     await relaunch();
     return { status: "installing", version: cachedUpdate.version, progress: 100 };
   } catch (err) {
-    return { status: "error", error: normalizeUpdateError(err) };
+    return { status: "error", error: clarifyUpdateError(err) };
   }
 }

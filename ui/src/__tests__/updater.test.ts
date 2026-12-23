@@ -2,6 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   checkForAppUpdate,
+  clarifyUpdateError,
   computeDownloadPercent,
   formatUpdateStatus,
   isTauriUpdaterSupported,
@@ -53,5 +54,25 @@ describe("Desktop updater helpers", () => {
     assert.equal(normalizeUpdateError(new Error("bad signature")), "bad signature");
     assert.equal(normalizeUpdateError("timeout"), "timeout");
     assert.equal(normalizeUpdateError(""), "Unknown error");
+  });
+
+  it("explains a missing GitHub latest.json instead of a generic fetch failure", () => {
+    const message =
+      "No signed update manifest is published yet. latest.json is missing from the latest GitHub release.";
+    assert.equal(
+      clarifyUpdateError(new Error("Could not fetch a valid release JSON from the remote")),
+      message
+    );
+    assert.equal(
+      clarifyUpdateError("Release not found: 404"),
+      message
+    );
+    assert.equal(
+      formatUpdateStatus({
+        status: "error",
+        error: clarifyUpdateError("Could not fetch a valid release JSON from the remote"),
+      }),
+      `Update check failed: ${message}`
+    );
   });
 });
