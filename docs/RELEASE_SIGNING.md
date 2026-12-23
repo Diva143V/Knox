@@ -108,7 +108,7 @@ Tauri's updater verifies downloads with a self-generated Ed25519 keypair (comple
 ## Step 5: Handling Windows SmartScreen & macOS Gatekeeper at \$0
 
 ### Windows (Free Options)
-1. **Best free option:** Apply for **SignPath Foundation** ([signpath.io/open-source](https://signpath.io/open-source)) using Knox's public GitHub repo and MIT license. Once approved, SignPath signs your NSIS installer and `knox.exe` directly from GitHub Actions for free.
+1. **Best free option:** Apply for **SignPath Foundation** ([signpath.org](https://signpath.org/)) using Knox's public GitHub repo and MIT license. Once approved, SignPath signs your NSIS installer and `knox.exe` directly from GitHub Actions for free.
 2. **Immediate \$0 fallback:** Ship unsigned with SHA-256 + Cosign + GitHub provenance attestation, and note in release notes:
    > On Windows SmartScreen, click **More info → Run anyway**. Verify authenticity with `gh attestation verify` or `cosign verify-blob`.
 
