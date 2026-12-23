@@ -157,7 +157,7 @@ export const CustomTitlebar: React.FC = () => {
       className="h-9 w-full border-b border-border bg-sidebar grid grid-cols-[minmax(0,1fr)_minmax(0,auto)_minmax(0,1fr)] items-center px-2.5 select-none z-50 text-sm shrink-0"
     >
       {/* Left: Branding & Project / Global Scope Dropdown */}
-      <div data-tauri-drag-region className="flex items-center gap-2 min-w-0 overflow-hidden">
+      <div data-tauri-drag-region className="flex items-center gap-2 min-w-0">
         <div className="flex items-center gap-1.5 font-semibold text-foreground tracking-tight shrink-0">
           <KnoxLogo size={18} variant="mark" />
           <span>Knox</span>
@@ -330,12 +330,24 @@ export const CustomTitlebar: React.FC = () => {
           />
         </div>
         <div
-          className="2xl:hidden inline-flex items-center gap-1.5 shrink-0 no-drag rounded-full border border-border bg-card px-2 py-0.5 text-[11px] text-muted-foreground"
+          className={cn(
+            "2xl:hidden inline-flex items-center gap-1.5 shrink-0 no-drag rounded-full border px-2 py-0.5 text-[11px]",
+            ledger.error
+              ? "border-danger/30 bg-danger/10 text-danger"
+              : "border-border bg-card text-muted-foreground"
+          )}
           title={ledger.error ? `Token ledger unavailable: ${ledger.error}` : mcpStatusLabel}
           role="status"
         >
           <span
-            className={`h-2 w-2 rounded-full ${ledger.mcpActive ? "bg-success" : "bg-muted-foreground"}`}
+            className={cn(
+              "h-2 w-2 rounded-full",
+              ledger.error
+                ? "bg-danger"
+                : ledger.mcpActive
+                  ? "bg-success"
+                  : "bg-muted-foreground"
+            )}
             aria-hidden
           />
           <span className="hidden sm:inline">{ledger.error ? "Ledger Error" : mcpStatusLabel}</span>
@@ -376,7 +388,7 @@ export const CustomTitlebar: React.FC = () => {
       </button>
 
       {/* Right: Appearance + window controls */}
-      <div data-tauri-drag-region className="flex items-center gap-1 justify-end min-w-0 overflow-hidden">
+      <div data-tauri-drag-region className="flex items-center gap-1 justify-end min-w-0">
         <button
           type="button"
           onClick={toggleChat}

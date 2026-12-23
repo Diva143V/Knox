@@ -154,6 +154,6 @@ export async function installAppUpdate(
     await relaunch();
     return { status: "installing", version: cachedUpdate.version, progress: 100 };
   } catch (err) {
-    return { status: "error", error: clarifyUpdateError(err) };
+    return { status: "error", error: normalizeUpdateError(err) };
   }
 }
