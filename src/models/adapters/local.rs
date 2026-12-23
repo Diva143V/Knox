@@ -138,10 +138,20 @@ impl AnsweringModel for LocalAdapter {
             });
         }
 
+        let mut history_block = String::new();
+        if !request.history.is_empty() {
+            history_block.push_str("Prior conversation:\n");
+            for turn in &request.history {
+                history_block.push_str(&format!("{}: {}\n", turn.role, turn.content));
+            }
+            history_block.push('\n');
+        }
+
         let prompt = format!(
             "You are an expert software architect with access to project memory.\n\
              Answer the user's question using ONLY the provided Knox knowledge graph actions.\n\
              Cite every claim using the format [ref:ACTION_ID].\n\n\
+             {history_block}\
              Context:\n{context_summary}\n\
              Question: {}\n\nAnswer:",
             request.question

@@ -11,6 +11,7 @@ import {
   ChevronDown,
   Check,
   Trash2,
+  MessageSquare,
 } from "lucide-react";
 import { KnoxLogo } from "@/components/ui/KnoxLogo";
 import { useKnoxStore } from "@/store/useKnoxStore";
@@ -36,6 +37,8 @@ export const CustomTitlebar: React.FC = () => {
     recentProjects,
     addRecentProject,
     removeRecentProject,
+    chatOpen,
+    toggleChat,
   } = useKnoxStore();
   const [isMaximized, setIsMaximized] = useState(false);
   const [dropdownOpen, setDropdownOpen] = useState(false);
@@ -340,6 +343,22 @@ export const CustomTitlebar: React.FC = () => {
 
       {/* Right: Appearance + window controls */}
       <div className="flex items-center gap-1 no-drag flex-1 justify-end min-w-0">
+        <button
+          type="button"
+          onClick={toggleChat}
+          aria-pressed={chatOpen}
+          aria-label={chatOpen ? "Close Knox chat" : "Open Knox chat"}
+          title={chatOpen ? "Close Knox chat" : "Open Knox chat"}
+          className={cn(
+            "no-drag mr-1 size-7 shrink-0 flex items-center justify-center rounded-sm",
+            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+            chatOpen
+              ? "bg-card text-foreground border border-border"
+              : "text-muted-foreground hover:text-foreground hover:bg-muted"
+          )}
+        >
+          <MessageSquare className="size-3.5" aria-hidden />
+        </button>
         <div className="shrink-0 mr-1">
           <ThemeSwitcher />
         </div>

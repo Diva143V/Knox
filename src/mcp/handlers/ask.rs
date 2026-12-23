@@ -2,7 +2,7 @@
 
 use serde_json::{Value, json};
 
-use crate::commands::ask::AskParams;
+use crate::commands::ask::{AskParams, execute_ask_with_history as knox_execute_ask_with_history};
 use crate::core::config::KnoxConfig;
 use crate::core::error::{KnoxError, KnoxResult};
 use crate::storage::db::KnoxDb;
@@ -34,13 +34,14 @@ pub fn handle_ask(db: &KnoxDb, params: Value) -> KnoxResult<Value> {
     if let Some(ref profile) = input.model_profile {
         config.model_profile = profile.clone();
     }
-    let res = execute_ask(
+    let res = knox_execute_ask_with_history(
         db,
         &config,
         &input.question,
         Some(project_str),
         input.file_path.as_deref(),
         input.strict_citations,
+        &input.history,
     )?;
 
     Ok(json!({

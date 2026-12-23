@@ -12,7 +12,8 @@ use crate::core::profile::ProfilePaths;
 use crate::storage::store::{CodeDelta, HandoffDigest, ImportReceipt, WriteBatch, WriteReceipt};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
-const IO_TIMEOUT: Duration = Duration::from_secs(30);
+/// Full-repo Code Layer imports can exceed the old 30s socket timeout on Windows.
+const IO_TIMEOUT: Duration = Duration::from_secs(180);
 const SPAWN_POLL_INTERVAL: Duration = Duration::from_millis(50);
 
 /// Client for sending serialized [`BrokerRequest`] messages to a running broker daemon.
@@ -245,7 +246,11 @@ fn spawn_detached_broker(exe: &Path, profile_id: &str) -> KnoxResult<()> {
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        // Parent stdio pipes stay usable, but must not leak into the daemon.
+        // Inherited pipes keep MCP/CLI callers blocked after the parent exits.
+        prevent_stdio_inheritance();
+        cmd.creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP);
     }
     cmd.spawn().map_err(|err| {
         KnoxError::Io(std::io::Error::other(format!(
@@ -254,6 +259,37 @@ fn spawn_detached_broker(exe: &Path, profile_id: &str) -> KnoxResult<()> {
         )))
     })?;
     Ok(())
+}
+
+#[cfg(windows)]
+fn prevent_stdio_inheritance() {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetStdHandle(n_std_handle: i32) -> *mut std::ffi::c_void;
+        fn SetHandleInformation(
+            h_object: *mut std::ffi::c_void,
+            dw_mask: u32,
+            dw_flags: u32,
+        ) -> i32;
+    }
+    const STD_INPUT_HANDLE: i32 = -10;
+    const STD_OUTPUT_HANDLE: i32 = -11;
+    const STD_ERROR_HANDLE: i32 = -12;
+    const HANDLE_FLAG_INHERIT: u32 = 0x0000_0001;
+    unsafe {
+        for std_handle in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+            let handle = GetStdHandle(std_handle);
+            if !handle.is_null() && handle != (-1_isize as *mut std::ffi::c_void) {
+                let ok = SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0);
+                if ok == 0 {
+                    tracing::warn!(
+                        std_handle,
+                        "failed to clear HANDLE_FLAG_INHERIT on parent stdio before broker spawn"
+                    );
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]

@@ -21,6 +21,13 @@ pub struct ScoredAction {
     pub reason: Option<String>,
 }
 
+/// One prior conversation turn supplied to multi-turn grounded answering.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AskTurn {
+    pub role: String,
+    pub content: String,
+}
+
 /// Request parameters for grounded answering (`knox_ask`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AskRequest {
@@ -28,6 +35,9 @@ pub struct AskRequest {
     pub file_path: Option<String>,
     pub project: Option<String>,
     pub strict_citations: bool,
+    /// Recent conversation turns, oldest first. Empty for single-turn callers.
+    #[serde(default)]
+    pub history: Vec<AskTurn>,
 }
 
 /// A verified citation within an answer.

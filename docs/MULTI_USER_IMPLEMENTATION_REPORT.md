@@ -1,8 +1,8 @@
 # Knox Unified Multi-User Implementation Report
 
-**Date:** 2026-12-22  
+**Date:** 2026-12-23  
 **Architecture Spec:** [RFC-0001: Unified Local-First & Remote Multi-User Architecture](rfcs/0001-unified-multi-user-architecture.md)  
-**Status:** Post-audit remediations complete for **C1–C6** and **S1–S5**; remaining items explicitly tracked below.
+**Status:** Post-audit remediations complete for **C1–C6** and **S1–S5**. JWKS verification, People `/admin` UI, and gateway `knox_check` against synced teammate decisions are now in the tree. Remaining items are tracked below.
 
 ---
 
@@ -31,7 +31,7 @@
   - Added `set_member_active` + `POST /admin/members/active` and enforced `member.active` during token verification (**C5**).
   - Strict role validation (`Role::parse_strict`) returning `400 invalid_role` on unknown values (**S4**).
   - Deduplicated `sha256_hex` (`lib.rs` now delegates to `admin::sha256_hex`).
-- Explicit startup warning in `main.rs` when `KNOX_OIDC_ISSUER` is set (since live JWKS fetching is not implemented yet).
+- Gateway startup enables RS256 JWKS verification from `KNOX_OIDC_JWKS_JSON` or live `KNOX_OIDC_JWKS_URL` when an issuer is configured.
 
 ### Phase 3 — Repo-Scoped Sync & MCP Handoff Wiring
 - Extended `SyncDecision` in `crates/knox-gateway/src/sync.rs` with backward-compatible optional fields (`repo`, `kind`, `team`, `target_actors`, `supersedes`, `created_at`, `refs`).
@@ -55,11 +55,10 @@
 ---
 
 ## 3. Honestly Open Backlog & Product Decisions
-- **Not yet verified in this session:** `cargo check -p knox-desktop`, `docker compose config` / `docker build`, and an end-to-end live-kernel test exercising `knox_handoff` → `knox_begin` across two different principals.
-- **Still unimplemented:**
-  - Live JWKS HTTP client & RS256/ES256 verifier for Phase 4 (`OidcConfig::from_env()` is currently a scaffold only).
-  - Remote gateway management UI inside `PeopleTab.tsx` (calling `/admin/*`).
-  - `knox_check` cross-checking against synced teammate decisions in `sync_store`.
+- **Verified on 2026-12-23:** gateway crate tests, loopback `401` + authenticated `tools/list`, People tab Remote Gateway `/admin` panel, and `knox_check_includes_synced_teammate_decisions_from_same_org`.
+- **Still unimplemented / externally gated:**
+  - GitHub browser SSO / OAuth login in the desktop app.
+  - Per-org gateway kernels (gateway `main` still attaches one profile).
   - Pagination / bounding for `GET /admin/audit` and removing duplicate in-memory audit storage vs `audit.jsonl`.
   - `repo`-relative cursor semantics on `GET /sync/decisions?repo=...` (**S6**).
 - **Open product decisions:**
