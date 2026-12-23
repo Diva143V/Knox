@@ -6,7 +6,7 @@ use crate::cli::args::{
     AskArgs, BrokerArgs, BrokerSubcommand, CheckArgs, Commands, DoctorArgs, ExplainArgs,
     ExportArgs, ExportSubcommand, HookAction, HookArgs, ImportArgs, ImportSubcommand, IngestArgs,
     InitArgs, KnoxCli, MetricsArgs, MigrationAction, MigrationArgs, ModelArgs, ModelSubcommand,
-    PathArgs, QueryArgs, ScanArgs, StatusArgs, TraceArgs, UpdateArgs,
+    PathArgs, PeopleArgs, PeopleSubcommand, QueryArgs, ScanArgs, StatusArgs, TraceArgs, UpdateArgs,
 };
 use crate::commands::{
     cmd_ask_from_value, cmd_check_from_value, cmd_doctor, cmd_explain, cmd_export,
@@ -55,6 +55,7 @@ pub fn dispatch(cli: KnoxCli, config: &KnoxConfig) -> anyhow::Result<()> {
         Some(Commands::Path(args)) => handle_path(args, &open_db(config)?),
         Some(Commands::Update(args)) => handle_update(args, &open_db(config)?),
         Some(Commands::Broker(args)) => handle_broker(args),
+        Some(Commands::People(args)) => handle_people(args),
         Some(Commands::Serve(_args)) => handle_serve(config),
     }
 }
@@ -545,6 +546,124 @@ pub fn handle_broker(args: BrokerArgs) -> anyhow::Result<()> {
         BrokerSubcommand::Stop { profile } => {
             let resp = crate::commands::broker::run_broker_stop(&profile)?;
             println!("{}", serde_json::to_string_pretty(&resp)?);
+        }
+    }
+    Ok(())
+}
+
+pub fn handle_people(args: PeopleArgs) -> anyhow::Result<()> {
+    use crate::core::profile::{PeopleRegistry, Role};
+
+    let normalize_id = |raw: &str| {
+        let trimmed = raw.trim();
+        if trimmed.starts_with("local:") {
+            trimmed.to_string()
+        } else {
+            format!("local:{}", trimmed.to_ascii_lowercase())
+        }
+    };
+
+    let mut registry = PeopleRegistry::load_default()?;
+    match args.action {
+        PeopleSubcommand::List { json } => {
+            if json {
+                println!("{}", serde_json::to_string_pretty(&registry)?);
+            } else if registry.people.is_empty() {
+                println!(
+                    "No local people configured. Use `knox people add <handle>` or `knox people import-env`."
+                );
+            } else {
+                let active_id = registry.active_person().map(|p| p.id.as_str());
+                for p in &registry.people {
+                    let marker = if Some(p.id.as_str()) == active_id {
+                        "*"
+                    } else {
+                        " "
+                    };
+                    let email = p.email.as_deref().unwrap_or("-");
+                    println!(
+                        "{marker} {} ({}) [{}] <{}> teams=[{}]",
+                        p.id,
+                        p.display_name,
+                        p.role.as_str(),
+                        email,
+                        p.teams.join(", ")
+                    );
+                }
+            }
+        }
+        PeopleSubcommand::Add {
+            handle,
+            name,
+            email,
+            role,
+            teams,
+            color,
+            json,
+        } => {
+            let parsed_role = Role::parse_strict(&role).ok_or_else(|| {
+                anyhow::anyhow!(
+                    "Invalid role '{}'. Expected one of: viewer, member, admin.",
+                    role
+                )
+            })?;
+            let team_list: Vec<String> = teams
+                .unwrap_or_default()
+                .split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string)
+                .collect();
+            let display_name = name.unwrap_or_else(|| handle.clone());
+            let person =
+                registry.add_person(handle, display_name, email, parsed_role, team_list, color);
+            registry.save_default()?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&person)?);
+            } else {
+                println!(
+                    "Saved {} ({}) [{}]",
+                    person.id,
+                    person.display_name,
+                    person.role.as_str()
+                );
+            }
+        }
+        PeopleSubcommand::Use { id, json } => {
+            let target = normalize_id(&id);
+            if !registry.set_active(&target) {
+                anyhow::bail!("Person '{}' not found in people registry.", target);
+            }
+            registry.save_default()?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&registry)?);
+            } else {
+                println!("Active identity set to {target}");
+            }
+        }
+        PeopleSubcommand::Remove { id, json } => {
+            let target = normalize_id(&id);
+            if !registry.remove_person(&target) {
+                anyhow::bail!("Person '{}' not found in people registry.", target);
+            }
+            registry.save_default()?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&registry)?);
+            } else {
+                println!("Removed {target}");
+            }
+        }
+        PeopleSubcommand::ImportEnv { json } => {
+            let person = registry.import_from_env();
+            registry.save_default()?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&person)?);
+            } else {
+                println!(
+                    "Imported {} ({}) from environment",
+                    person.id, person.display_name
+                );
+            }
         }
     }
     Ok(())

@@ -62,6 +62,8 @@ pub enum Commands {
     Update(UpdateArgs),
     /// Manage the headless single-writer RelateDB broker daemon.
     Broker(BrokerArgs),
+    /// Manage local author identities and active workspace profile in `~/.knox/people.json`.
+    People(PeopleArgs),
 }
 
 /// Arguments for `knox init`.
@@ -476,6 +478,69 @@ pub enum BrokerSubcommand {
     },
 }
 
+/// Arguments for `knox people`.
+#[derive(Args, Clone, Debug, PartialEq, Eq)]
+pub struct PeopleArgs {
+    #[command(subcommand)]
+    pub action: PeopleSubcommand,
+}
+
+/// Subcommands for `knox people`.
+#[derive(Subcommand, Clone, Debug, PartialEq, Eq)]
+pub enum PeopleSubcommand {
+    /// List configured local people and highlight the active identity.
+    List {
+        /// Format output as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Add or update a local person entry.
+    Add {
+        /// Short handle (e.g. `alice`).
+        handle: String,
+        /// Display name (defaults to handle when omitted).
+        #[arg(long)]
+        name: Option<String>,
+        /// Optional email address.
+        #[arg(long)]
+        email: Option<String>,
+        /// Role: viewer, member, or admin.
+        #[arg(long, default_value = "member")]
+        role: String,
+        /// Comma-separated team labels.
+        #[arg(long)]
+        teams: Option<String>,
+        /// Optional hex color badge.
+        #[arg(long)]
+        color: Option<String>,
+        /// Format output as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Set the active local identity by id (`local:<handle>`) or handle.
+    Use {
+        /// Person id (`local:<handle>`) or handle.
+        id: String,
+        /// Format output as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Remove a local person entry by id (`local:<handle>`) or handle.
+    Remove {
+        /// Person id (`local:<handle>`) or handle.
+        id: String,
+        /// Format output as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Import the current environment / git author identity into `~/.knox/people.json`.
+    ImportEnv {
+        /// Format output as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -490,6 +555,77 @@ mod tests {
     fn test_parse_gui_subcommand() {
         let cli = KnoxCli::try_parse_from(["knox", "gui"]).unwrap();
         assert_eq!(cli.command, Some(Commands::Gui));
+    }
+
+    #[test]
+    fn test_parse_people_subcommands() {
+        let list = KnoxCli::try_parse_from(["knox", "people", "list", "--json"]).unwrap();
+        assert!(matches!(
+            list.command,
+            Some(Commands::People(PeopleArgs {
+                action: PeopleSubcommand::List { json: true }
+            }))
+        ));
+
+        let add = KnoxCli::try_parse_from([
+            "knox",
+            "people",
+            "add",
+            "alice",
+            "--name",
+            "Alice Chen",
+            "--email",
+            "alice@acme.dev",
+            "--role",
+            "admin",
+            "--teams",
+            "platform,ui",
+        ])
+        .unwrap();
+        match add.command {
+            Some(Commands::People(PeopleArgs {
+                action:
+                    PeopleSubcommand::Add {
+                        handle,
+                        name,
+                        email,
+                        role,
+                        teams,
+                        ..
+                    },
+            })) => {
+                assert_eq!(handle, "alice");
+                assert_eq!(name.as_deref(), Some("Alice Chen"));
+                assert_eq!(email.as_deref(), Some("alice@acme.dev"));
+                assert_eq!(role, "admin");
+                assert_eq!(teams.as_deref(), Some("platform,ui"));
+            }
+            _ => panic!("Expected People Add command"),
+        }
+
+        let use_cmd = KnoxCli::try_parse_from(["knox", "people", "use", "alice"]).unwrap();
+        assert!(matches!(
+            use_cmd.command,
+            Some(Commands::People(PeopleArgs {
+                action: PeopleSubcommand::Use { id, json: false }
+            })) if id == "alice"
+        ));
+
+        let rm_cmd = KnoxCli::try_parse_from(["knox", "people", "remove", "local:alice"]).unwrap();
+        assert!(matches!(
+            rm_cmd.command,
+            Some(Commands::People(PeopleArgs {
+                action: PeopleSubcommand::Remove { id, json: false }
+            })) if id == "local:alice"
+        ));
+
+        let imp_cmd = KnoxCli::try_parse_from(["knox", "people", "import-env"]).unwrap();
+        assert!(matches!(
+            imp_cmd.command,
+            Some(Commands::People(PeopleArgs {
+                action: PeopleSubcommand::ImportEnv { json: false }
+            }))
+        ));
     }
 
     #[test]
