@@ -145,11 +145,13 @@ path = "src/main.rs"
 | Uninstaller | Automatically generates `uninstall.exe` registered in Windows Settings > Installed apps |
 | Security | Minimal scoped permissions; dialog, fs, and shell scoped plugins |
 
-The system tray is part of the desktop behavior: closing the window hides it to the tray while the MCP server can remain alive. Auto-updates are deferred; do not add an updater implementation as incidental work.
+The system tray is part of the desktop behavior: closing the window hides it to the tray while the MCP server can remain alive. Windows in-app updates are supported from Settings → About: Check for Updates reads the signed GitHub `latest.json`, then Install & Restart downloads the NSIS installer. The first updater-capable build still has to be installed once from the EXE.
 
 ### Capabilities and Plugins
 
 Tauri plugins (`dialog`, `fs`, `shell`) are initialized in the Rust shell for native dialogs and host integrations invoked from **custom IPC commands**, not from the WebView. The WebView uses only `invoke` for those features (`ui` never imports `@tauri-apps/plugin-dialog`, `plugin-fs`, or `plugin-shell`). Therefore `src-tauri/capabilities/default.json` grants **core + window** permissions only; do not add `dialog:default`, `fs:default`, or `shell:default` unless a future UI feature calls plugin APIs directly from the frontend.
+
+The About updater is the exception: the UI imports `@tauri-apps/plugin-updater` and `@tauri-apps/plugin-process`, so `src-tauri/capabilities/default.json` also grants `updater:default` and `process:allow-restart`.
 
 ### Frontend Toolchain
 

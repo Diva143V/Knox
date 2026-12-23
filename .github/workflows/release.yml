@@ -83,6 +83,17 @@ jobs:
       - name: Build UI assets
         run: pnpm --dir ui build
 
+      - name: Require Windows updater signing key
+        if: matrix.use_zip
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY)) {
+            Write-Error "TAURI_SIGNING_PRIVATE_KEY is required to sign Windows updater artifacts."
+            exit 1
+          }
+
       - name: Build release binary and bundles
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -139,29 +150,41 @@ jobs:
           "INSTALLER_SHA=$installerName.sha256" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
           $sigSource = "$($installer.FullName).sig"
-          if (Test-Path $sigSource) {
-            $sigName = "$installerName.sig"
-            Copy-Item -Path $sigSource -Destination $sigName -Force
-            $signature = (Get-Content -Path $sigName -Raw).Trim()
-            $version = "${{ github.ref_name }}".TrimStart("v")
-            $downloadUrl = "https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/$([System.Uri]::EscapeDataString($installerName))"
-            $manifest = [ordered]@{
-              version   = $version
-              notes     = "See release notes at https://github.com/${{ github.repository }}/releases/tag/${{ github.ref_name }}"
-              pub_date  = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
-              platforms = [ordered]@{
-                "windows-x86_64" = [ordered]@{
-                  signature = $signature
-                  url       = $downloadUrl
-                }
-              }
-            }
-            $manifest | ConvertTo-Json -Depth 4 | Out-File -Encoding utf8 -FilePath "latest.json"
-            "INSTALLER_SIG=$sigName" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-            "UPDATER_MANIFEST=latest.json" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          } else {
-            Write-Host "No .sig file found alongside $installerName; skipping latest.json generation."
+          if (-not (Test-Path $sigSource)) {
+            Write-Error "Windows updater signature not found at $sigSource. The release cannot publish without a signed NSIS installer."
+            exit 1
           }
+          $sigName = "$installerName.sig"
+          Copy-Item -Path $sigSource -Destination $sigName -Force
+          $signature = (Get-Content -Path $sigName -Raw).Trim()
+          if ([string]::IsNullOrWhiteSpace($signature)) {
+            Write-Error "Windows updater signature file $sigName is empty."
+            exit 1
+          }
+          $version = "${{ github.ref_name }}".TrimStart("v")
+          $downloadUrl = "https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/$([System.Uri]::EscapeDataString($installerName))"
+          $platform = [ordered]@{
+            signature = $signature
+            url       = $downloadUrl
+          }
+          $manifest = [ordered]@{
+            version   = $version
+            notes     = "See release notes at https://github.com/${{ github.repository }}/releases/tag/${{ github.ref_name }}"
+            pub_date  = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+            platforms = [ordered]@{
+              "windows-x86_64" = $platform
+              "windows-x86_64-nsis" = $platform
+            }
+          }
+          $json = $manifest | ConvertTo-Json -Depth 4
+          $utf8NoBom = New-Object System.Text.UTF8Encoding $false
+          [System.IO.File]::WriteAllText((Join-Path (Get-Location) "latest.json"), $json, $utf8NoBom)
+          if (-not (Test-Path "latest.json")) {
+            Write-Error "latest.json was not written."
+            exit 1
+          }
+          "INSTALLER_SIG=$sigName" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "UPDATER_MANIFEST=latest.json" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
       - name: Install Sigstore Cosign (optional keyless signing)
         if: ${{ vars.ENABLE_COSIGN == 'true' }}
@@ -205,8 +228,8 @@ jobs:
           files: |
             ${{ env.INSTALLER_EXE }}
             ${{ env.INSTALLER_SHA }}
-            ${{ env.INSTALLER_SIG || '' }}
-            ${{ env.UPDATER_MANIFEST || '' }}
+            ${{ env.INSTALLER_SIG }}
+            ${{ env.UPDATER_MANIFEST }}
             ${{ vars.ENABLE_COSIGN == 'true' && format('{0}.sigstore.json', env.INSTALLER_EXE) || '' }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

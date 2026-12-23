@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { Compass, BookOpen, Download, RefreshCw } from "lucide-react";
 import { useKnoxStore } from "@/store/useKnoxStore";
 import { Button } from "@/components/ui/Button";
+import { KnoxLogo } from "@/components/ui/KnoxLogo";
 import { APP_VERSION } from "@/lib/navigation";
 import {
   checkForAppUpdate,
@@ -43,9 +44,7 @@ export const AboutTab: React.FC = () => {
 
       <div className="p-4 rounded-xl border border-border bg-card/60 space-y-4">
         <div className="flex items-center gap-3">
-          <div className="size-12 rounded-xl bg-primary/15 border border-primary/30 flex items-center justify-center text-primary text-xl font-bold">
-            ️
-          </div>
+          <KnoxLogo size={48} variant="card" />
           <div>
             <h4 className="text-base font-bold text-foreground tracking-tight">Knox Desktop</h4>
             <p className="text-xs text-muted-foreground font-mono">

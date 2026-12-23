@@ -76,7 +76,7 @@ Tauri's updater verifies downloads with a self-generated Ed25519 keypair (comple
 2. Add GitHub Actions **Secrets** (**Settings → Secrets and variables → Actions → Secrets**):
    - `TAURI_SIGNING_PRIVATE_KEY` → contents of `~/.tauri/knox.key`
    - `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` → the password you chose
-3. The public key from `~/.tauri/knox.key.pub` is configured in `src-tauri/tauri.conf.json` under `plugins.updater.pubkey`, and `release.yml` automatically emits and uploads `*.exe.sig` + `latest.json` for `windows-x86_64`.
+3. The public key from `~/.tauri/knox.key.pub` is configured in `src-tauri/tauri.conf.json` under `plugins.updater.pubkey`, and `release.yml` emits and uploads `*.exe.sig` + `latest.json` for `windows-x86_64` and `windows-x86_64-nsis`. The Windows release job fails if the signing key, signature, or `latest.json` is missing.
 
 ---
 
