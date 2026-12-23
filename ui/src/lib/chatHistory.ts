@@ -116,7 +116,11 @@ export function loadChatArchive(
           session.messages = messages;
           session.title = sessionTitle(messages);
           const archive = { activeId: session.id, sessions: [session] };
-          storage.setItem(chatStorageKey(projectScope), JSON.stringify(archive));
+          try {
+            storage.setItem(chatStorageKey(projectScope), JSON.stringify(archive));
+          } catch (writeErr) {
+            console.warn("Failed to persist migrated chat history:", writeErr);
+          }
           return archive;
         }
       }

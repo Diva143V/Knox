@@ -101,28 +101,26 @@ export const ChatPanel: React.FC = () => {
     setArchive((current) => updateActiveSession(current, nextMessages));
   };
 
-  const handleNewChat = () => {
-    if (busy) return;
+  const switchArchive = (updater: (current: ChatArchive) => ChatArchive) => {
     setHistoryOpen(false);
     setPrompt("");
     setError(null);
-    setArchive((current) => startNewChat(current));
+    setArchive(updater);
+  };
+
+  const handleNewChat = () => {
+    if (busy) return;
+    switchArchive((current) => startNewChat(current));
   };
 
   const handleSelectSession = (sessionId: string) => {
     if (busy) return;
-    setHistoryOpen(false);
-    setPrompt("");
-    setError(null);
-    setArchive((current) => selectChatSession(current, sessionId));
+    switchArchive((current) => selectChatSession(current, sessionId));
   };
 
   const handleCycle = (direction: -1 | 1) => {
     if (!canCycle) return;
-    setHistoryOpen(false);
-    setPrompt("");
-    setError(null);
-    setArchive((current) => cycleChatSession(current, direction));
+    switchArchive((current) => cycleChatSession(current, direction));
   };
 
   const submit = async () => {
@@ -203,53 +201,60 @@ export const ChatPanel: React.FC = () => {
           </div>
         </div>
         <div className="flex items-center shrink-0">
-          <button
+          <Button
             type="button"
+            variant="ghost"
+            size="icon"
             onClick={() => handleCycle(-1)}
             disabled={!canCycle}
-            className="size-7 flex items-center justify-center rounded-sm text-muted-foreground hover:text-foreground hover:bg-muted disabled:opacity-40 disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
+            className="size-7 rounded-sm"
             aria-label="Previous chat"
           >
-            <ChevronLeft className="size-3.5" />
-          </button>
-          <button
+            <ChevronLeft className="size-3.5" aria-hidden />
+          </Button>
+          <Button
             type="button"
+            variant="ghost"
+            size="icon"
             onClick={() => handleCycle(1)}
             disabled={!canCycle}
-            className="size-7 flex items-center justify-center rounded-sm text-muted-foreground hover:text-foreground hover:bg-muted disabled:opacity-40 disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
+            className="size-7 rounded-sm"
             aria-label="Next chat"
           >
-            <ChevronRight className="size-3.5" />
-          </button>
-          <button
+            <ChevronRight className="size-3.5" aria-hidden />
+          </Button>
+          <Button
             type="button"
+            variant="ghost"
+            size="icon"
             onClick={() => setHistoryOpen((open) => !open)}
-            className={cn(
-              "size-7 flex items-center justify-center rounded-sm text-muted-foreground hover:text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
-              historyOpen && "text-foreground bg-muted"
-            )}
+            className={cn("size-7 rounded-sm", historyOpen && "text-foreground bg-muted")}
             aria-label="Chat history"
             aria-pressed={historyOpen}
           >
-            <History className="size-3.5" />
-          </button>
-          <button
+            <History className="size-3.5" aria-hidden />
+          </Button>
+          <Button
             type="button"
+            variant="ghost"
+            size="icon"
             onClick={handleNewChat}
             disabled={busy}
-            className="size-7 flex items-center justify-center rounded-sm text-muted-foreground hover:text-foreground hover:bg-muted disabled:opacity-40 disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
+            className="size-7 rounded-sm"
             aria-label="New chat"
           >
-            <Plus className="size-3.5" />
-          </button>
-          <button
+            <Plus className="size-3.5" aria-hidden />
+          </Button>
+          <Button
             type="button"
+            variant="ghost"
+            size="icon"
             onClick={() => setChatOpen(false)}
-            className="size-7 flex items-center justify-center rounded-sm text-muted-foreground hover:text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
+            className="size-7 rounded-sm"
             aria-label="Close chat"
           >
-            <X className="size-3.5" />
-          </button>
+            <X className="size-3.5" aria-hidden />
+          </Button>
         </div>
       </div>
 
