@@ -116,27 +116,15 @@ pub fn validate_bitemporal_close(
     Ok(())
 }
 
-/// Returns `true` for low-signal observation actions that should be skipped on write.
+/// Returns `true` for low-signal observation actions excluded by the canonical
+/// R01–R10 rule engine (`R03` read-only tool calls, `R07` chatter/empty summary).
 pub fn is_noise_action(action: &KnoxAction) -> bool {
-    let kind = action.action_type.to_ascii_lowercase();
-    if matches!(
-        kind.as_str(),
-        "decision" | "doubt" | "guardrail" | "fix" | "adr" | "handoff" | "plan"
-    ) {
-        return false;
-    }
-    let summary = action.summary.trim().to_ascii_lowercase();
-    if summary.is_empty() {
-        return true;
-    }
-    if matches!(
-        summary.as_str(),
-        "ok" | "done" | "thanks" | "got it" | "sure" | "acknowledged"
-    ) {
-        return true;
-    }
-    let read_only_prefixes = ["read_file ", "list_dir ", "grep ", "ls ", "cat ", "viewed "];
-    kind == "observation" && read_only_prefixes.iter().any(|p| summary.starts_with(p))
+    crate::ingest::rules::classify_action_noise(
+        &action.action_type,
+        &action.summary,
+        !action.files.is_empty(),
+    )
+    .is_some_and(|m| m.excluded)
 }
 
 #[cfg(test)]

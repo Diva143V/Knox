@@ -133,6 +133,101 @@ pub fn find_rule(rule_id: &str) -> Option<IngestRule> {
     rule_table().iter().find(|r| r.id == rule_id).cloned()
 }
 
+/// Returns `true` if `tool_name` represents a read-only tool call excluded by rule R03.
+fn is_read_only_tool_name(tool_name: &str) -> bool {
+    let lower = tool_name.trim().to_ascii_lowercase();
+    lower.contains("read")
+        || lower.contains("list")
+        || matches!(lower.as_str(), "glob" | "grep" | "ls" | "cat" | "viewed")
+}
+
+/// Returns `true` if `text` is a short acknowledgement/greeting excluded by rule R07.
+fn is_chatter_text(text: &str) -> bool {
+    matches!(
+        text.trim().to_ascii_lowercase().as_str(),
+        "ok" | "okay"
+            | "thanks"
+            | "thank you"
+            | "got it"
+            | "acknowledged"
+            | "done"
+            | "great"
+            | "good"
+            | "nice"
+            | "cool"
+            | "yes"
+            | "no"
+            | "sure"
+            | "ack"
+            | "hello"
+            | "hi"
+            | "hey"
+    )
+}
+
+/// Classifies a persisted action against the canonical R03/R07 exclusion rules.
+///
+/// Used by the store-level `record_batch` soft-filter so MCP/CLI/agent writes
+/// share the same single source of truth as transcript ingestion.
+pub fn classify_action_noise(
+    action_type: &str,
+    summary: &str,
+    has_referenced_files: bool,
+) -> Option<RuleMatch> {
+    let kind = action_type.trim().to_ascii_lowercase();
+    if matches!(
+        kind.as_str(),
+        "decision"
+            | "decide"
+            | "doubt"
+            | "guardrail"
+            | "fix"
+            | "adr"
+            | "handoff"
+            | "plan"
+            | "debug"
+            | "outcome"
+    ) {
+        return None;
+    }
+
+    let trimmed = summary.trim();
+    if trimmed.is_empty() {
+        return Some(RuleMatch {
+            rule_id: "R07".to_string(),
+            confidence: 0.0,
+            reason: "empty summary; excluded as chatter".to_string(),
+            action_type: None,
+            excluded: true,
+        });
+    }
+
+    if !has_referenced_files && trimmed.len() < 15 && is_chatter_text(trimmed) {
+        return Some(RuleMatch {
+            rule_id: "R07".to_string(),
+            confidence: 0.0,
+            reason: "acknowledgement or greeting; excluded as chatter".to_string(),
+            action_type: None,
+            excluded: true,
+        });
+    }
+
+    if kind == "observation" {
+        let first_token = trimmed.split_whitespace().next().unwrap_or("");
+        if is_read_only_tool_name(first_token) {
+            return Some(RuleMatch {
+                rule_id: "R03".to_string(),
+                confidence: 0.0,
+                reason: "read-only tool call; excluded from ingestion".to_string(),
+                action_type: None,
+                excluded: true,
+            });
+        }
+    }
+
+    None
+}
+
 /// Classifies a transcript step against the ordered rule table.
 ///
 /// Returns the first matching rule, or None if no rule applies.
@@ -148,13 +243,7 @@ pub fn classify_step(
     // R03: read-only tool calls are excluded.
     if step_type == "PLANNER_RESPONSE" {
         for (name, _args) in tool_calls {
-            let lower = name.to_ascii_lowercase();
-            if lower.contains("read")
-                || lower.contains("list")
-                || lower == "glob"
-                || lower == "grep"
-                || lower == "ls"
-            {
+            if is_read_only_tool_name(name) {
                 return Some(RuleMatch {
                     rule_id: "R03".to_string(),
                     confidence: 0.0,
@@ -170,24 +259,7 @@ pub fn classify_step(
     if step_type == "USER_INPUT" {
         let trimmed = content.trim();
         if trimmed.len() < 15 && !has_referenced_files {
-            let lower = trimmed.to_ascii_lowercase();
-            let is_chatter = matches!(
-                lower.as_str(),
-                "ok" | "okay"
-                    | "thanks"
-                    | "thank you"
-                    | "great"
-                    | "good"
-                    | "nice"
-                    | "cool"
-                    | "yes"
-                    | "no"
-                    | "sure"
-                    | "ack"
-                    | "hello"
-                    | "hi"
-                    | "hey"
-            ) || human_kind == HumanInputKind::Dialogue;
+            let is_chatter = is_chatter_text(trimmed) || human_kind == HumanInputKind::Dialogue;
             if is_chatter {
                 return Some(RuleMatch {
                     rule_id: "R07".to_string(),
@@ -479,5 +551,27 @@ mod tests {
             false,
         );
         assert!(result.is_none());
+    }
+
+    #[test]
+    fn test_classify_action_noise_uses_r03_and_r07() {
+        let r03 = classify_action_noise("observation", "read_file src/lib.rs", false).unwrap();
+        assert_eq!(r03.rule_id, "R03");
+        assert!(r03.excluded);
+
+        let r03_grep = classify_action_noise("observation", "grep pattern src/", false).unwrap();
+        assert_eq!(r03_grep.rule_id, "R03");
+        assert!(r03_grep.excluded);
+
+        let r07 = classify_action_noise("observation", "thanks", false).unwrap();
+        assert_eq!(r07.rule_id, "R07");
+        assert!(r07.excluded);
+
+        // Referenced files exempt short chatter per R07.
+        assert!(classify_action_noise("observation", "ok", true).is_none());
+        // High-signal types are never filtered.
+        assert!(classify_action_noise("decision", "ok", false).is_none());
+        assert!(classify_action_noise("guardrail", "read_file rule", false).is_none());
+        assert!(classify_action_noise("observation", "Updated cache TTL to 60s", true).is_none());
     }
 }
