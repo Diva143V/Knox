@@ -43,7 +43,18 @@ pub fn dispatch(cli: KnoxCli, config: &KnoxConfig) -> anyhow::Result<()> {
         Some(Commands::Scan(args)) => handle_scan(args, &open_db(config)?),
         Some(Commands::Hook(args)) => handle_hook(args, config),
         Some(Commands::Migrate(args)) => handle_migrate(args, config),
-        Some(Commands::Export(args)) => handle_export(args, &open_db(config)?),
+        Some(Commands::Export(args)) => {
+            if let Some(ExportSubcommand::Decisions {
+                repo,
+                project,
+                profile: Some(profile),
+            }) = args.action
+            {
+                handle_export_decisions_profile(&repo, project.as_deref(), &profile)
+            } else {
+                handle_export(args, &open_db(config)?)
+            }
+        }
         Some(Commands::Import(args)) => handle_import(args, &open_db(config)?),
         Some(Commands::Doctor(args)) => handle_doctor(args, &open_db(config)?),
         Some(Commands::Metrics(args)) => handle_metrics(args, &open_db(config)?),
@@ -251,8 +262,38 @@ pub fn handle_init(args: InitArgs, config: &KnoxConfig) -> anyhow::Result<()> {
     Ok(())
 }
 
+fn handle_export_decisions_profile(
+    repo: &std::path::Path,
+    project: Option<&str>,
+    profile: &str,
+) -> anyhow::Result<()> {
+    let profile_paths = crate::core::profile::ProfilePaths::resolve(
+        crate::core::profile::ProfileId::sanitize(profile),
+    );
+    let count = crate::commands::profile_sync::export_shared_decisions_from_relate(
+        repo,
+        &profile_paths,
+        project,
+    )?;
+    println!(
+        "Exported {} shared decisions from profile '{}' to {}",
+        count,
+        profile,
+        repo.join(".knox/shared-decisions.jsonl").display()
+    );
+    Ok(())
+}
+
 pub fn handle_export(args: ExportArgs, db: &KnoxDb) -> anyhow::Result<()> {
-    if let Some(ExportSubcommand::Decisions { repo, project }) = args.action {
+    if let Some(ExportSubcommand::Decisions {
+        repo,
+        project,
+        profile,
+    }) = args.action
+    {
+        if let Some(profile) = profile {
+            return handle_export_decisions_profile(&repo, project.as_deref(), &profile);
+        }
         let mut all_actions = Vec::new();
         let mut cursor = None;
         loop {

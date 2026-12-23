@@ -248,6 +248,9 @@ pub enum ExportSubcommand {
         repo: PathBuf,
         #[arg(long)]
         project: Option<String>,
+        /// Optional RelateDB profile ID to export from (defaults to SQLite when omitted).
+        #[arg(long)]
+        profile: Option<String>,
     },
 }
 
@@ -806,9 +809,34 @@ mod tests {
                 Some(ExportSubcommand::Decisions {
                     repo: PathBuf::from("."),
                     project: Some("knox".to_string()),
+                    profile: None,
                 })
             ),
             _ => panic!("Expected Export Decisions command"),
+        }
+
+        let exp_dec_prof = KnoxCli::try_parse_from([
+            "knox",
+            "export",
+            "decisions",
+            "--repo",
+            ".",
+            "--project",
+            "knox",
+            "--profile",
+            "prof1",
+        ])
+        .unwrap();
+        match exp_dec_prof.command {
+            Some(Commands::Export(args)) => assert_eq!(
+                args.action,
+                Some(ExportSubcommand::Decisions {
+                    repo: PathBuf::from("."),
+                    project: Some("knox".to_string()),
+                    profile: Some("prof1".to_string()),
+                })
+            ),
+            _ => panic!("Expected Export Decisions --profile command"),
         }
 
         let mig =

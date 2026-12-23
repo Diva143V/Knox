@@ -103,6 +103,23 @@ pub fn export_shared_decisions_jsonl(
     Ok(count)
 }
 
+/// Exports decision, guardrail, and ADR actions from a RelateDB profile store
+/// (read lock-free via `OpenMode::Follow`) into `.knox/shared-decisions.jsonl`.
+pub fn export_shared_decisions_from_relate(
+    repo_root: &Path,
+    profile: &ProfilePaths,
+    project: Option<&str>,
+) -> KnoxResult<usize> {
+    let mut config = RelateConfig::new(&profile.store_dir, OpenMode::Follow);
+    config.overlay_dir = profile.org_overlay_dir.clone();
+    let relate = RelateAdapter::open(config)?;
+    let mut actions = relate.export_snapshot_actions()?;
+    if let Some(proj) = project {
+        actions.retain(|a| a.project_id.as_ref().map(|p| p.0.as_str()) == Some(proj));
+    }
+    export_shared_decisions_jsonl(repo_root, &actions)
+}
+
 pub fn import_shared_decisions_jsonl(
     repo_root: &Path,
     store: &dyn KnoxStore,
@@ -179,5 +196,90 @@ mod tests {
             "expected migrated v9 edge in trace output: {}",
             trace.markdown
         );
+    }
+
+    #[test]
+    fn test_export_and_reimport_shared_decisions_via_relate_profile() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo_root = dir.path().join("repo");
+        let src_profile = ProfilePaths::resolve_under(
+            dir.path().to_path_buf(),
+            ProfileId::sanitize("src-prof"),
+            None,
+        );
+        let dst_profile = ProfilePaths::resolve_under(
+            dir.path().to_path_buf(),
+            ProfileId::sanitize("dst-prof"),
+            None,
+        );
+
+        let proj_a = crate::core::ids::ProjectId::from("proj-a");
+        let proj_b = crate::core::ids::ProjectId::from("proj-b");
+        let src = RelateAdapter::open(RelateConfig::new(
+            &src_profile.store_dir,
+            OpenMode::ReadWrite,
+        ))
+        .unwrap();
+        src.record_batch(WriteBatch {
+            actor: "alice".to_string(),
+            actions: vec![
+                KnoxAction {
+                    id: ActionId::from("d-1"),
+                    actor: "alice".to_string(),
+                    action_type: "decision".to_string(),
+                    summary: "Use RelateDB for local graph".to_string(),
+                    project_id: Some(proj_a.clone()),
+                    ..Default::default()
+                },
+                KnoxAction {
+                    id: ActionId::from("g-1"),
+                    actor: "alice".to_string(),
+                    action_type: "guardrail".to_string(),
+                    summary: "Do not drop rusqlite before CI matrix".to_string(),
+                    project_id: Some(proj_a.clone()),
+                    ..Default::default()
+                },
+                KnoxAction {
+                    id: ActionId::from("n-1"),
+                    actor: "alice".to_string(),
+                    action_type: "edit".to_string(),
+                    summary: "Minor whitespace edit".to_string(),
+                    project_id: Some(proj_a.clone()),
+                    ..Default::default()
+                },
+                KnoxAction {
+                    id: ActionId::from("d-other"),
+                    actor: "bob".to_string(),
+                    action_type: "adr".to_string(),
+                    summary: "Unrelated project ADR".to_string(),
+                    project_id: Some(proj_b),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        })
+        .unwrap();
+        drop(src);
+
+        let exported_filtered =
+            export_shared_decisions_from_relate(&repo_root, &src_profile, Some("proj-a")).unwrap();
+        assert_eq!(exported_filtered, 2);
+
+        let dst = RelateAdapter::open(RelateConfig::new(
+            &dst_profile.store_dir,
+            OpenMode::ReadWrite,
+        ))
+        .unwrap();
+        let imported = import_shared_decisions_jsonl(&repo_root, &dst, "carol").unwrap();
+        assert_eq!(imported, 2);
+
+        let dst_actions = dst.export_snapshot_actions().unwrap();
+        let mut dst_ids: Vec<_> = dst_actions.into_iter().map(|a| a.id.0).collect();
+        dst_ids.sort();
+        assert_eq!(dst_ids, vec!["d-1".to_string(), "g-1".to_string()]);
+
+        let exported_all =
+            export_shared_decisions_from_relate(&repo_root, &src_profile, None).unwrap();
+        assert_eq!(exported_all, 3);
     }
 }
