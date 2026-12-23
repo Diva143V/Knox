@@ -25,6 +25,10 @@ use knox::mcp::tools::all_tools;
 use knox::storage::db::KnoxDb;
 use knox::storage::edges::insert_edge;
 use knox::storage::nodes::{insert_action, insert_project};
+use knox::storage::relate_adapter::{OpenMode, RelateAdapter, RelateConfig};
+use knox::storage::store::{
+    CodeDelta, CodeFileNode, KnoxStore, TraceAnchor, TraceOpts, WriteBatch,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -69,7 +73,7 @@ struct TaskFixture {
     seed_decisions: Vec<SeedDecision>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 struct TaskBenchRow {
     id: String,
     category: String,
@@ -83,7 +87,12 @@ struct TaskBenchRow {
     arm_c_write_tax: usize,
     arm_c_kg_tokens: usize,
     arm_c_total: usize,
-    budget_capped: bool,
+    arm_c_budget_capped: bool,
+    arm_d_relate_schema_tax: usize,
+    arm_d_relate_write_tax: usize,
+    arm_d_relate_kg_tokens: usize,
+    arm_d_relate_total: usize,
+    arm_d_relate_budget_capped: bool,
 }
 
 fn load_fixtures() -> Vec<TaskFixture> {
@@ -184,6 +193,84 @@ fn seed_task_db(fixture: &TaskFixture) -> KnoxDb {
     }
 
     db
+}
+
+fn seed_task_relate(fixture: &TaskFixture) -> (tempfile::TempDir, RelateAdapter) {
+    let dir = tempfile::tempdir().expect("create temp dir for Relate benchmark store");
+    let relate = RelateAdapter::open(RelateConfig::new(
+        dir.path().join("relate_store"),
+        OpenMode::ReadWrite,
+    ))
+    .expect("open RelateAdapter for benchmark");
+    let now = Utc::now();
+    let project_id = ProjectId::from(BENCH_PROJECT);
+
+    let actions: Vec<KnoxAction> = fixture
+        .seed_decisions
+        .iter()
+        .enumerate()
+        .map(|(idx, dec)| KnoxAction {
+            id: ActionId::from(dec.id.as_str()),
+            actor: dec.actor.clone(),
+            action_type: dec.action_type.clone(),
+            summary: dec.summary.clone(),
+            rationale: Some(dec.rationale.clone()),
+            files: dec.files.clone(),
+            symbols: dec.symbols.clone(),
+            rejected_alternatives: dec.rejected_alternatives.clone(),
+            tags: vec![fixture.id.clone(), fixture.category.clone()],
+            is_current: true,
+            project_id: Some(project_id.clone()),
+            timestamp: now + chrono::Duration::seconds(idx as i64),
+            ..Default::default()
+        })
+        .collect();
+
+    relate
+        .record_batch(WriteBatch {
+            project_id: Some(project_id),
+            actor: "bench".to_string(),
+            actions,
+            ..Default::default()
+        })
+        .expect("record seed decisions into RelateAdapter");
+
+    let edges: Vec<(String, String, String)> = fixture
+        .seed_decisions
+        .iter()
+        .filter_map(|dec| {
+            let (Some(edge_type), Some(target_id)) =
+                (dec.relation_type.as_deref(), dec.related_to.as_deref())
+            else {
+                return None;
+            };
+            Some((dec.id.clone(), target_id.to_string(), edge_type.to_string()))
+        })
+        .collect();
+    if !edges.is_empty() {
+        relate
+            .record_migration_extras(edges, Vec::new(), Vec::new())
+            .expect("record seed edges into RelateAdapter");
+    }
+
+    // Import fixture files into the Code Layer so DECIDED_ON bridge edges exist for FilePath trace.
+    let files: Vec<CodeFileNode> = fixture
+        .files
+        .iter()
+        .map(|path| CodeFileNode {
+            path: path.clone(),
+            subsystem: Some(fixture.category.clone()),
+        })
+        .collect();
+    relate
+        .import_code_graph(CodeDelta {
+            project: BENCH_PROJECT.to_string(),
+            files,
+            ..Default::default()
+        })
+        .expect("import fixture Code Layer files into RelateAdapter");
+
+    (dir, relate)
 }
 
 fn measure_arm_b_write_tax(fixture: &TaskFixture) -> usize {
@@ -663,7 +750,7 @@ fn test_grounded_three_arm_ab_benchmark() {
         let arm_b_write_tax = measure_arm_b_write_tax(fixture);
         let arm_b_total = schema_tax + arm_b_write_tax + arm_b_kg_tokens;
 
-        // Arm C (Lean Graph Traversal): trace capped at DEFAULT_TRACE_BUDGET (800), write_tax = 0.
+        // Arm C (SQLite Lean Graph Traversal): trace capped at DEFAULT_TRACE_BUDGET (800), write_tax = 0.
         let trace_anchor = fixture
             .files
             .first()
@@ -673,7 +760,7 @@ fn test_grounded_three_arm_ab_benchmark() {
             &db,
             TraceParams {
                 project: Some(BENCH_PROJECT.to_string()),
-                file_path: Some(trace_anchor),
+                file_path: Some(trace_anchor.clone()),
                 direction: Some("both".to_string()),
                 budget: Some(DEFAULT_TRACE_BUDGET),
                 depth: Some(4),
@@ -691,6 +778,35 @@ fn test_grounded_three_arm_ab_benchmark() {
             fixture.id
         );
 
+        // Arm D (RelateDB Lean Graph Traversal): Parquet/OpenCypher trace capped at DEFAULT_TRACE_BUDGET.
+        let (_relate_dir, relate) = seed_task_relate(fixture);
+        let relate_trace = relate
+            .trace(
+                TraceAnchor::FilePath(trace_anchor),
+                TraceOpts {
+                    project: Some(BENCH_PROJECT.to_string()),
+                    depth: 4,
+                    max_nodes: 200,
+                    budget: DEFAULT_TRACE_BUDGET,
+                    direction: "both".to_string(),
+                },
+            )
+            .unwrap_or_else(|e| panic!("Relate trace failed for {}: {e}", fixture.id));
+        let arm_d_relate_kg_tokens = relate_trace.markdown.len() / 4;
+        let arm_d_relate_write_tax = 0usize;
+        let arm_d_relate_total = schema_tax + arm_d_relate_write_tax + arm_d_relate_kg_tokens;
+
+        assert!(
+            arm_d_relate_kg_tokens > 0,
+            "Fixture {} Arm D Relate trace returned 0 tokens (missing DECIDED_ON bridge edges?)",
+            fixture.id
+        );
+        assert!(
+            arm_d_relate_kg_tokens <= DEFAULT_TRACE_BUDGET + TRACE_OVERHEAD_ALLOWANCE,
+            "Fixture {} Arm D Relate kg_read_tokens ({arm_d_relate_kg_tokens}) exceeded DEFAULT_TRACE_BUDGET ({DEFAULT_TRACE_BUDGET}) + allowance ({TRACE_OVERHEAD_ALLOWANCE})",
+            fixture.id
+        );
+
         rows.push(TaskBenchRow {
             id: fixture.id.clone(),
             category: fixture.category.clone(),
@@ -704,7 +820,12 @@ fn test_grounded_three_arm_ab_benchmark() {
             arm_c_write_tax,
             arm_c_kg_tokens,
             arm_c_total,
-            budget_capped: trace_res.truncated,
+            arm_c_budget_capped: trace_res.truncated,
+            arm_d_relate_schema_tax: schema_tax,
+            arm_d_relate_write_tax,
+            arm_d_relate_kg_tokens,
+            arm_d_relate_total,
+            arm_d_relate_budget_capped: relate_trace.truncated,
         });
     }
 
@@ -728,55 +849,57 @@ fn test_grounded_three_arm_ab_benchmark() {
         "Grounded Local A/B Token Benchmark (schema_tax = {schema_tax} tokens from all_tools() JSON)"
     );
     println!(
-        "{:<6} | {:<22} | {:>15} | {:>13} | {:>14} | {:>10} | {:>12}",
+        "{:<6} | {:<22} | {:>15} | {:>13} | {:>14} | {:>15} | {:>10}",
         "Task",
         "Category",
         "ArmA_FileTokens",
         "ArmB_FlatKnox",
         "ArmC_LeanTrace",
-        "Delta(C-A)",
-        "BudgetCapped"
+        "ArmD_RelateLean",
+        "Delta(D-A)"
     );
-    println!("{}", "-".repeat(108));
+    println!("{}", "-".repeat(114));
 
     let mut sum_a = 0usize;
     let mut sum_b = 0usize;
     let mut sum_c = 0usize;
+    let mut sum_d = 0usize;
 
     for row in &rows {
-        let delta = row.arm_c_total as isize - row.arm_a_file_tokens as isize;
+        let delta = row.arm_d_relate_total as isize - row.arm_a_file_tokens as isize;
         sum_a += row.arm_a_file_tokens;
         sum_b += row.arm_b_total;
         sum_c += row.arm_c_total;
+        sum_d += row.arm_d_relate_total;
         println!(
-            "{:<6} | {:<22} | {:>15} | {:>13} | {:>14} | {:>+10} | {:>12}",
+            "{:<6} | {:<22} | {:>15} | {:>13} | {:>14} | {:>15} | {:>+10}",
             row.id,
             row.category,
             row.arm_a_file_tokens,
             row.arm_b_total,
             row.arm_c_total,
-            delta,
-            row.budget_capped
+            row.arm_d_relate_total,
+            delta
         );
     }
 
-    let total_delta = sum_c as isize - sum_a as isize;
-    println!("{}", "-".repeat(108));
+    let total_delta = sum_d as isize - sum_a as isize;
+    println!("{}", "-".repeat(114));
     println!(
-        "{:<6} | {:<22} | {:>15} | {:>13} | {:>14} | {:>+10} | {:>12}",
-        "TOTAL", "10 real fixtures", sum_a, sum_b, sum_c, total_delta, "-"
+        "{:<6} | {:<22} | {:>15} | {:>13} | {:>14} | {:>15} | {:>+10}",
+        "TOTAL", "10 real fixtures", sum_a, sum_b, sum_c, sum_d, total_delta
     );
     println!();
-    println!("Per-task breakdown (Arm B hits/write/kg | Arm C write/kg):");
+    println!("Per-task breakdown (Arm B hits/write/kg | Arm C kg | Arm D Relate kg):");
     for row in &rows {
         println!(
-            "  {} => B(hits={}, write={}, kg={}) | C(write={}, kg={})",
+            "  {} => B(hits={}, write={}, kg={}) | C(kg={}) | D(kg={})",
             row.id,
             row.arm_b_hits,
             row.arm_b_write_tax,
             row.arm_b_kg_tokens,
-            row.arm_c_write_tax,
-            row.arm_c_kg_tokens
+            row.arm_c_kg_tokens,
+            row.arm_d_relate_kg_tokens
         );
     }
     println!();
@@ -785,8 +908,12 @@ fn test_grounded_three_arm_ab_benchmark() {
         rows[0].arm_b_schema_tax
     );
     println!(
-        "Note: ArmC_LeanTrace = schema_tax ({}) + out-of-band write_tax (0) + cmd_trace markdown tokens (cap = {}).",
+        "Note: ArmC_LeanTrace = schema_tax ({}) + out-of-band write_tax (0) + SQLite cmd_trace markdown tokens (cap = {}).",
         rows[0].arm_c_schema_tax, DEFAULT_TRACE_BUDGET
+    );
+    println!(
+        "Note: ArmD_RelateLean = schema_tax ({}) + out-of-band write_tax (0) + RelateDB trace markdown tokens (cap = {}).",
+        rows[0].arm_d_relate_schema_tax, DEFAULT_TRACE_BUDGET
     );
     println!(
         "DISCLAIMER: output_tokens, cached_tokens, tool_round_trips, and pass_rate are NOT simulated or fabricated."
@@ -794,4 +921,32 @@ fn test_grounded_three_arm_ab_benchmark() {
     println!(
         "DISCLAIMER: Measuring those requires a live LLM harness (KNOX_RUN_LIVE_BENCH=1 with provider API credentials)."
     );
+
+    if std::env::var("KNOX_WRITE_BENCH_BASELINE").as_deref() == Ok("1") {
+        let baseline = json!({
+            "version": 2,
+            "method": "grounded_local_four_arm_bytes_div_4",
+            "schema_tax_tokens": schema_tax,
+            "trace_budget_tokens": DEFAULT_TRACE_BUDGET,
+            "context_budget_tokens": DEFAULT_CONTEXT_BUDGET,
+            "fixture_count": rows.len(),
+            "totals": {
+                "arm_a_file_tokens": sum_a,
+                "arm_b_flat_knox": sum_b,
+                "arm_c_sqlite_lean_trace": sum_c,
+                "arm_d_relate_lean_trace": sum_d,
+                "delta_d_minus_a": total_delta,
+                "delta_c_minus_a": sum_c as isize - sum_a as isize,
+            },
+            "disclaimer": "output_tokens, cached_tokens, tool_round_trips, and pass_rate are omitted because measuring them requires a live LLM harness (KNOX_RUN_LIVE_BENCH=1).",
+            "tasks": rows,
+        });
+        let out_path = Path::new("audits/token_benchmark_baseline.json");
+        if let Some(parent) = out_path.parent() {
+            fs::create_dir_all(parent).expect("create audits directory");
+        }
+        fs::write(out_path, serde_json::to_string_pretty(&baseline).unwrap())
+            .expect("write audits/token_benchmark_baseline.json");
+        println!("Wrote grounded baseline to {}", out_path.display());
+    }
 }

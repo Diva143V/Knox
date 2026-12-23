@@ -41,7 +41,8 @@ Thumbs.db
 *.tar.gz
 
 # Audits and reviews
-audits/
+audits/*
+!audits/token_benchmark_baseline.json
 reviews/
 audit/
 review/
