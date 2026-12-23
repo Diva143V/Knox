@@ -48,6 +48,12 @@ import { GRAPH_MARKERS } from "./graphMarkers";
 import { appendCodeLayerElements } from "./buildCodeLayerNodes";
 import { GraphMiniMap } from "./GraphMiniMap";
 import { scoreGraphSearchMatches } from "./graphSearch";
+import {
+  DEFAULT_CODE_LAYER_MAX_NODES,
+  cullGraphToViewport,
+  viewportToWorldBounds,
+  type GraphViewportBounds,
+} from "./graphViewport";
 
 const nodeTypes = {
   projectRootNode: ProjectRootNode,
@@ -173,7 +179,7 @@ export const KnoxGraphCanvas: React.FC = () => {
   useEffect(() => {
     let cancelled = false;
     const repoPath = selectedProject?.path ?? null;
-    KnoxAPI.getCodeLayerGraph(null, repoPath, 300)
+    KnoxAPI.getCodeLayerGraph(null, repoPath, DEFAULT_CODE_LAYER_MAX_NODES)
       .then((snap) => {
         if (!cancelled) {
           setLiveCodeLayer(snap);
@@ -230,6 +236,15 @@ export const KnoxGraphCanvas: React.FC = () => {
     });
   };
   const rfRef = useRef<ReactFlowInstance | null>(null);
+  const [viewportBounds, setViewportBounds] = useState<GraphViewportBounds | null>(null);
+  const syncViewportBounds = useCallback(
+    (viewport: { x: number; y: number; zoom: number }) => {
+      const el = flowWrapRef.current;
+      if (!el) return;
+      setViewportBounds(viewportToWorldBounds(viewport, el.clientWidth, el.clientHeight));
+    },
+    []
+  );
   // Store selectors are recreated per render; hold them in refs so the
   // graph rebuild effect only runs when the graph content actually changes.
   const getProjectForActionRef = useRef(getProjectForAction);
@@ -901,6 +916,13 @@ export const KnoxGraphCanvas: React.FC = () => {
     });
   }, [edges, traceHighlight]);
 
+  const renderedGraph = useMemo(() => {
+    const pinnedIds = new Set<string>();
+    if (selectedAction?.id) pinnedIds.add(selectedAction.id);
+    for (const id of traceHighlight.nodeIds) pinnedIds.add(id);
+    return cullGraphToViewport(displayNodes, displayEdges, viewportBounds, { pinnedIds });
+  }, [displayNodes, displayEdges, viewportBounds, selectedAction?.id, traceHighlight.nodeIds]);
+
   return (
     <div className="relative w-full h-full flex overflow-hidden select-none bg-background">
       <GraphToolbars
@@ -1020,8 +1042,8 @@ export const KnoxGraphCanvas: React.FC = () => {
           onReheat={reheat}
         />
         <ReactFlow
-          nodes={displayNodes}
-          edges={displayEdges}
+          nodes={renderedGraph.nodes}
+          edges={renderedGraph.edges}
           onNodesChange={onNodesChange}
           onEdgesChange={onEdgesChange}
           onNodeClick={onNodeClick}
@@ -1029,11 +1051,14 @@ export const KnoxGraphCanvas: React.FC = () => {
           onNodeDragStart={onNodeDragStart}
           onNodeDrag={onNodeDrag}
           onNodeDragStop={onNodeDragStop}
+          onMoveEnd={(_event, viewport) => syncViewportBounds(viewport)}
           onInit={(instance) => {
             rfRef.current = instance;
+            syncViewportBounds(instance.getViewport());
           }}
           nodeTypes={nodeTypes}
           edgeTypes={edgeTypes}
+          onlyRenderVisibleElements
           fitView
           minZoom={0.05}
           maxZoom={4}
