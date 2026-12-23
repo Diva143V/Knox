@@ -22,6 +22,7 @@ import { folderNameFromPath, pathsEqual } from "@/lib/projectScope";
 import { ThemeSwitcher } from "@/components/ui/ThemeSwitcher";
 import { ActivityMeter } from "@/components/layout/ActivityMeter";
 import { useTokenLedgerSummary } from "@/hooks/useTokenLedgerSummary";
+import { computeActivityMeterState } from "@/components/layout/activityMeterState";
 
 const isTauri =
   typeof window !== "undefined" &&
@@ -130,14 +131,33 @@ export const CustomTitlebar: React.FC = () => {
   };
 
   const currentProjectName = activeProjectScope ? folderNameFromPath(activeProjectScope) : null;
+  const mcpStatusLabel = computeActivityMeterState(
+    ledger.mcpActive,
+    ledger.measuredOverheadTokens,
+    ledger.avoidedFileTokensEst,
+  ).statusLabel;
+
+  const handleTitlebarMouseDown = async (event: React.MouseEvent<HTMLDivElement>) => {
+    if (!isTauri || event.button !== 0) return;
+    const target = event.target as HTMLElement;
+    if (target.closest("button, input, select, a, [role='button'], .no-drag")) return;
+    try {
+      await getCurrentWindow().startDragging();
+    } catch (e) {
+      console.warn("Could not start window drag", e);
+    }
+  };
 
   return (
     <div
       data-tauri-drag-region
-      className="h-9 w-full border-b border-border bg-sidebar flex items-center justify-between px-2.5 select-none z-50 text-sm shrink-0"
+      onMouseDown={(event) => {
+        void handleTitlebarMouseDown(event);
+      }}
+      className="h-9 w-full border-b border-border bg-sidebar grid grid-cols-[minmax(0,1fr)_minmax(0,auto)_minmax(0,1fr)] items-center px-2.5 select-none z-50 text-sm shrink-0"
     >
       {/* Left: Branding & Project / Global Scope Dropdown */}
-      <div className="flex items-center gap-2 min-w-0 no-drag flex-1">
+      <div data-tauri-drag-region className="flex items-center gap-2 min-w-0 overflow-hidden">
         <div className="flex items-center gap-1.5 font-semibold text-foreground tracking-tight shrink-0">
           <KnoxLogo size={18} variant="mark" />
           <span>Knox</span>
@@ -149,7 +169,7 @@ export const CustomTitlebar: React.FC = () => {
         <div className="h-3 w-px bg-border shrink-0 hidden sm:block" aria-hidden />
 
         {/* Interactive Scope Switcher Pill */}
-        <div className="relative" ref={dropdownRef}>
+        <div className="relative no-drag" ref={dropdownRef}>
           <button
             type="button"
             onClick={() => setDropdownOpen(!dropdownOpen)}
@@ -298,13 +318,27 @@ export const CustomTitlebar: React.FC = () => {
             {status.total_actions} actions
           </span>
         )}
-        <div className="hidden xl:flex shrink-0">
+        <div
+          className="hidden 2xl:flex shrink-0 no-drag"
+          title={mcpStatusLabel}
+        >
           <ActivityMeter
             mcpActive={ledger.mcpActive}
             measuredOverheadTokens={ledger.measuredOverheadTokens}
             avoidedFileTokensEst={ledger.avoidedFileTokensEst}
             error={ledger.error}
           />
+        </div>
+        <div
+          className="2xl:hidden inline-flex items-center gap-1.5 shrink-0 no-drag rounded-full border border-border bg-card px-2 py-0.5 text-[11px] text-muted-foreground"
+          title={ledger.error ? `Token ledger unavailable: ${ledger.error}` : mcpStatusLabel}
+          role="status"
+        >
+          <span
+            className={`h-2 w-2 rounded-full ${ledger.mcpActive ? "bg-success" : "bg-muted-foreground"}`}
+            aria-hidden
+          />
+          <span className="hidden sm:inline">{ledger.error ? "Ledger Error" : mcpStatusLabel}</span>
         </div>
       </div>
 
@@ -314,7 +348,7 @@ export const CustomTitlebar: React.FC = () => {
         onClick={toggleCommandPalette}
         aria-label="Open command palette"
         className={cn(
-          "no-drag hidden lg:flex items-center gap-2 px-3 py-1 rounded-md max-w-[280px]",
+          "no-drag hidden lg:flex items-center gap-2 px-3 py-1 rounded-md max-w-[280px] min-w-0",
           "bg-card border border-border text-muted-foreground hover:text-foreground",
           "text-xs transition-colors duration-100 cursor-pointer",
           "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
@@ -342,7 +376,7 @@ export const CustomTitlebar: React.FC = () => {
       </button>
 
       {/* Right: Appearance + window controls */}
-      <div className="flex items-center gap-1 no-drag flex-1 justify-end min-w-0">
+      <div data-tauri-drag-region className="flex items-center gap-1 justify-end min-w-0 overflow-hidden">
         <button
           type="button"
           onClick={toggleChat}
