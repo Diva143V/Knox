@@ -31,6 +31,7 @@
   },
   "bundle": {
     "active": true,
+    "createUpdaterArtifacts": true,
     "targets": ["nsis"],
     "icon": [
       "icons/32x32.png",
@@ -42,6 +43,17 @@
       "nsis": {
         "installMode": "both",
         "installerIcon": "icons/icon.ico"
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDlGNkU4NERDNzc5NTcwM0QKUldROWNKVjMzSVJ1bjVaeWtTT0N5ZExIWVhsTHhIenRKQ3pmejUyNC9VN2pvVWNZcVg0bFlIdTIK",
+      "endpoints": [
+        "https://github.com/Diva143V/Knox/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
       }
     }
   }

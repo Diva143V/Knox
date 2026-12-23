@@ -138,6 +138,31 @@ jobs:
           "INSTALLER_EXE=$installerName" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "INSTALLER_SHA=$installerName.sha256" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
+          $sigSource = "$($installer.FullName).sig"
+          if (Test-Path $sigSource) {
+            $sigName = "$installerName.sig"
+            Copy-Item -Path $sigSource -Destination $sigName -Force
+            $signature = (Get-Content -Path $sigName -Raw).Trim()
+            $version = "${{ github.ref_name }}".TrimStart("v")
+            $downloadUrl = "https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/$([System.Uri]::EscapeDataString($installerName))"
+            $manifest = [ordered]@{
+              version   = $version
+              notes     = "See release notes at https://github.com/${{ github.repository }}/releases/tag/${{ github.ref_name }}"
+              pub_date  = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+              platforms = [ordered]@{
+                "windows-x86_64" = [ordered]@{
+                  signature = $signature
+                  url       = $downloadUrl
+                }
+              }
+            }
+            $manifest | ConvertTo-Json -Depth 4 | Out-File -Encoding utf8 -FilePath "latest.json"
+            "INSTALLER_SIG=$sigName" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+            "UPDATER_MANIFEST=latest.json" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          } else {
+            Write-Host "No .sig file found alongside $installerName; skipping latest.json generation."
+          }
+
       - name: Install Sigstore Cosign (optional keyless signing)
         if: ${{ vars.ENABLE_COSIGN == 'true' }}
         uses: sigstore/cosign-installer@v3
@@ -180,6 +205,8 @@ jobs:
           files: |
             ${{ env.INSTALLER_EXE }}
             ${{ env.INSTALLER_SHA }}
+            ${{ env.INSTALLER_SIG || '' }}
+            ${{ env.UPDATER_MANIFEST || '' }}
             ${{ vars.ENABLE_COSIGN == 'true' && format('{0}.sigstore.json', env.INSTALLER_EXE) || '' }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

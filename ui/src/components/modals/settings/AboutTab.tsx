@@ -1,11 +1,36 @@
-import React from "react";
-import { Compass, BookOpen } from "lucide-react";
+import React, { useState } from "react";
+import { Compass, BookOpen, Download, RefreshCw } from "lucide-react";
 import { useKnoxStore } from "@/store/useKnoxStore";
 import { Button } from "@/components/ui/Button";
 import { APP_VERSION } from "@/lib/navigation";
+import {
+  checkForAppUpdate,
+  formatUpdateStatus,
+  installAppUpdate,
+  type UpdateState,
+} from "@/lib/updater";
 
 export const AboutTab: React.FC = () => {
   const { closeSettings, openTour, setOnboardingOpen } = useKnoxStore();
+  const [updateState, setUpdateState] = useState<UpdateState>({ status: "idle" });
+
+  const busy =
+    updateState.status === "checking" ||
+    updateState.status === "downloading" ||
+    updateState.status === "installing";
+
+  const handleCheckUpdates = async () => {
+    setUpdateState({ status: "checking" });
+    const next = await checkForAppUpdate();
+    setUpdateState(next);
+  };
+
+  const handleInstallUpdate = async () => {
+    const next = await installAppUpdate((progress) => {
+      setUpdateState(progress);
+    });
+    setUpdateState(next);
+  };
 
   return (
     <div className="space-y-6 animate-in fade-in-50 duration-150">
@@ -50,6 +75,55 @@ export const AboutTab: React.FC = () => {
           <div>
             <span className="text-muted-foreground block uppercase">License</span>
             <span className="text-foreground font-semibold">MIT License</span>
+          </div>
+        </div>
+
+        {/* Software Updates */}
+        <div className="pt-3 border-t border-border flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0">
+            <span className="text-2xs font-mono uppercase tracking-wide text-muted-foreground block">
+              Updates
+            </span>
+            <p className="text-xs text-foreground mt-0.5">
+              {formatUpdateStatus(updateState)}
+            </p>
+            {updateState.status === "downloading" && typeof updateState.progress === "number" && (
+              <div className="mt-1.5 h-1.5 w-48 rounded-full bg-muted overflow-hidden">
+                <div
+                  className="h-full bg-primary transition-all duration-150"
+                  style={{ width: `${Math.min(100, Math.max(0, Math.round(updateState.progress)))}%` }}
+                />
+              </div>
+            )}
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            {updateState.status === "available" && (
+              <Button
+                type="button"
+                variant="primary"
+                size="sm"
+                onClick={() => void handleInstallUpdate()}
+                disabled={busy}
+                className="gap-1.5"
+              >
+                <Download className="size-3.5" aria-hidden />
+                <span>Install &amp; Restart</span>
+              </Button>
+            )}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => void handleCheckUpdates()}
+              disabled={busy}
+              className="gap-1.5"
+            >
+              <RefreshCw
+                className={`size-3.5 text-primary ${updateState.status === "checking" ? "animate-spin" : ""}`}
+                aria-hidden
+              />
+              <span>{updateState.status === "checking" ? "Checking…" : "Check for Updates"}</span>
+            </Button>
           </div>
         </div>
 
