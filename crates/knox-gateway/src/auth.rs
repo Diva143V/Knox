@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, RwLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -501,6 +501,171 @@ impl TokenVerifier for JwksVerifier {
     }
 }
 
+/// Default JWKS cache TTL before a background/on-demand refresh is attempted (5 minutes).
+pub const DEFAULT_JWKS_TTL: Duration = Duration::from_secs(300);
+/// Default cooldown between consecutive JWKS refreshes to avoid hammering the IdP (15 seconds).
+pub const DEFAULT_JWKS_MIN_REFRESH_INTERVAL: Duration = Duration::from_secs(15);
+
+/// Injectable JWKS fetch function returning the raw RFC 7517 JSON document.
+pub type JwksFetcher = Arc<dyn Fn(&str) -> Result<String, String> + Send + Sync>;
+
+struct JwksCacheState {
+    verifier: Option<JwksVerifier>,
+    last_fetched: Option<Instant>,
+    last_attempt: Option<Instant>,
+}
+
+/// Thread-safe RS256 JWKS verifier with TTL expiry, key-rotation refresh on unknown `kid`,
+/// refresh cooldown throttling, and stale-cache fallback on transient fetch errors.
+pub struct JwksCache {
+    config: OidcConfig,
+    ttl: Duration,
+    min_refresh_interval: Duration,
+    fetcher: JwksFetcher,
+    state: RwLock<JwksCacheState>,
+}
+
+impl JwksCache {
+    /// Creates a new cache using a custom [`JwksFetcher`].
+    pub fn new(config: OidcConfig, fetcher: JwksFetcher) -> Self {
+        Self {
+            config,
+            ttl: DEFAULT_JWKS_TTL,
+            min_refresh_interval: DEFAULT_JWKS_MIN_REFRESH_INTERVAL,
+            fetcher,
+            state: RwLock::new(JwksCacheState {
+                verifier: None,
+                last_fetched: None,
+                last_attempt: None,
+            }),
+        }
+    }
+
+    /// Creates a cache backed by `ureq` HTTPS GET and performs an initial fetch.
+    pub fn with_http_fetcher(config: OidcConfig, ttl: Duration) -> Result<Self, String> {
+        let cache = Self::new(config, Arc::new(fetch_jwks_http)).with_ttl(ttl);
+        cache.refresh_now()?;
+        Ok(cache)
+    }
+
+    /// Sets the maximum lifetime of a fetched JWKS document before refreshing.
+    pub fn with_ttl(mut self, ttl: Duration) -> Self {
+        self.ttl = ttl;
+        self
+    }
+
+    /// Sets the minimum cooldown between consecutive refresh attempts.
+    pub fn with_min_refresh_interval(mut self, interval: Duration) -> Self {
+        self.min_refresh_interval = interval;
+        self
+    }
+
+    /// Returns the configured JWKS URL.
+    pub fn jwks_url(&self) -> &str {
+        &self.config.jwks_url
+    }
+
+    /// Returns the number of currently cached RSA signing keys.
+    pub fn key_count(&self) -> usize {
+        self.state
+            .read()
+            .unwrap_or_else(|p| p.into_inner())
+            .verifier
+            .as_ref()
+            .map(JwksVerifier::key_count)
+            .unwrap_or(0)
+    }
+
+    /// Forces an immediate refresh from the configured fetcher.
+    ///
+    /// Preserves the previously cached verifier if the fetch or parse fails.
+    pub fn refresh_now(&self) -> Result<usize, String> {
+        let raw = (self.fetcher)(&self.config.jwks_url);
+        let now = Instant::now();
+        let mut guard = self.state.write().unwrap_or_else(|p| p.into_inner());
+        guard.last_attempt = Some(now);
+        match raw.and_then(|json| JwksVerifier::from_jwks_json(&json, &self.config)) {
+            Ok(verifier) => {
+                let count = verifier.key_count();
+                guard.verifier = Some(verifier);
+                guard.last_fetched = Some(now);
+                Ok(count)
+            }
+            Err(err) => Err(err),
+        }
+    }
+
+    fn can_refresh(&self, state: &JwksCacheState) -> bool {
+        match state.last_attempt {
+            None => true,
+            Some(prev) => prev.elapsed() >= self.min_refresh_interval,
+        }
+    }
+
+    fn needs_ttl_refresh(&self, state: &JwksCacheState) -> bool {
+        match state.last_fetched {
+            None => true,
+            Some(prev) => prev.elapsed() >= self.ttl,
+        }
+    }
+
+    fn extract_kid(auth_header: Option<&str>) -> Option<String> {
+        let token = auth_header?.trim().strip_prefix("Bearer ")?.trim();
+        let header_b64 = token.split('.').next()?;
+        let header_bytes = base64url_decode(header_b64)?;
+        let header: Value = serde_json::from_slice(&header_bytes).ok()?;
+        header
+            .get("kid")
+            .and_then(Value::as_str)
+            .map(ToString::to_string)
+    }
+}
+
+/// Fetches a JWKS JSON document over HTTP/HTTPS using `ureq` with a 10-second timeout.
+pub fn fetch_jwks_http(url: &str) -> Result<String, String> {
+    let agent = ureq::AgentBuilder::new()
+        .timeout(Duration::from_secs(10))
+        .build();
+    let resp = agent
+        .get(url)
+        .call()
+        .map_err(|e| format!("Failed fetching JWKS from {url}: {e}"))?;
+    resp.into_string()
+        .map_err(|e| format!("Failed reading JWKS response from {url}: {e}"))
+}
+
+impl TokenVerifier for JwksCache {
+    fn verify(&self, auth_header: Option<&str>) -> Option<Principal> {
+        let should_refresh_ttl = {
+            let guard = self.state.read().unwrap_or_else(|p| p.into_inner());
+            self.needs_ttl_refresh(&guard) && self.can_refresh(&guard)
+        };
+        if should_refresh_ttl {
+            let _ = self.refresh_now();
+        }
+
+        let (result, should_refresh_kid) = {
+            let guard = self.state.read().unwrap_or_else(|p| p.into_inner());
+            let verifier = guard.verifier.as_ref()?;
+            let verified = verifier.verify(auth_header);
+            if verified.is_some() {
+                return verified;
+            }
+            let unknown_kid = Self::extract_kid(auth_header)
+                .is_some_and(|kid| verifier.select_key(Some(&kid)).is_none());
+            (None, unknown_kid && self.can_refresh(&guard))
+        };
+
+        if should_refresh_kid && self.refresh_now().is_ok() {
+            let guard = self.state.read().unwrap_or_else(|p| p.into_inner());
+            if let Some(ref verifier) = guard.verifier {
+                return verifier.verify(auth_header);
+            }
+        }
+        result
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -642,5 +807,96 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    #[test]
+    fn test_jwks_cache_ttl_refresh_cooldown_and_stale_fallback() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+        let calls = Arc::new(AtomicUsize::new(0));
+        let fail_next = Arc::new(AtomicBool::new(false));
+        let calls_c = calls.clone();
+        let fail_c = fail_next.clone();
+        let jwks_v1 = json!({
+            "keys": [{ "kty": "RSA", "use": "sig", "kid": "k1", "n": "AQAB", "e": "AQAB" }]
+        })
+        .to_string();
+        let jwks_v2 = json!({
+            "keys": [
+                { "kty": "RSA", "use": "sig", "kid": "k1", "n": "AQAB", "e": "AQAB" },
+                { "kty": "RSA", "use": "sig", "kid": "k2", "n": "AQAB", "e": "AQAB" }
+            ]
+        })
+        .to_string();
+
+        let fetcher: JwksFetcher = Arc::new(move |_| {
+            let n = calls_c.fetch_add(1, Ordering::SeqCst);
+            if fail_c.load(Ordering::SeqCst) {
+                return Err("network down".to_string());
+            }
+            if n == 0 {
+                Ok(jwks_v1.clone())
+            } else {
+                Ok(jwks_v2.clone())
+            }
+        });
+
+        let cache = JwksCache::new(test_oidc_config(), fetcher)
+            .with_ttl(Duration::from_millis(60))
+            .with_min_refresh_interval(Duration::from_millis(40));
+
+        assert_eq!(cache.refresh_now().unwrap(), 1);
+        assert_eq!(cache.key_count(), 1);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+        // Immediately sending an unknown kid hits cooldown and does NOT re-fetch.
+        let hdr = URL_SAFE_NO_PAD.encode(r#"{"alg":"RS256","kid":"k2"}"#);
+        let pay = URL_SAFE_NO_PAD.encode("{}");
+        let fake = format!("Bearer {hdr}.{pay}.AAAA");
+        assert!(cache.verify(Some(&fake)).is_none());
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+        // After cooldown elapses, unknown kid triggers refresh and loads k2.
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(cache.verify(Some(&fake)).is_none());
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        assert_eq!(cache.key_count(), 2);
+
+        // On transient fetch failure after TTL expiry, stale cached keys are preserved.
+        fail_next.store(true, Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(70));
+        assert!(cache.refresh_now().is_err());
+        assert_eq!(cache.key_count(), 2);
+    }
+
+    #[test]
+    fn test_jwks_cache_http_fetcher_loopback() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let body = json!({
+            "keys": [{ "kty": "RSA", "use": "sig", "kid": "loop-1", "n": "AQAB", "e": "AQAB" }]
+        })
+        .to_string();
+        let body_clone = body.clone();
+        let handle = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 1024];
+            let _ = stream.read(&mut buf);
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body_clone.len(),
+                body_clone
+            );
+            let _ = stream.write_all(resp.as_bytes());
+        });
+
+        let mut cfg = test_oidc_config();
+        cfg.jwks_url = format!("http://{addr}/.well-known/jwks.json");
+        let cache = JwksCache::with_http_fetcher(cfg, Duration::from_secs(300)).unwrap();
+        assert_eq!(cache.key_count(), 1);
+        handle.join().unwrap();
     }
 }

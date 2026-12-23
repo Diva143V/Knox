@@ -15,8 +15,9 @@ pub use admin::{
     UpsertMemberParams, scopes_for_role,
 };
 pub use auth::{
-    AuthVerifier, CompositeVerifier, JwksVerifier, JwtClaimsVerifier, OidcConfig, Principal, Scope,
-    TokenVerifier, sign_hs256,
+    AuthVerifier, CompositeVerifier, DEFAULT_JWKS_MIN_REFRESH_INTERVAL, DEFAULT_JWKS_TTL,
+    JwksCache, JwksFetcher, JwksVerifier, JwtClaimsVerifier, OidcConfig, Principal, Scope,
+    TokenVerifier, fetch_jwks_http, sign_hs256,
 };
 use knox::core::profile::Role;
 use knox::core::types::KnoxAction;

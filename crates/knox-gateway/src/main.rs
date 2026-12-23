@@ -7,8 +7,9 @@ use knox::kernel::KnoxKernel;
 use knox::storage::relate_adapter::{OpenMode, RelateAdapter, RelateConfig};
 use knox_gateway::sync::JsonlSyncAdapter;
 use knox_gateway::{
-    AdminStore, AuthVerifier, CompositeVerifier, GatewayConfig, JwksVerifier, JwtClaimsVerifier,
-    KnoxGateway, OidcConfig, Principal, Scope, TokenVerifier, spawn_http_gateway,
+    AdminStore, AuthVerifier, CompositeVerifier, DEFAULT_JWKS_TTL, GatewayConfig, JwksCache,
+    JwksVerifier, JwtClaimsVerifier, KnoxGateway, OidcConfig, Principal, Scope, TokenVerifier,
+    spawn_http_gateway,
 };
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -61,11 +62,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             );
             Some(Arc::new(verifier) as Arc<dyn TokenVerifier>)
         }
-        (Some(_), None) => {
+        (Some(oidc), None) => {
+            let ttl_secs = std::env::var("KNOX_OIDC_JWKS_TTL_SECS")
+                .ok()
+                .and_then(|s| s.parse::<u64>().ok())
+                .filter(|&n| n > 0)
+                .unwrap_or(DEFAULT_JWKS_TTL.as_secs());
+            let ttl = std::time::Duration::from_secs(ttl_secs);
+            let cache = JwksCache::with_http_fetcher(oidc, ttl)?;
             eprintln!(
-                "knox-gateway warning: KNOX_OIDC_ISSUER is set without KNOX_OIDC_JWKS_JSON; live remote JWKS fetch is not yet implemented in this build"
+                "knox-gateway auth: live JWKS cache enabled (url={}, ttl={}s, keys={})",
+                cache.jwks_url(),
+                ttl_secs,
+                cache.key_count()
             );
-            None
+            Some(Arc::new(cache) as Arc<dyn TokenVerifier>)
         }
         (None, _) => None,
     };
