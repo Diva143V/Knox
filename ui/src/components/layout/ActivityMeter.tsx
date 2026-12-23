@@ -1,4 +1,5 @@
 import React from "react";
+import { computeActivityMeterState } from "./activityMeterState";
 
 export interface ActivityMeterProps {
   mcpActive: boolean;
@@ -13,8 +14,11 @@ export const ActivityMeter: React.FC<ActivityMeterProps> = ({
   avoidedFileTokensEst,
   error,
 }) => {
-  const netEst = avoidedFileTokensEst - measuredOverheadTokens;
-  const isNegative = netEst < 0;
+  const { isNegative, netLabel, statusLabel } = computeActivityMeterState(
+    mcpActive,
+    measuredOverheadTokens,
+    avoidedFileTokensEst,
+  );
 
   if (error) {
     return (
@@ -42,12 +46,9 @@ export const ActivityMeter: React.FC<ActivityMeterProps> = ({
         className={`h-2 w-2 rounded-full ${mcpActive ? "bg-success" : "bg-muted-foreground"}`}
         aria-hidden
       />
-      <span>{mcpActive ? "MCP Live" : "MCP Idle"}</span>
+      <span>{statusLabel}</span>
       <span className="opacity-60" aria-hidden>|</span>
-      <span className="font-mono">
-        {netEst >= 0 ? "+" : ""}
-        {netEst.toLocaleString()} tok ~est
-      </span>
+      <span className="font-mono">{netLabel}</span>
       <span className="text-[10px] opacity-80">
         ({measuredOverheadTokens.toLocaleString()} measured)
       </span>

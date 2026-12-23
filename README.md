@@ -82,12 +82,18 @@ Knox v2.1.0 is organized into three clean layers:
                             │ Rust API calls
 ┌───────────────────────────▼────────────────────────────┐
 │  Knox Domain Engine (Pure Rust Core Library)           │  src/
-│  - Layer 4: MCP stdio server (src/mcp/)                │
+│  - Layer 4: MCP stdio server & KnoxKernel (src/mcp/)   │
 │  - Layer 3: Commands orchestration (src/commands/)     │
 │  - Layer 2: Graph traversal & Ingest (graph/, ingest/) │
-│  - Layer 1: SQLite WAL & FTS5 (src/storage/)           │
-│  - Layer 0: Core types & config (src/core/)            │
+│  - Layer 1: KnoxStore seam (src/storage/)              │
+│    • RelateDB Parquet + headless broker (opt-in via    │
+│      `KNOX_STORE=relate`, default for code layer)      │
+│    • SQLite WAL & FTS5 (default decision store /       │
+│      migration source via `knox migrate relate`)       │
+│  - Layer 0: Core types, profiles & ledger (src/core/)  │
 └────────────────────────────────────────────────────────┘
+  Optional remote crate: crates/knox-gateway (Streamable HTTP MCP,
+  HS256 + RS256 JWKS auth, AdminStore, org-scoped JSONL sync)
 ```
 
 ---
