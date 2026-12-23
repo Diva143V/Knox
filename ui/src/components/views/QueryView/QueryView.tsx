@@ -33,7 +33,7 @@ import {
   isMinorAction,
   isOpenDoubt,
 } from "./queryFacets";
-import { renderGroundedAnswerText } from "./groundedAnswer";
+import { renderGroundedAnswerText } from "@/lib/groundedAnswer";
 
 export const QueryView: React.FC = () => {
   const {
