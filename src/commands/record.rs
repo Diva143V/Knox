@@ -88,6 +88,12 @@ pub struct RecordResult {
     pub count: usize,
     pub recorded_count: usize,
     pub ids: Vec<String>,
+    /// Newly committed action IDs (excluding deduplicated entries).
+    #[serde(default)]
+    pub committed_ids: Vec<String>,
+    /// Number of entries skipped as noise by batch filtering.
+    #[serde(default)]
+    pub skipped_noise: usize,
     pub refs: HashMap<String, String>,
     pub deduped: Vec<String>,
     pub warnings: Vec<Value>,
@@ -862,6 +868,11 @@ fn build_ack(
     session_implicit: bool,
 ) -> RecordResult {
     let ids: Vec<String> = recorded.iter().map(|r| r.id.to_string()).collect();
+    let committed_ids: Vec<String> = recorded
+        .iter()
+        .filter(|r| !r.deduped)
+        .map(|r| r.id.to_string())
+        .collect();
     let deduped: Vec<String> = recorded
         .iter()
         .filter(|r| r.deduped)
@@ -885,6 +896,8 @@ fn build_ack(
         count: recorded.len(),
         recorded_count: recorded.len() - deduped.len(),
         ids,
+        committed_ids,
+        skipped_noise: 0,
         refs,
         deduped,
         warnings: warnings.to_vec(),

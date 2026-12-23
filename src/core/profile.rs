@@ -473,7 +473,12 @@ pub struct ProfilePaths {
 impl ProfilePaths {
     pub fn resolve(id: ProfileId) -> Self {
         let base = profiles_base_dir();
-        Self::resolve_under(base, id, None)
+        let org_overlay_dir = std::env::var("KNOX_ORG_OVERLAY_DIR")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .map(|s| expand_tilde(&s));
+        Self::resolve_under(base, id, org_overlay_dir)
     }
 
     pub fn resolve_under(
@@ -679,5 +684,26 @@ mod tests {
         let mut mutable = loaded;
         assert!(mutable.remove_person(&bob.id));
         assert_eq!(mutable.active_person().unwrap().handle, "alice");
+    }
+
+    #[test]
+    fn test_profile_paths_resolve_accepts_org_overlay_env() {
+        let key = "KNOX_ORG_OVERLAY_DIR";
+        let prev = std::env::var_os(key);
+        // SAFETY: isolated unit test restoring env var immediately after check.
+        unsafe {
+            std::env::set_var(key, "  /opt/knox/org-overlay  ");
+        }
+        let paths = ProfilePaths::resolve(ProfileId::sanitize("overlay-env-test"));
+        assert_eq!(
+            paths.org_overlay_dir,
+            Some(PathBuf::from("/opt/knox/org-overlay"))
+        );
+        unsafe {
+            match prev {
+                Some(v) => std::env::set_var(key, v),
+                None => std::env::remove_var(key),
+            }
+        }
     }
 }

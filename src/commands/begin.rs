@@ -171,7 +171,9 @@ pub fn cmd_begin(db: &KnoxDb, input: BeginParams) -> KnoxResult<BeginResult> {
                     Some(&input.workspace),
                 ) {
                     Ok(report) => actions_captured = report.actions_imported,
-                    Err(e) => tracing::warn!(path = %disc_path.display(), error = %e, "Auto-ingest skipped"),
+                    Err(e) => {
+                        tracing::warn!(path = %disc_path.display(), error = %e, "Auto-ingest skipped")
+                    }
                 }
             }
         }

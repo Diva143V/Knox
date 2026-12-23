@@ -4,7 +4,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use ring::hmac;
+use ring::{hmac, signature};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -201,64 +201,79 @@ impl TokenVerifier for JwtClaimsVerifier {
         let header = auth_header?.trim();
         let token = header.strip_prefix("Bearer ")?.trim();
         let claims = self.verify_and_decode_claims(token)?;
-
-        let iss = claims.get("iss").and_then(Value::as_str)?;
-        if iss != self.issuer {
-            return None;
-        }
-
-        let aud_ok = match claims.get("aud") {
-            Some(Value::String(a)) => a == &self.audience,
-            Some(Value::Array(arr)) => arr.iter().any(|v| v.as_str() == Some(&self.audience)),
-            _ => false,
-        };
-        if !aud_ok {
-            return None;
-        }
-
-        let exp = claims.get("exp").and_then(Value::as_u64)?;
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
-        if exp <= now {
-            return None;
-        }
-
-        let subject = claims
-            .get("sub")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())?
-            .to_string();
-        let org = claims
-            .get("org")
-            .and_then(Value::as_str)
-            .unwrap_or(&self.default_org)
-            .to_string();
-        let scope_str = claims
-            .get("scope")
-            .and_then(Value::as_str)
-            .unwrap_or("read");
-        let mut scopes = HashSet::new();
-        for tok in scope_str.split_whitespace() {
-            match tok {
-                "read" | "knox:read" => {
-                    scopes.insert(Scope::Read);
-                }
-                "write" | "knox:write" => {
-                    scopes.insert(Scope::Write);
-                }
-                _ => {}
-            }
-        }
-        let teams = parse_teams_claim(&claims);
-        if !self.allowed_teams.is_empty() && !teams.iter().any(|t| self.allowed_teams.contains(t)) {
-            return None;
-        }
-        Some(Principal {
-            subject,
-            org,
-            scopes,
-            teams,
-        })
+        verify_claims(
+            &claims,
+            &self.issuer,
+            &self.audience,
+            &self.default_org,
+            &self.allowed_teams,
+        )
     }
+}
+
+fn verify_claims(
+    claims: &Value,
+    expected_issuer: &str,
+    expected_audience: &str,
+    default_org: &str,
+    allowed_teams: &[String],
+) -> Option<Principal> {
+    let iss = claims.get("iss").and_then(Value::as_str)?;
+    if iss != expected_issuer {
+        return None;
+    }
+
+    let aud_ok = match claims.get("aud") {
+        Some(Value::String(a)) => a == expected_audience,
+        Some(Value::Array(arr)) => arr.iter().any(|v| v.as_str() == Some(expected_audience)),
+        _ => false,
+    };
+    if !aud_ok {
+        return None;
+    }
+
+    let exp = claims.get("exp").and_then(Value::as_u64)?;
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
+    if exp <= now {
+        return None;
+    }
+
+    let subject = claims
+        .get("sub")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())?
+        .to_string();
+    let org = claims
+        .get("org")
+        .and_then(Value::as_str)
+        .unwrap_or(default_org)
+        .to_string();
+    let scope_str = claims
+        .get("scope")
+        .and_then(Value::as_str)
+        .unwrap_or("read");
+    let mut scopes = HashSet::new();
+    for tok in scope_str.split_whitespace() {
+        match tok {
+            "read" | "knox:read" => {
+                scopes.insert(Scope::Read);
+            }
+            "write" | "knox:write" => {
+                scopes.insert(Scope::Write);
+            }
+            _ => {}
+        }
+    }
+    let teams = parse_teams_claim(claims);
+    if !allowed_teams.is_empty() && !teams.iter().any(|t| allowed_teams.contains(t)) {
+        return None;
+    }
+    Some(Principal {
+        subject,
+        org,
+        scopes,
+        teams,
+    })
 }
 
 fn parse_teams_claim(claims: &Value) -> Vec<String> {
@@ -318,9 +333,7 @@ impl OidcConfig {
         let jwks_url = std::env::var("KNOX_OIDC_JWKS_URL")
             .ok()
             .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| {
-                format!("{}/.well-known/jwks.json", issuer.trim_end_matches('/'))
-            });
+            .unwrap_or_else(|| format!("{}/.well-known/jwks.json", issuer.trim_end_matches('/')));
         let audience = std::env::var("KNOX_OIDC_AUDIENCE")
             .ok()
             .filter(|s| !s.trim().is_empty())
@@ -346,5 +359,288 @@ impl OidcConfig {
             default_org,
             allowed_teams,
         })
+    }
+}
+
+#[derive(Clone, Debug)]
+struct RsaJwk {
+    kid: Option<String>,
+    n: Vec<u8>,
+    e: Vec<u8>,
+}
+
+/// Asymmetric RS256 JWT verifier backed by an RFC 7517 JWKS JSON document.
+#[derive(Clone, Debug)]
+pub struct JwksVerifier {
+    keys: Vec<RsaJwk>,
+    pub issuer: String,
+    pub audience: String,
+    pub default_org: String,
+    pub allowed_teams: Vec<String>,
+}
+
+impl JwksVerifier {
+    /// Parses an RFC 7517 JWKS JSON document and constructs an RS256 verifier.
+    ///
+    /// Keeps RSA keys whose `use` claim is absent or `"sig"`. Returns an error if the JSON
+    /// is invalid or contains no usable RSA signing keys.
+    pub fn from_jwks_json(jwks_json: &str, config: &OidcConfig) -> Result<Self, String> {
+        let doc: Value = serde_json::from_str(jwks_json)
+            .map_err(|e| format!("Invalid JWKS JSON document: {e}"))?;
+        let arr = doc
+            .get("keys")
+            .and_then(Value::as_array)
+            .ok_or_else(|| "JWKS document missing 'keys' array".to_string())?;
+        let mut keys = Vec::new();
+        for entry in arr {
+            if entry.get("kty").and_then(Value::as_str) != Some("RSA") {
+                continue;
+            }
+            if let Some(key_use) = entry.get("use").and_then(Value::as_str)
+                && key_use != "sig"
+            {
+                continue;
+            }
+            let (Some(n_b64), Some(e_b64)) = (
+                entry.get("n").and_then(Value::as_str),
+                entry.get("e").and_then(Value::as_str),
+            ) else {
+                continue;
+            };
+            let (Some(n), Some(e)) = (base64url_decode(n_b64), base64url_decode(e_b64)) else {
+                continue;
+            };
+            if n.is_empty() || e.is_empty() {
+                continue;
+            }
+            let kid = entry
+                .get("kid")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string);
+            keys.push(RsaJwk { kid, n, e });
+        }
+        if keys.is_empty() {
+            return Err("JWKS document contains no usable RSA signing keys".to_string());
+        }
+        Ok(Self {
+            keys,
+            issuer: config.issuer.clone(),
+            audience: config.audience.clone(),
+            default_org: config.default_org.clone(),
+            allowed_teams: config.allowed_teams.clone(),
+        })
+    }
+
+    /// Returns the number of loaded RSA signing keys.
+    pub fn key_count(&self) -> usize {
+        self.keys.len()
+    }
+
+    fn select_key(&self, kid: Option<&str>) -> Option<&RsaJwk> {
+        match kid {
+            Some(target) => self.keys.iter().find(|k| k.kid.as_deref() == Some(target)),
+            None if self.keys.len() == 1 => self.keys.first(),
+            None => None,
+        }
+    }
+
+    fn verify_and_decode_claims(&self, token: &str) -> Option<Value> {
+        let mut parts = token.split('.');
+        let header_b64 = parts.next()?;
+        let payload_b64 = parts.next()?;
+        let sig_b64 = parts.next()?;
+        if parts.next().is_some()
+            || header_b64.is_empty()
+            || payload_b64.is_empty()
+            || sig_b64.is_empty()
+        {
+            return None;
+        }
+
+        let header_bytes = base64url_decode(header_b64)?;
+        let header: Value = serde_json::from_slice(&header_bytes).ok()?;
+        if header.get("alg").and_then(Value::as_str)? != "RS256" {
+            return None;
+        }
+        let kid = header.get("kid").and_then(Value::as_str);
+        let jwk = self.select_key(kid)?;
+        let sig_bytes = base64url_decode(sig_b64)?;
+        let signing_input = format!("{header_b64}.{payload_b64}");
+
+        let public_key = signature::RsaPublicKeyComponents {
+            n: &jwk.n,
+            e: &jwk.e,
+        };
+        public_key
+            .verify(
+                &signature::RSA_PKCS1_2048_8192_SHA256,
+                signing_input.as_bytes(),
+                &sig_bytes,
+            )
+            .ok()?;
+
+        let payload_bytes = base64url_decode(payload_b64)?;
+        serde_json::from_slice(&payload_bytes).ok()
+    }
+}
+
+impl TokenVerifier for JwksVerifier {
+    fn verify(&self, auth_header: Option<&str>) -> Option<Principal> {
+        let header = auth_header?.trim();
+        let token = header.strip_prefix("Bearer ")?.trim();
+        let claims = self.verify_and_decode_claims(token)?;
+        verify_claims(
+            &claims,
+            &self.issuer,
+            &self.audience,
+            &self.default_org,
+            &self.allowed_teams,
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_oidc_config() -> OidcConfig {
+        OidcConfig {
+            issuer: "https://idp.example.com".to_string(),
+            audience: "knox-gateway".to_string(),
+            jwks_url: "https://idp.example.com/.well-known/jwks.json".to_string(),
+            default_org: "acme".to_string(),
+            allowed_teams: vec!["platform".to_string()],
+        }
+    }
+
+    #[test]
+    fn test_jwks_verifier_parses_rsa_and_filters_non_sig_keys() {
+        let jwks = json!({
+            "keys": [
+                { "kty": "EC", "kid": "ec-1", "x": "AA", "y": "BB" },
+                { "kty": "RSA", "use": "enc", "kid": "enc-1", "n": "AQAB", "e": "AQAB" },
+                { "kty": "RSA", "use": "sig", "kid": "sig-1", "n": "AQAB", "e": "AQAB" }
+            ]
+        })
+        .to_string();
+        let verifier = JwksVerifier::from_jwks_json(&jwks, &test_oidc_config()).unwrap();
+        assert_eq!(verifier.key_count(), 1);
+    }
+
+    #[test]
+    fn test_jwks_verifier_rejects_empty_or_invalid_jwks() {
+        assert!(JwksVerifier::from_jwks_json("not-json", &test_oidc_config()).is_err());
+        assert!(JwksVerifier::from_jwks_json(r#"{"keys":[]}"#, &test_oidc_config()).is_err());
+    }
+
+    #[test]
+    fn test_jwks_verifier_rejects_alg_downgrade_and_bad_kid() {
+        let jwks = json!({
+            "keys": [
+                { "kty": "RSA", "use": "sig", "kid": "k1", "n": "AQAB", "e": "AQAB" }
+            ]
+        })
+        .to_string();
+        let verifier = JwksVerifier::from_jwks_json(&jwks, &test_oidc_config()).unwrap();
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let hs_token = sign_hs256(
+            b"secret",
+            &json!({
+                "iss": "https://idp.example.com",
+                "aud": "knox-gateway",
+                "sub": "alice",
+                "exp": now + 60,
+                "teams": ["platform"]
+            }),
+        )
+        .unwrap();
+        assert!(
+            verifier
+                .verify(Some(&format!("Bearer {hs_token}")))
+                .is_none()
+        );
+
+        let hdr = URL_SAFE_NO_PAD.encode(r#"{"alg":"RS256","kid":"wrong"}"#);
+        let pay = URL_SAFE_NO_PAD.encode(
+            json!({
+                "iss": "https://idp.example.com",
+                "aud": "knox-gateway",
+                "sub": "alice",
+                "exp": now + 60,
+                "teams": ["platform"]
+            })
+            .to_string(),
+        );
+        let fake = format!("Bearer {hdr}.{pay}.AAAA");
+        assert!(verifier.verify(Some(&fake)).is_none());
+    }
+
+    #[test]
+    fn test_verify_claims_enforces_issuer_audience_exp_and_teams() {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let allowed = vec!["platform".to_string()];
+        let valid = json!({
+            "iss": "https://idp.example.com",
+            "aud": ["other", "knox-gateway"],
+            "sub": "alice",
+            "exp": now + 120,
+            "scope": "read write",
+            "teams": ["platform"]
+        });
+        let p = verify_claims(
+            &valid,
+            "https://idp.example.com",
+            "knox-gateway",
+            "acme",
+            &allowed,
+        )
+        .unwrap();
+        assert_eq!(p.subject, "alice");
+        assert_eq!(p.org, "acme");
+        assert!(p.scopes.contains(&Scope::Read) && p.scopes.contains(&Scope::Write));
+
+        let expired = json!({
+            "iss": "https://idp.example.com",
+            "aud": "knox-gateway",
+            "sub": "alice",
+            "exp": now.saturating_sub(1),
+            "teams": ["platform"]
+        });
+        assert!(
+            verify_claims(
+                &expired,
+                "https://idp.example.com",
+                "knox-gateway",
+                "acme",
+                &allowed
+            )
+            .is_none()
+        );
+
+        let wrong_team = json!({
+            "iss": "https://idp.example.com",
+            "aud": "knox-gateway",
+            "sub": "alice",
+            "exp": now + 120,
+            "teams": ["sales"]
+        });
+        assert!(
+            verify_claims(
+                &wrong_team,
+                "https://idp.example.com",
+                "knox-gateway",
+                "acme",
+                &allowed
+            )
+            .is_none()
+        );
     }
 }

@@ -50,6 +50,10 @@ review/
 docs/*
 !docs/*.md
 !docs/demo-path.svg
+!docs/adr/
+!docs/adr/*.md
+!docs/rfcs/
+!docs/rfcs/*.md
 
 # Audit and UI/UX reports
 AUDIT.md

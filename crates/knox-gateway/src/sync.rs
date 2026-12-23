@@ -175,7 +175,9 @@ impl JsonlSyncAdapter {
     fn org_file(&self, org: &str) -> PathBuf {
         // Use a collision-free SHA-256 digest so distinct orgs like "a/b" and "a_b" never merge.
         let hash = crate::admin::sha256_hex(org.as_bytes());
-        self.base_dir.join(format!("org-{}", &hash[..16])).join("decisions.jsonl")
+        self.base_dir
+            .join(format!("org-{}", &hash[..16]))
+            .join("decisions.jsonl")
     }
 
     fn read_all(path: &Path) -> std::io::Result<Vec<SyncDecision>> {

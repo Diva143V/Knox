@@ -7,8 +7,8 @@ use knox::kernel::KnoxKernel;
 use knox::storage::relate_adapter::{OpenMode, RelateAdapter, RelateConfig};
 use knox_gateway::sync::JsonlSyncAdapter;
 use knox_gateway::{
-    AdminStore, AuthVerifier, CompositeVerifier, GatewayConfig, JwtClaimsVerifier, KnoxGateway,
-    Principal, Scope, TokenVerifier, spawn_http_gateway,
+    AdminStore, AuthVerifier, CompositeVerifier, GatewayConfig, JwksVerifier, JwtClaimsVerifier,
+    KnoxGateway, OidcConfig, Principal, Scope, TokenVerifier, spawn_http_gateway,
 };
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -45,14 +45,30 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         })
         .unwrap_or_default();
     config = config.with_allowed_teams(allowed_teams.clone());
-    if std::env::var("KNOX_OIDC_ISSUER")
-        .ok()
-        .is_some_and(|s| !s.trim().is_empty())
-    {
-        eprintln!(
-            "knox-gateway warning: KNOX_OIDC_ISSUER is set, but live JWKS/OIDC verification is not yet implemented in this build"
-        );
-    }
+    let jwks_verifier = match (
+        OidcConfig::from_env(),
+        std::env::var("KNOX_OIDC_JWKS_JSON")
+            .ok()
+            .filter(|s| !s.trim().is_empty()),
+    ) {
+        (Some(oidc), Some(jwks_json)) => {
+            let verifier = JwksVerifier::from_jwks_json(&jwks_json, &oidc)?;
+            eprintln!(
+                "knox-gateway auth: RS256 JWKS verifier enabled (issuer={}, audience={}, keys={})",
+                verifier.issuer,
+                verifier.audience,
+                verifier.key_count()
+            );
+            Some(Arc::new(verifier) as Arc<dyn TokenVerifier>)
+        }
+        (Some(_), None) => {
+            eprintln!(
+                "knox-gateway warning: KNOX_OIDC_ISSUER is set without KNOX_OIDC_JWKS_JSON; live remote JWKS fetch is not yet implemented in this build"
+            );
+            None
+        }
+        (None, _) => None,
+    };
 
     let mut static_auth = AuthVerifier::new();
     if let Ok(tokens) = std::env::var("KNOX_STATIC_TOKENS") {
@@ -124,12 +140,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Some(Arc::new(verifier) as Arc<dyn TokenVerifier>)
         }
         Err(_) => {
-    if !allowed_teams.is_empty() {
-        eprintln!(
-            "knox-gateway auth: team RBAC allow-list active for all verifiers ({})",
-            allowed_teams.join(",")
-        );
-    }
+            if !allowed_teams.is_empty() {
+                eprintln!(
+                    "knox-gateway auth: team RBAC allow-list active for all verifiers ({})",
+                    allowed_teams.join(",")
+                );
+            }
             None
         }
     };
@@ -165,6 +181,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     if let Some(jwt) = jwt_verifier {
         composite = composite.with_verifier(jwt);
+    }
+    if let Some(jwks) = jwks_verifier {
+        composite = composite.with_verifier(jwks);
     }
     if !has_static && std::env::var("KNOX_JWT_SECRET").is_err() {
         eprintln!(

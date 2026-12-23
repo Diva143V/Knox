@@ -12,7 +12,7 @@ use crate::storage::store::{CodeDelta, HandoffDigest, ImportReceipt, WriteBatch,
 pub const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// Default timeout when waiting for an auto-spawned broker daemon to become ready.
-pub const DEFAULT_SPAWN_TIMEOUT: Duration = Duration::from_secs(5);
+pub const DEFAULT_SPAWN_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Persisted discovery metadata for a running broker daemon.
 #[derive(Clone, Debug, Serialize, Deserialize)]

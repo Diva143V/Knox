@@ -11,10 +11,11 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 pub use admin::{
-    AdminStore, ApiTokenSummary, AuditEntry, CreatedToken, Member, scopes_for_role,
+    AdminStore, ApiTokenSummary, AuditEntry, CreateTokenParams, CreatedToken, Member,
+    UpsertMemberParams, scopes_for_role,
 };
 pub use auth::{
-    AuthVerifier, CompositeVerifier, JwtClaimsVerifier, OidcConfig, Principal, Scope,
+    AuthVerifier, CompositeVerifier, JwksVerifier, JwtClaimsVerifier, OidcConfig, Principal, Scope,
     TokenVerifier, sign_hs256,
 };
 use knox::core::profile::Role;
@@ -314,7 +315,10 @@ impl KnoxGateway {
         };
 
         // Enforce member deactivation uniformly across static, DB-backed, and JWT verifiers.
-        if !self.admin_store.is_member_active(&principal.org, &principal.subject) {
+        if !self
+            .admin_store
+            .is_member_active(&principal.org, &principal.subject)
+        {
             return HttpResponse {
                 status: 401,
                 content_type: "application/json".to_string(),
@@ -443,9 +447,10 @@ impl KnoxGateway {
                                 || item.target_actors.is_empty()
                                 || item.actor == principal.subject
                                 || item.target_actors.contains(&principal.subject)
-                                || principal.teams.iter().any(|t| {
-                                    item.target_actors.contains(&format!("team:{t}"))
-                                })
+                                || principal
+                                    .teams
+                                    .iter()
+                                    .any(|t| item.target_actors.contains(&format!("team:{t}")))
                         });
                         HttpResponse {
                             status: 200,
@@ -497,7 +502,11 @@ impl KnoxGateway {
                         body: json!({ "error": "invalid_json" }).to_string(),
                     };
                 };
-                let Some(subject) = val.get("subject").and_then(Value::as_str).filter(|s| !s.trim().is_empty()) else {
+                let Some(subject) = val
+                    .get("subject")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.trim().is_empty())
+                else {
                     return HttpResponse {
                         status: 400,
                         content_type: "application/json".to_string(),
@@ -505,8 +514,14 @@ impl KnoxGateway {
                         body: json!({ "error": "subject_required" }).to_string(),
                     };
                 };
-                let display_name = val.get("display_name").and_then(Value::as_str).unwrap_or(subject);
-                let email = val.get("email").and_then(Value::as_str).map(ToString::to_string);
+                let display_name = val
+                    .get("display_name")
+                    .and_then(Value::as_str)
+                    .unwrap_or(subject);
+                let email = val
+                    .get("email")
+                    .and_then(Value::as_str)
+                    .map(ToString::to_string);
                 let role = match val.get("role").and_then(Value::as_str) {
                     Some(raw) => match Role::parse_strict(raw) {
                         Some(r) => r,
@@ -522,15 +537,15 @@ impl KnoxGateway {
                     None => Role::Member,
                 };
                 let teams = parse_string_vec(val.get("teams"));
-                match self.admin_store.upsert_member(
-                    &principal.subject,
+                match self.admin_store.upsert_member(UpsertMemberParams {
+                    actor: &principal.subject,
                     subject,
                     display_name,
                     email,
-                    &principal.org,
+                    org: &principal.org,
                     role,
                     teams,
-                ) {
+                }) {
                     Ok(member) => HttpResponse {
                         status: 200,
                         content_type: "application/json".to_string(),
@@ -562,7 +577,11 @@ impl KnoxGateway {
                         body: json!({ "error": "invalid_json" }).to_string(),
                     };
                 };
-                let Some(subject) = val.get("subject").and_then(Value::as_str).filter(|s| !s.trim().is_empty()) else {
+                let Some(subject) = val
+                    .get("subject")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.trim().is_empty())
+                else {
                     return HttpResponse {
                         status: 400,
                         content_type: "application/json".to_string(),
@@ -578,12 +597,18 @@ impl KnoxGateway {
                         body: json!({ "error": "active_bool_required" }).to_string(),
                     };
                 };
-                match self.admin_store.set_member_active(&principal.subject, &principal.org, subject, active) {
+                match self.admin_store.set_member_active(
+                    &principal.subject,
+                    &principal.org,
+                    subject,
+                    active,
+                ) {
                     Ok(updated) => HttpResponse {
                         status: if updated { 200 } else { 404 },
                         content_type: "application/json".to_string(),
                         www_authenticate: None,
-                        body: json!({ "updated": updated, "subject": subject, "active": active }).to_string(),
+                        body: json!({ "updated": updated, "subject": subject, "active": active })
+                            .to_string(),
                     },
                     Err(e) => HttpResponse {
                         status: 500,
@@ -628,7 +653,11 @@ impl KnoxGateway {
                         body: json!({ "error": "invalid_json" }).to_string(),
                     };
                 };
-                let Some(subject) = val.get("subject").and_then(Value::as_str).filter(|s| !s.trim().is_empty()) else {
+                let Some(subject) = val
+                    .get("subject")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.trim().is_empty())
+                else {
                     return HttpResponse {
                         status: 400,
                         content_type: "application/json".to_string(),
@@ -653,15 +682,15 @@ impl KnoxGateway {
                 };
                 let teams = parse_string_vec(val.get("teams"));
                 let ttl_seconds = val.get("ttl_seconds").and_then(Value::as_u64);
-                match self.admin_store.create_token(
-                    &principal.subject,
+                match self.admin_store.create_token(CreateTokenParams {
+                    actor: &principal.subject,
                     label,
                     subject,
-                    &principal.org,
+                    org: &principal.org,
                     role,
                     teams,
                     ttl_seconds,
-                ) {
+                }) {
                     Ok(created) => HttpResponse {
                         status: 201,
                         content_type: "application/json".to_string(),
@@ -693,7 +722,11 @@ impl KnoxGateway {
                         body: json!({ "error": "invalid_json" }).to_string(),
                     };
                 };
-                let Some(token_id) = val.get("id").and_then(Value::as_str).filter(|s| !s.trim().is_empty()) else {
+                let Some(token_id) = val
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.trim().is_empty())
+                else {
                     return HttpResponse {
                         status: 400,
                         content_type: "application/json".to_string(),
@@ -701,7 +734,10 @@ impl KnoxGateway {
                         body: json!({ "error": "token_id_required" }).to_string(),
                     };
                 };
-                match self.admin_store.revoke_token(&principal.subject, &principal.org, token_id) {
+                match self
+                    .admin_store
+                    .revoke_token(&principal.subject, &principal.org, token_id)
+                {
                     Ok(revoked) => HttpResponse {
                         status: if revoked { 200 } else { 404 },
                         content_type: "application/json".to_string(),
@@ -797,25 +833,23 @@ impl KnoxGateway {
         }
 
         match method {
-            "initialize" => {
-                Some(
-                    json!({
-                        "jsonrpc": "2.0",
-                        "id": id,
-                        "result": {
-                            "protocolVersion": MCP_SPEC_VERSION,
-                            "capabilities": {
-                                "tools": { "listChanged": false }
-                            },
-                            "serverInfo": {
-                                "name": "knox",
-                                "version": env!("CARGO_PKG_VERSION")
-                            }
+            "initialize" => Some(
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "result": {
+                        "protocolVersion": MCP_SPEC_VERSION,
+                        "capabilities": {
+                            "tools": { "listChanged": false }
+                        },
+                        "serverInfo": {
+                            "name": "knox",
+                            "version": env!("CARGO_PKG_VERSION")
                         }
-                    })
-                    .to_string(),
-                )
-            }
+                    }
+                })
+                .to_string(),
+            ),
             "ping" => Some(
                 json!({
                     "jsonrpc": "2.0",
@@ -945,7 +979,8 @@ impl KnoxGateway {
                 let mut val = res
                     .and_then(|c| serde_json::to_value(c).map_err(Into::into))
                     .map_err(|e| e.to_string())?;
-                if name == "knox_begin" && self.config.egress_enabled
+                if name == "knox_begin"
+                    && self.config.egress_enabled
                     && let Ok(pulled) = self.sync_store.pull_decisions_filtered(
                         &principal.org,
                         0,
@@ -959,9 +994,10 @@ impl KnoxGateway {
                             item.kind == SyncRecordKind::Handoff
                                 && (item.target_actors.is_empty()
                                     || item.target_actors.contains(&principal.subject)
-                                    || principal.teams.iter().any(|t| {
-                                        item.target_actors.contains(&format!("team:{t}"))
-                                    }))
+                                    || principal
+                                        .teams
+                                        .iter()
+                                        .any(|t| item.target_actors.contains(&format!("team:{t}"))))
                         })
                         .collect();
                     if let Some(obj) = val.as_object_mut() {
@@ -1020,14 +1056,17 @@ impl KnoxGateway {
                     actor: principal.subject.clone(),
                     actions,
                 };
-                let sync_decisions: Vec<SyncDecision> = if self.config.egress_enabled && name == "knox_record" {
+                let sync_decisions: Vec<SyncDecision> = if self.config.egress_enabled
+                    && name == "knox_record"
+                {
                     let project_str = opt_str(args, "project");
                     raw_entries
                         .iter()
                         .filter_map(|entry| {
                             let summary = entry.get("summary").and_then(Value::as_str)?.to_string();
                             let id = admin::sha256_hex(
-                                format!("{}|{}|{}", principal.org, principal.subject, summary).as_bytes(),
+                                format!("{}|{}|{}", principal.org, principal.subject, summary)
+                                    .as_bytes(),
                             );
                             Some(SyncDecision {
                                 id,
@@ -1057,7 +1096,9 @@ impl KnoxGateway {
                     .and_then(|r| serde_json::to_value(r).map_err(Into::into))
                     .map_err(|e| e.to_string())?;
                 if !sync_decisions.is_empty()
-                    && let Err(e) = self.sync_store.push_decisions(&principal.org, sync_decisions)
+                    && let Err(e) = self
+                        .sync_store
+                        .push_decisions(&principal.org, sync_decisions)
                 {
                     eprintln!(
                         "knox-gateway error: failed to sync knox_record for org={}: {e}",
@@ -1122,11 +1163,15 @@ impl KnoxGateway {
                     .and_then(|h| serde_json::to_value(h).map_err(Into::into))
                     .map_err(|e| e.to_string())?;
                 if self.config.egress_enabled && principal.scopes.contains(&Scope::Write) {
-                    let summary = opt_str(args, "summary")
-                        .unwrap_or_else(|| format!("Handoff from {} (session {sid})", principal.subject));
+                    let summary = opt_str(args, "summary").unwrap_or_else(|| {
+                        format!("Handoff from {} (session {sid})", principal.subject)
+                    });
                     let id = admin::sha256_hex(
-                        format!("handoff|{}|{}|{sid}|{summary}", principal.org, principal.subject)
-                            .as_bytes(),
+                        format!(
+                            "handoff|{}|{}|{sid}|{summary}",
+                            principal.org, principal.subject
+                        )
+                        .as_bytes(),
                     );
                     if let Err(e) = self.sync_store.push_decisions(
                         &principal.org,

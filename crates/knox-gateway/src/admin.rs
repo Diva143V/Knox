@@ -118,6 +118,30 @@ struct PersistedState {
     audit: Vec<AuditEntry>,
 }
 
+/// Input parameters for [`AdminStore::upsert_member`].
+#[derive(Clone, Debug)]
+pub struct UpsertMemberParams<'a> {
+    pub actor: &'a str,
+    pub subject: &'a str,
+    pub display_name: &'a str,
+    pub email: Option<String>,
+    pub org: &'a str,
+    pub role: Role,
+    pub teams: Vec<String>,
+}
+
+/// Input parameters for [`AdminStore::create_token`].
+#[derive(Clone, Debug)]
+pub struct CreateTokenParams<'a> {
+    pub actor: &'a str,
+    pub label: &'a str,
+    pub subject: &'a str,
+    pub org: &'a str,
+    pub role: Role,
+    pub teams: Vec<String>,
+    pub ttl_seconds: Option<u64>,
+}
+
 /// Thread-safe persistent store for members, hashed revocable API tokens, and audit logs.
 pub struct AdminStore {
     state_path: Option<PathBuf>,
@@ -194,7 +218,12 @@ impl AdminStore {
         f.sync_all()
     }
 
-    fn commit_locked(&self, state: &mut PersistedState, mut staged: PersistedState, entry: AuditEntry) -> std::io::Result<()> {
+    fn commit_locked(
+        &self,
+        state: &mut PersistedState,
+        mut staged: PersistedState,
+        entry: AuditEntry,
+    ) -> std::io::Result<()> {
         // Persist staged state atomically first so failed writes never mutate live state or audit logs.
         staged.audit.push(entry.clone());
         self.save_locked(&staged)?;
@@ -206,20 +235,11 @@ impl AdminStore {
     }
 
     /// Adds or updates a member within `org` and logs an audit entry.
-    pub fn upsert_member(
-        &self,
-        actor: &str,
-        subject: impl Into<String>,
-        display_name: impl Into<String>,
-        email: Option<String>,
-        org: impl Into<String>,
-        role: Role,
-        teams: Vec<String>,
-    ) -> std::io::Result<Member> {
+    pub fn upsert_member(&self, params: UpsertMemberParams<'_>) -> std::io::Result<Member> {
         let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
-        let subject = subject.into().trim().to_string();
-        let org = org.into().trim().to_string();
-        let display_name = display_name.into().trim().to_string();
+        let subject = params.subject.trim().to_string();
+        let org = params.org.trim().to_string();
+        let display_name = params.display_name.trim().to_string();
         let id = format!("{org}:{subject}");
         let now = unix_now();
         let member = Member {
@@ -230,10 +250,14 @@ impl AdminStore {
             } else {
                 display_name
             },
-            email: email.map(|e| e.trim().to_string()).filter(|e| !e.is_empty()),
+            email: params
+                .email
+                .map(|e| e.trim().to_string())
+                .filter(|e| !e.is_empty()),
             org: org.clone(),
-            role,
-            teams: teams
+            role: params.role,
+            teams: params
+                .teams
                 .into_iter()
                 .map(|t| t.trim().to_string())
                 .filter(|t| !t.is_empty())
@@ -252,11 +276,11 @@ impl AdminStore {
             staged,
             AuditEntry {
                 timestamp: now,
-                actor: actor.to_string(),
+                actor: params.actor.to_string(),
                 org,
                 action: "member.upsert".to_string(),
                 target: id,
-                detail: Some(format!("role={}", role.as_str())),
+                detail: Some(format!("role={}", params.role.as_str())),
             },
         )?;
         Ok(member)
@@ -318,16 +342,16 @@ impl AdminStore {
     }
 
     /// Issues a new opaque API token, stores only its SHA-256 hash, and returns the plaintext once.
-    pub fn create_token(
-        &self,
-        actor: &str,
-        label: impl Into<String>,
-        subject: impl Into<String>,
-        org: impl Into<String>,
-        role: Role,
-        teams: Vec<String>,
-        ttl_seconds: Option<u64>,
-    ) -> std::io::Result<CreatedToken> {
+    pub fn create_token(&self, params: CreateTokenParams<'_>) -> std::io::Result<CreatedToken> {
+        let CreateTokenParams {
+            actor,
+            label,
+            subject,
+            org,
+            role,
+            teams,
+            ttl_seconds,
+        } = params;
         let mut raw_bytes = [0u8; 24];
         SystemRandom::new()
             .fill(&mut raw_bytes)
@@ -339,9 +363,9 @@ impl AdminStore {
         let now = unix_now();
         let expires_at = ttl_seconds.map(|ttl| now.saturating_add(ttl));
         let scopes = scopes_for_role(role);
-        let org = org.into().trim().to_string();
-        let subject = subject.into().trim().to_string();
-        let label = label.into().trim().to_string();
+        let org = org.trim().to_string();
+        let subject = subject.trim().to_string();
+        let label = label.trim().to_string();
 
         let record = ApiTokenRecord {
             id: id.clone(),
@@ -465,11 +489,7 @@ impl TokenVerifier for AdminStore {
             return None;
         }
         let member_id = format!("{}:{}", rec.org, rec.subject);
-        if state
-            .members
-            .iter()
-            .any(|m| m.id == member_id && !m.active)
-        {
+        if state.members.iter().any(|m| m.id == member_id && !m.active) {
             return None;
         }
         Some(Principal {

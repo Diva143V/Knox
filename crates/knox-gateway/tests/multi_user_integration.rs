@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use knox_gateway::{
     AdminStore, AuthVerifier, CompositeVerifier, GatewayConfig, HttpRequest, KnoxGateway,
-    Principal, Scope, SyncRecordKind,
+    Principal, Scope, SyncRecordKind, UpsertMemberParams,
 };
 use serde_json::{Value, json};
 
@@ -293,7 +293,8 @@ fn invalid_role_is_rejected_and_deactivated_member_loses_access() {
     let grace_tok = created["token"].as_str().unwrap().to_string();
 
     assert_eq!(
-        gw.handle(&req("GET", "/sync/decisions", &grace_tok, "")).status,
+        gw.handle(&req("GET", "/sync/decisions", &grace_tok, ""))
+            .status,
         200
     );
 
@@ -306,7 +307,8 @@ fn invalid_role_is_rejected_and_deactivated_member_loses_access() {
     assert_eq!(deactivate.status, 200);
 
     assert_eq!(
-        gw.handle(&req("GET", "/sync/decisions", &grace_tok, "")).status,
+        gw.handle(&req("GET", "/sync/decisions", &grace_tok, ""))
+            .status,
         401
     );
 }
@@ -321,15 +323,15 @@ fn admin_store_fails_loudly_on_corrupt_json_and_persists_cleanly() {
     {
         let store = AdminStore::open_dir(&dir).expect("open clean dir");
         store
-            .upsert_member(
-                "alice",
-                "bob",
-                "Bob",
-                None,
-                "acme",
-                knox::core::profile::Role::Member,
-                vec!["ui".to_string()],
-            )
+            .upsert_member(UpsertMemberParams {
+                actor: "alice",
+                subject: "bob",
+                display_name: "Bob",
+                email: None,
+                org: "acme",
+                role: knox::core::profile::Role::Member,
+                teams: vec!["ui".to_string()],
+            })
             .expect("upsert member");
     }
 
@@ -370,7 +372,8 @@ fn deactivated_member_blocks_static_token_and_healthz_is_public() {
     ));
     assert_eq!(add.status, 200);
     assert_eq!(
-        gw.handle(&req("GET", "/sync/decisions", "tok-member", "")).status,
+        gw.handle(&req("GET", "/sync/decisions", "tok-member", ""))
+            .status,
         200
     );
 

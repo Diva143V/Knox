@@ -11,7 +11,7 @@ use crate::core::ids::SessionId;
 use crate::core::profile::ProfilePaths;
 use crate::storage::store::{CodeDelta, HandoffDigest, ImportReceipt, WriteBatch, WriteReceipt};
 
-const CONNECT_TIMEOUT: Duration = Duration::from_millis(250);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 const IO_TIMEOUT: Duration = Duration::from_secs(30);
 const SPAWN_POLL_INTERVAL: Duration = Duration::from_millis(50);
 
