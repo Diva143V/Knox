@@ -12,6 +12,7 @@ use crate::core::ids::ActionId;
 use crate::git::resolve_project_identifier;
 use crate::models::router::ModelRouter;
 use crate::models::traits::AskRequest;
+pub use crate::models::traits::AskTurn;
 use crate::retrieval::rank::rank_actions_hybrid;
 use crate::storage::db::KnoxDb;
 use crate::storage::queries::query_actions;
@@ -30,6 +31,46 @@ pub struct AskParams {
     pub strict_citations: bool,
     #[serde(default)]
     pub model_profile: Option<String>,
+    /// Recent conversation turns, oldest first. Omitted by single-turn callers.
+    #[serde(default)]
+    pub history: Vec<AskTurn>,
+}
+
+const MAX_ASK_HISTORY_TURNS: usize = 12;
+
+fn retrieval_query(question: &str, history: &[AskTurn]) -> String {
+    if history.is_empty() {
+        return question.to_string();
+    }
+    let mut parts: Vec<&str> = history.iter().map(|turn| turn.content.as_str()).collect();
+    parts.push(question);
+    parts.join(" ")
+}
+
+fn sanitize_history(history: &[AskTurn]) -> Vec<AskTurn> {
+    history
+        .iter()
+        .rev()
+        .take(MAX_ASK_HISTORY_TURNS)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .filter_map(|turn| {
+            let content = sanitize_prompt(turn.content.trim());
+            if content.trim().is_empty() {
+                return None;
+            }
+            let role = if turn.role.eq_ignore_ascii_case("assistant") {
+                "assistant"
+            } else {
+                "user"
+            };
+            Some(AskTurn {
+                role: role.to_string(),
+                content,
+            })
+        })
+        .collect()
 }
 
 fn default_strict() -> bool {
@@ -67,6 +108,27 @@ pub fn execute_ask(
     file_path: Option<&str>,
     strict_citations: bool,
 ) -> KnoxResult<AskResultDto> {
+    execute_ask_with_history(
+        db,
+        config,
+        question,
+        project_input,
+        file_path,
+        strict_citations,
+        &[],
+    )
+}
+
+/// Executes grounded ask with recent conversation turns for multi-turn chat.
+pub fn execute_ask_with_history(
+    db: &KnoxDb,
+    config: &KnoxConfig,
+    question: &str,
+    project_input: Option<&str>,
+    file_path: Option<&str>,
+    strict_citations: bool,
+    history: &[AskTurn],
+) -> KnoxResult<AskResultDto> {
     let start_time = std::time::Instant::now();
     let trimmed_question = question.trim();
     if trimmed_question.is_empty() {
@@ -75,11 +137,12 @@ pub fn execute_ask(
         ));
     }
 
+    // Unscoped callers (desktop Global KG, chat with no project) must search the
+    // whole ledger. Picking the first registered project hid actions that lived
+    // under a later project and made grounded ask look empty.
     let project_id = match project_input {
         Some(p) if !p.trim().is_empty() => resolve_project_identifier(db, p)?,
-        _ => crate::storage::list_projects(db)
-            .ok()
-            .and_then(|list| list.into_iter().next().map(|p| p.id.as_str().to_string())),
+        _ => None,
     };
 
     let filter = crate::core::types::QueryFilter {
@@ -91,19 +154,22 @@ pub fn execute_ask(
 
     let mut candidates = query_actions(db, &filter)?.results;
     let sanitized_question = sanitize_prompt(trimmed_question);
+    let history = sanitize_history(history);
+    let retrieval_query = retrieval_query(&sanitized_question, &history);
 
     let ask_req = AskRequest {
         question: sanitized_question.clone(),
         file_path: file_path.map(str::to_string),
         project: project_id.clone(),
         strict_citations,
+        history,
     };
 
     let router = ModelRouter::for_project(config, Some(db), project_id.as_deref());
     router.check_egress()?;
 
     if router.is_enabled()
-        && let Ok(q_vec) = router.embed(&sanitized_question)
+        && let Ok(q_vec) = router.embed(&retrieval_query)
         && let Ok(similar) = crate::storage::embeddings::find_similar_actions(
             db,
             project_id.as_deref(),
@@ -130,7 +196,7 @@ pub fn execute_ask(
         candidates,
         file_path,
         &[],
-        Some(&sanitized_question),
+        Some(&retrieval_query),
         Some(&router),
         Some(db),
     );
@@ -195,13 +261,14 @@ pub fn cmd_ask(db: &KnoxDb, params: AskParams) -> KnoxResult<AskResultDto> {
     if let Some(ref profile) = params.model_profile {
         config.model_profile = profile.clone();
     }
-    execute_ask(
+    execute_ask_with_history(
         db,
         &config,
         &params.question,
         params.project.as_deref(),
         params.file_path.as_deref(),
         params.strict_citations,
+        &params.history,
     )
 }
 

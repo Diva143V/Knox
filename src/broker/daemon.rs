@@ -116,8 +116,8 @@ fn handle_connection(
     stop: &Arc<AtomicBool>,
 ) -> KnoxResult<()> {
     const MAX_BROKER_FRAME_BYTES: u64 = 16 * 1024 * 1024;
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-    let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(60)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(60)));
     let mut reader = BufReader::new(stream.try_clone()?.take(MAX_BROKER_FRAME_BYTES + 1));
     let mut writer = stream;
     let mut line = String::new();

@@ -437,6 +437,7 @@ impl KnoxKernel {
             file_path: None,
             project: None,
             strict_citations: true,
+            history: Vec::new(),
         };
         match router.answer(&req, &ctx.actions) {
             Ok(resp) => {

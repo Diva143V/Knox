@@ -23,6 +23,7 @@ import type {
   ModelTestResultDto,
   LocalDaemonStatus,
   AskResultDto,
+  AskTurn,
   DoctorReport,
   LedgerSummary,
   OtelSpan,
@@ -447,7 +448,8 @@ export const DemoAPI = {
   async askKnox(
     question: string,
     _project?: string | null,
-    _filePath?: string | null
+    _filePath?: string | null,
+    _history?: AskTurn[] | null
   ): Promise<AskResultDto> {
     const qLower = question.toLowerCase();
     let answer =

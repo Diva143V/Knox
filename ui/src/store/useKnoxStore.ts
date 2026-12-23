@@ -141,6 +141,7 @@ export interface KnoxStore {
   onboardingOpen: boolean;
   isTourOpen: boolean;
   isSettingsOpen: boolean;
+  chatOpen: boolean;
   activeSettingsTab: SettingsTabId;
   isEditNodeOpen: boolean;
   editingAction: KnoxAction | null;
@@ -172,6 +173,8 @@ export interface KnoxStore {
   closeTour: () => void;
   openSettings: (tab?: SettingsTabId) => void;
   closeSettings: () => void;
+  setChatOpen: (open: boolean) => void;
+  toggleChat: () => void;
   openEditNode: (action: KnoxAction) => void;
   closeEditNode: () => void;
   updateActionInStore: (action: KnoxAction) => void;
@@ -209,6 +212,7 @@ export const useKnoxStore = create<KnoxStore>((set, get) => ({
   onboardingOpen: false,
   isTourOpen: false,
   isSettingsOpen: false,
+  chatOpen: false,
   activeSettingsTab: "general",
   isEditNodeOpen: false,
   editingAction: null,
@@ -225,6 +229,16 @@ export const useKnoxStore = create<KnoxStore>((set, get) => ({
   openSettings: (tab) =>
     set({ isSettingsOpen: true, activeSettingsTab: tab ?? "general" }),
   closeSettings: () => set({ isSettingsOpen: false }),
+  setChatOpen: (chatOpen) =>
+    set(
+      chatOpen
+        ? { chatOpen: true, selectedAction: null, selectedProject: null }
+        : { chatOpen: false }
+    ),
+  toggleChat: () => {
+    const next = !get().chatOpen;
+    get().setChatOpen(next);
+  },
   config: null,
   theme: getStoredThemePreference(),
   resolvedTheme: resolveTheme(getStoredThemePreference()),

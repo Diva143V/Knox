@@ -5,6 +5,7 @@ import { CustomTitlebar } from "@/components/layout/CustomTitlebar";
 import { Sidebar } from "@/components/layout/Sidebar";
 import { Router } from "@/components/layout/Router";
 import { DetailInspector } from "@/components/layout/DetailInspector";
+import { ChatPanel } from "@/components/layout/ChatPanel";
 import { CommandPalette } from "@/components/CommandPalette";
 import { OnboardingWizard } from "@/components/OnboardingWizard";
 import { OnboardingTourModal } from "@/components/OnboardingTourModal";
@@ -17,7 +18,7 @@ import { Toast } from "@/components/ui/Toast";
 import { useEffect } from "react";
 
 export const AppShell: React.FC = () => {
-  const { refreshData, toast, clearToast } = useKnoxStore();
+  const { refreshData, toast, clearToast, chatOpen } = useKnoxStore();
 
   useKeyboard();
   useRealtimeSync();
@@ -63,7 +64,7 @@ export const AppShell: React.FC = () => {
           </ErrorBoundary>
         </main>
 
-        <DetailInspector />
+        {chatOpen ? <ChatPanel /> : <DetailInspector />}
       </div>
 
       <CommandPalette />
