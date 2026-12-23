@@ -317,7 +317,10 @@ fn test_live_oauth_discovery_www_authenticate_and_team_rbac() {
         meta["authorization_servers"],
         json!(["https://auth.example"])
     );
-    assert_eq!(meta["scopes_supported"], json!(["knox:read", "knox:write"]));
+    assert_eq!(
+        meta["scopes_supported"],
+        json!(["knox:read", "knox:write", "knox:admin"])
+    );
     assert_eq!(meta["bearer_methods_supported"], json!(["header"]));
 
     // 401 Unauthorized includes RFC 9728 WWW-Authenticate header.

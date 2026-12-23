@@ -40,13 +40,48 @@ export const isValidTab = (tab: string): tab is ViewTab => {
   return (VALID_TABS as readonly string[]).includes(tab);
 };
 
+export type ThemePaletteId =
+  | "graphite"
+  | "midnight"
+  | "nord"
+  | "forest"
+  | "espresso"
+  | "obsidian";
+
+export interface AccentTargets {
+  ui: boolean;
+  focusRings: boolean;
+  graphs: boolean;
+  livePaths: boolean;
+}
+
+export const DEFAULT_ACCENT_TARGETS: AccentTargets = {
+  ui: true,
+  focusRings: true,
+  graphs: true,
+  livePaths: true,
+};
+
 export interface UserSettings {
   // Appearance
   theme: "dark" | "light" | "system";
+  themePalette: ThemePaletteId;
+  /** Custom RGB hex (#rrggbb) used to tint surface tokens in both themes. */
+  customThemeColor: string | null;
+  /** Surface tint mix percentage (0..35). */
+  themeTintStrength: number;
   uiDensity: "comfortable" | "compact";
   enableGlowFx: boolean;
   /** Custom accent (#rrggbb); null follows the theme's own accent. */
   accentColor: string | null;
+  /** Controls which visual layers follow the selected accent color. */
+  accentTargets: AccentTargets;
+  /** Root UI font scale preset. */
+  uiScale: "compact" | "default" | "large";
+  /** Border radius personality for cards and controls. */
+  cornerRadius: "sharp" | "balanced" | "rounded";
+  /** Motion preference overriding or following OS setting. */
+  reducedMotion: "system" | "on";
   defaultStartupView: ViewTab;
 
   // Graph Engine
@@ -84,9 +119,16 @@ export interface UserSettings {
 
 export const DEFAULT_USER_SETTINGS: UserSettings = {
   theme: "dark",
+  themePalette: "graphite",
+  customThemeColor: null,
+  themeTintStrength: 12,
   uiDensity: "comfortable",
   enableGlowFx: true,
   accentColor: null,
+  accentTargets: { ...DEFAULT_ACCENT_TARGETS },
+  uiScale: "default",
+  cornerRadius: "balanced",
+  reducedMotion: "system",
   defaultStartupView: "dashboard",
 
   defaultGraphMode: "cards",

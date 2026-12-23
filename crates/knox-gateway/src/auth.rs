@@ -237,6 +237,11 @@ fn verify_claims(
     if exp <= now {
         return None;
     }
+    if let Some(nbf) = claims.get("nbf").and_then(Value::as_u64)
+        && nbf > now
+    {
+        return None;
+    }
 
     let subject = claims
         .get("sub")
@@ -260,6 +265,10 @@ fn verify_claims(
             }
             "write" | "knox:write" => {
                 scopes.insert(Scope::Write);
+            }
+            "admin" | "knox:admin" => {
+                scopes.insert(Scope::Write);
+                scopes.insert(Scope::Admin);
             }
             _ => {}
         }

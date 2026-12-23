@@ -87,6 +87,13 @@ pub(super) fn val_as_str(v: &RelateValue) -> Option<&str> {
     }
 }
 
+pub(super) fn val_as_i64(v: &RelateValue) -> Option<i64> {
+    match v {
+        RelateValue::Int(i) => Some(*i),
+        _ => None,
+    }
+}
+
 pub(super) fn val_as_string_vec(v: &RelateValue) -> Vec<String> {
     match v {
         RelateValue::List(items) => items
@@ -129,10 +136,6 @@ pub(super) fn sanitize_code_rel_type(raw: &str) -> &'static str {
         "in_subsystem" => "IN_SUBSYSTEM",
         _ => "RELATES_TO",
     }
-}
-
-pub(super) fn escape_cypher_lit(s: &str) -> String {
-    s.replace('\\', "\\\\").replace('\'', "\\'")
 }
 
 pub(super) fn normalize_path(path: &str) -> String {

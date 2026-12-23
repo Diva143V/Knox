@@ -56,7 +56,7 @@ const CATEGORIES: CategoryDef[] = [
   {
     id: "storage",
     label: "Storage & Database",
-    desc: "SQLite path, timeouts, telemetry and maintenance",
+    desc: "Store path, timeouts, telemetry and maintenance",
     icon: <Database className="size-4" />,
   },
   {
@@ -141,7 +141,7 @@ export const SettingsModal: React.FC = () => {
         if (e.target === e.currentTarget) closeSettings();
       }}
     >
-      <div className="w-full max-w-4xl h-[90vh] max-h-[720px] rounded-xl border border-border bg-card shadow-2xl flex flex-col overflow-hidden text-foreground">
+      <div className="w-[94vw] max-w-6xl h-[88vh] max-h-[900px] rounded-xl border border-border bg-card shadow-2xl flex flex-col overflow-hidden text-foreground">
         {/* Top Header */}
         <div className="h-14 px-4 sm:px-6 border-b border-border flex items-center justify-between gap-3 bg-muted/30 shrink-0">
           <div className="flex items-center gap-2.5">

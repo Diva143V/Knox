@@ -135,6 +135,10 @@
   --primary-hover: #3d78be;
   --primary-muted: rgba(74, 138, 214, 0.14);
   --focus-ring: rgba(74, 138, 214, 0.85);
+  --selection-bg: rgba(74, 138, 214, 0.34);
+  --selection-fg: #f4f4f5;
+  --graph-edge-live: #4a8ad6;
+  --graph-node-ring: rgba(74, 138, 214, 0.55);
 
   --success: #44a282;
   --warning: #d9a441;
@@ -178,6 +182,10 @@
   --primary-hover: #164da0;
   --primary-muted: rgba(29, 95, 191, 0.12);
   --focus-ring: rgba(29, 95, 191, 0.85);
+  --selection-bg: rgba(29, 95, 191, 0.24);
+  --selection-fg: #090a0b;
+  --graph-edge-live: #1d5fbf;
+  --graph-node-ring: rgba(29, 95, 191, 0.45);
 
   --success: #2e7d32;
   --warning: #b45309;
@@ -196,6 +204,20 @@
   --shadow-sm-token: 0 0 0 transparent;
   --shadow-md-token: 0 4px 16px rgba(0, 0, 0, 0.1);
   --close-fg-hover: #000000;
+}
+
+::selection {
+  background: var(--selection-bg);
+  color: var(--selection-fg);
+}
+
+.knox-reduced-motion *,
+.knox-reduced-motion *::before,
+.knox-reduced-motion *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
 }
 
 html,

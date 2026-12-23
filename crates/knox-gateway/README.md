@@ -30,27 +30,41 @@ cargo run --release -p knox-gateway
 | `KNOX_JWT_DEFAULT_ORG` | `default` | Fallback `org` value when a verified JWT omits the `org` claim. |
 | `KNOX_ALLOWED_TEAMS` | _(empty = any)_ | Comma-separated team/group allow-list checked against JWT `teams` (or fallback `groups`) claims. |
 | `KNOX_ALLOWED_ORIGINS` | _(empty)_ | Comma-separated browser `Origin` allow-list (`*` allows all). Absent `Origin` headers (CLI/MCP clients) are allowed. |
-| `KNOX_STATIC_TOKENS` | _(unset)_ | Optional comma-separated static bearer tokens formatted as `token:subject:org[:write]`. |
+| `KNOX_STATIC_TOKENS` | _(unset)_ | Optional comma-separated static bearer tokens formatted as `token:subject:org[:read\|write\|admin[:team1+team2]]`. |
 | `KNOX_PUBLIC_URL` | _(unset)_ | Public HTTPS base URL advertised in RFC 9728 metadata (`resource`) and `401` `WWW-Authenticate` challenges. |
 | `KNOX_AUTH_SERVER` | _(unset)_ | OAuth 2.1 authorization server issuer URL advertised in RFC 9728 `authorization_servers`. |
 | `KNOX_ALLOW_EGRESS` | `false` | Set to `1` or `true` to enable outbound `/sync/decisions` and egress in `knox-gateway`. |
 | `KNOX_ALLOW_CLOUD_EGRESS` | `false` | Core `knox` opt-in for cloud model egress (read by the `knox` config and model router). |
 | `KNOX_GATEWAY_PROFILE` | `gateway` | Knox profile name used for local storage and ledger paths. |
+| `KNOX_PROFILES_DIR` | `~/.knox/profiles` | Base directory for RelateDB profile stores. |
+| `KNOX_ORG_PROFILES` | _(unset)_ | Comma-separated `org:profile_id` mappings for per-org isolated stores. |
+| `KNOX_BROKER_CLIENT` | `false` | Set to `1` or `true` to connect to an external `knox broker` (`OpenMode::Follow`). |
 | `KNOX_SYNC_DIR` | `.knox-sync` | Directory used by the JSONL delta-sync store. |
+| `KNOX_ADMIN_DIR` | `.knox-admin` | Directory used by the persisted `AdminStore` (members, tokens, audit log). |
+| `KNOX_OIDC_ISSUER` | _(unset)_ | OIDC issuer URL for automatic JWKS discovery. |
+| `KNOX_OIDC_JWKS_URL` | _(unset)_ | Explicit JWKS endpoint URL (RS256 verification). |
+| `KNOX_OIDC_AUDIENCE` | _(unset)_ | Expected audience claim for OIDC/JWKS tokens. |
+| `KNOX_OIDC_DEFAULT_ORG` | `default` | Fallback `org` when an OIDC/JWKS token omits the `org` claim. |
+| `KNOX_OIDC_JWKS_JSON` | _(unset)_ | Inline static JWKS JSON document (useful for tests/air-gapped deploys). |
+| `KNOX_OIDC_JWKS_TTL_SECS` | _(default)_ | Cache TTL in seconds for fetched JWKS keys. |
 
 > **Security notes:**
 > - Keep `KNOX_GATEWAY_BIND` on loopback (`127.0.0.1:8787`) so unencrypted HTTP is never exposed directly to the network.
 > - Startup logs print configuration metadata to `stderr` without printing `KNOX_JWT_SECRET` or `KNOX_STATIC_TOKENS`.
-> - If neither `KNOX_JWT_SECRET` nor `KNOX_STATIC_TOKENS` is set, all authenticated endpoints return `401 Unauthorized`.
+> - If no static tokens, OIDC/JWKS verifier, `KNOX_JWT_SECRET`, or persisted `AdminStore` tokens are configured, authenticated endpoints return `401 Unauthorized`.
 
 ## Endpoints
 
 | Method | Path | Auth | Purpose |
 | --- | --- | --- | --- |
+| `GET` | `/healthz` (`/health`) | None | Public liveness probe returning `{"status":"ok"}`. |
 | `GET` | `/.well-known/oauth-protected-resource` | None | RFC 9728 protected-resource metadata (`resource`, `authorization_servers`, `scopes_supported`, `bearer_methods_supported`). |
-| `POST` | `/mcp` | `knox:read` | MCP Streamable HTTP (`2026-07-28`) JSON-RPC endpoint (supports `application/json` and `text/event-stream`). |
-| `GET` | `/sync/decisions?cursor=<n>` | `knox:read` | Pull tenant-scoped delta-sync decisions (requires egress enabled). |
-| `POST` | `/sync/decisions` | `knox:write` | Push tenant-scoped delta-sync decisions with content-hash deduplication (requires egress enabled). |
+| `POST` | `/mcp` | `knox:read` | MCP Streamable HTTP (`2026-07-28`) JSON-RPC endpoint (`application/json` and `text/event-stream`). `GET`/`DELETE /mcp` return `405 Method Not Allowed`. |
+| `GET` | `/sync/decisions?cursor=<n>&repo=<r>` | `knox:read` | Pull tenant-scoped delta-sync decisions (filters tombstones/superseded entries; requires egress enabled). |
+| `POST` | `/sync/decisions` | `knox:write` | Push tenant-scoped delta-sync decisions with content-hash deduplication (`400` on invalid JSON; requires egress enabled). |
+| `GET`/`POST` | `/admin/members`, `/admin/members/active` | `knox:admin` | List, create, or activate/deactivate org members. |
+| `GET`/`POST` | `/admin/tokens`, `/admin/tokens/revoke` | `knox:admin` | List, issue (`201 Created`), or revoke persisted bearer tokens. |
+| `GET` | `/admin/audit` | `knox:admin` | Retrieve persisted admin audit log entries. |
 
 Unauthenticated or unauthorized requests return `401 Unauthorized` with:
 

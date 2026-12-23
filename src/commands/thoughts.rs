@@ -47,6 +47,114 @@ pub struct RecordQuickThoughtParams {
     pub project: Option<String>,
 }
 
+/// Records a quick thought, doubt, or decision through the backend-agnostic [`crate::storage::store::KnoxStore`] seam.
+pub fn cmd_record_quick_thought_store(
+    store: &dyn crate::storage::store::KnoxStore,
+    params: &RecordQuickThoughtParams,
+) -> KnoxResult<String> {
+    let trimmed_summary = params.summary.trim();
+    if trimmed_summary.is_empty() {
+        return Err(KnoxError::InvalidInput(
+            "Summary must not be empty".to_string(),
+        ));
+    }
+    let mapping = map_thought_category(&params.category);
+    let action_id = ActionId::new();
+    let actor_str = params
+        .actor
+        .as_deref()
+        .map(str::trim)
+        .filter(|a| !a.is_empty())
+        .unwrap_or("human")
+        .to_string();
+    let project_id = params
+        .project
+        .as_deref()
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .map(ProjectId::from);
+    let action = KnoxAction {
+        id: action_id.clone(),
+        project_id: project_id.clone(),
+        actor: actor_str.clone(),
+        action_type: mapping.action_type,
+        summary: trimmed_summary.to_string(),
+        context_summary: params.context_summary.clone(),
+        files: params.files.clone().unwrap_or_default(),
+        tags: vec![mapping.tag],
+        significance: Some(mapping.significance),
+        is_resolved: Some(mapping.is_resolved),
+        confidence: Some(1.0),
+        seen_count: 1,
+        ..Default::default()
+    };
+    let receipt = store.record_batch(crate::storage::store::WriteBatch {
+        project_id,
+        session_id: None,
+        actor: actor_str,
+        actions: vec![action],
+    })?;
+    Ok(receipt
+        .committed_ids
+        .first()
+        .map(|id| id.0.clone())
+        .unwrap_or(action_id.0))
+}
+
+/// Resolves an open doubt through the backend-agnostic [`crate::storage::store::KnoxStore`] seam.
+pub fn cmd_resolve_doubt_store(
+    store: &dyn crate::storage::store::KnoxStore,
+    doubt_id: &str,
+    resolution_note: &str,
+    resolver_action_id: Option<&str>,
+) -> KnoxResult<bool> {
+    let trimmed_id = doubt_id.trim();
+    if trimmed_id.is_empty() {
+        return Err(KnoxError::InvalidInput(
+            "Doubt ID must not be empty".to_string(),
+        ));
+    }
+    let trimmed_note = resolution_note.trim();
+    if trimmed_note.is_empty() {
+        return Err(KnoxError::InvalidInput(
+            "Resolution note must not be empty".to_string(),
+        ));
+    }
+    let doubt = ActionId::from(trimmed_id);
+    let resolved = store.resolve_doubt(&doubt, trimmed_note)?;
+    if resolved
+        && let Some(resolver) = resolver_action_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    {
+        store.link_actions(&ActionId::from(resolver), &doubt, "RESOLVES")?;
+    }
+    Ok(resolved)
+}
+
+/// Starts a session and returns the constructed [`crate::core::types::Session`] through [`crate::storage::store::KnoxStore`].
+pub fn cmd_start_session_store(
+    store: &dyn crate::storage::store::KnoxStore,
+    actor: &str,
+    project: Option<&str>,
+) -> KnoxResult<crate::core::types::Session> {
+    let session_id = crate::core::ids::SessionId::new();
+    let pid = project
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ProjectId::from);
+    store.start_session(&session_id, actor, pid.as_ref())?;
+    Ok(crate::core::types::Session {
+        id: session_id,
+        actor: actor.to_string(),
+        project_id: pid,
+        project: project.map(ToString::to_string),
+        started_at: Utc::now(),
+        ended_at: None,
+        is_open: true,
+    })
+}
+
 /// Records a quick thought, doubt, or decision into the knowledge graph.
 pub fn cmd_record_quick_thought(
     db: &KnoxDb,

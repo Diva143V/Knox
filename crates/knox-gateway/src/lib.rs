@@ -376,6 +376,12 @@ impl KnoxGateway {
                     }
                 }
             }
+            ("GET", "/mcp") | ("DELETE", "/mcp") => HttpResponse {
+                status: 405,
+                content_type: "application/json".to_string(),
+                www_authenticate: None,
+                body: json!({ "error": "method_not_allowed", "allow": ["POST"] }).to_string(),
+            },
             ("POST", "/sync/decisions") => {
                 if !self.config.egress_enabled {
                     return HttpResponse {
@@ -397,7 +403,17 @@ impl KnoxGateway {
                         body: json!({ "error": "write_scope_required" }).to_string(),
                     };
                 }
-                let items = parse_sync_items(&req.body, &principal);
+                let items = match parse_sync_items(&req.body, &principal) {
+                    Ok(items) => items,
+                    Err(msg) => {
+                        return HttpResponse {
+                            status: 400,
+                            content_type: "application/json".to_string(),
+                            www_authenticate: None,
+                            body: json!({ "error": "invalid_payload", "message": msg }).to_string(),
+                        };
+                    }
+                };
                 match self.sync_store.push_decisions(&principal.org, items) {
                     Ok(receipt) => HttpResponse {
                         status: 200,
@@ -802,7 +818,7 @@ impl KnoxGateway {
             body: json!({
                 "resource": resource,
                 "authorization_servers": authorization_servers,
-                "scopes_supported": ["knox:read", "knox:write"],
+                "scopes_supported": ["knox:read", "knox:write", "knox:admin"],
                 "bearer_methods_supported": ["header"],
             })
             .to_string(),
@@ -1107,10 +1123,28 @@ impl KnoxGateway {
                         .iter()
                         .filter_map(|entry| {
                             let summary = entry.get("summary").and_then(Value::as_str)?.to_string();
-                            let id = admin::sha256_hex(
-                                format!("{}|{}|{}", principal.org, principal.subject, summary)
+                            let entry_id = entry
+                                .get("id")
+                                .and_then(Value::as_str)
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty());
+                            let ts = entry
+                                .get("timestamp")
+                                .and_then(Value::as_str)
+                                .unwrap_or("");
+                            let dkey = entry
+                                .get("decision_key")
+                                .and_then(Value::as_str)
+                                .unwrap_or("");
+                            let id = entry_id.map(ToString::to_string).unwrap_or_else(|| {
+                                admin::sha256_hex(
+                                    format!(
+                                        "{}|{}|{}|{}|{}",
+                                        principal.org, principal.subject, summary, ts, dkey
+                                    )
                                     .as_bytes(),
-                            );
+                                )
+                            });
                             Some(SyncDecision {
                                 id,
                                 org: principal.org.clone(),
@@ -1342,10 +1376,9 @@ fn sha256_hex(input: &[u8]) -> String {
     admin::sha256_hex(input)
 }
 
-fn parse_sync_items(body: &str, principal: &Principal) -> Vec<SyncDecision> {
-    let Ok(val) = serde_json::from_str::<Value>(body) else {
-        return Vec::new();
-    };
+fn parse_sync_items(body: &str, principal: &Principal) -> Result<Vec<SyncDecision>, String> {
+    let val = serde_json::from_str::<Value>(body)
+        .map_err(|e| format!("Invalid JSON sync payload: {e}"))?;
     let arr = val
         .get("items")
         .and_then(Value::as_array)
@@ -1359,7 +1392,7 @@ fn parse_sync_items(body: &str, principal: &Principal) -> Vec<SyncDecision> {
                 Vec::new()
             }
         });
-    arr.into_iter()
+    Ok(arr.into_iter()
         .filter_map(|item| {
             let summary = item.get("summary").and_then(Value::as_str)?.to_string();
             let id = item
@@ -1436,7 +1469,7 @@ fn parse_sync_items(body: &str, principal: &Principal) -> Vec<SyncDecision> {
                 refs,
             })
         })
-        .collect()
+        .collect())
 }
 
 /// Binds a TCP listener on `addr` and serves `gateway` on a background thread.
@@ -1619,7 +1652,10 @@ mod tests {
         let meta: Value = serde_json::from_str(&resp.body).unwrap();
         assert_eq!(meta["resource"], "/");
         assert_eq!(meta["authorization_servers"], json!([]));
-        assert_eq!(meta["scopes_supported"], json!(["knox:read", "knox:write"]));
+        assert_eq!(
+            meta["scopes_supported"],
+            json!(["knox:read", "knox:write", "knox:admin"])
+        );
         assert_eq!(meta["bearer_methods_supported"], json!(["header"]));
 
         let gw_pub = KnoxGateway::new(
@@ -1739,12 +1775,12 @@ mod tests {
             teams: Vec::new(),
         };
         let body = r#"{"items":[{"summary":"alpha"},{"summary":"bravo"}]}"#;
-        let items = parse_sync_items(body, &principal);
+        let items = parse_sync_items(body, &principal).unwrap();
         assert_eq!(items.len(), 2);
         assert_ne!(items[0].id, items[1].id);
         assert_eq!(items[0].id.len(), 64);
 
-        let repeat = parse_sync_items(body, &principal);
+        let repeat = parse_sync_items(body, &principal).unwrap();
         assert_eq!(items[0].id, repeat[0].id);
         assert_eq!(items[1].id, repeat[1].id);
     }

@@ -4,7 +4,8 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::core::ids::SessionId;
+use crate::core::ids::{ActionId, ProjectId, SessionId};
+use crate::core::types::{KnoxAction, Project, Session};
 use crate::storage::db::StorageStats;
 use crate::storage::store::{CodeDelta, HandoffDigest, ImportReceipt, WriteBatch, WriteReceipt};
 
@@ -21,6 +22,16 @@ pub struct BrokerState {
     pub pid: u32,
     pub addr: String,
     pub started_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth_token: Option<String>,
+}
+
+/// Authenticated envelope wrapping a [`BrokerRequest`] over loopback TCP.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct BrokerEnvelope {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token: Option<String>,
+    pub request: BrokerRequest,
 }
 
 /// Request message sent over loopback TCP to the broker daemon.
@@ -40,6 +51,46 @@ pub enum BrokerRequest {
         session_id: SessionId,
         budget: usize,
     },
+    Supersede {
+        old_id: ActionId,
+        new_id: ActionId,
+    },
+    UpdateAction {
+        action: KnoxAction,
+    },
+    UpsertProject {
+        project: Project,
+    },
+    StartSession {
+        session_id: SessionId,
+        actor: String,
+        project_id: Option<ProjectId>,
+    },
+    EndSession {
+        session_id: SessionId,
+    },
+    ResolveDoubt {
+        doubt_id: ActionId,
+        note: String,
+    },
+    LinkActions {
+        from: ActionId,
+        to: ActionId,
+        edge_type: String,
+    },
+    RecordIdempotency {
+        key: String,
+        payload_hash: String,
+        response_json: String,
+    },
+    PutEmbedding {
+        action_id: ActionId,
+        vector: Vec<f32>,
+    },
+    SetProjectEgress {
+        project_id: String,
+        allowed: bool,
+    },
     Compact,
 }
 
@@ -57,6 +108,14 @@ pub enum BrokerResponse {
         stats: StorageStats,
     },
     ShuttingDown,
+    Superseded,
+    Ok,
+    Session {
+        session: Session,
+    },
+    Resolved {
+        resolved: bool,
+    },
     WriteReceipt {
         receipt: WriteReceipt,
     },

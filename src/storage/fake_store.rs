@@ -159,10 +159,21 @@ impl KnoxStore for FakeStore {
         let query_lower = scope.query.as_deref().unwrap_or("").to_ascii_lowercase();
         let norm_files: Vec<String> = scope.files.iter().map(|f| normalize_path(f)).collect();
 
+        let offset = scope
+            .cursor
+            .as_deref()
+            .and_then(|c| c.parse::<usize>().ok())
+            .unwrap_or(0);
         let mut matched: Vec<KnoxAction> = g
             .actions
             .values()
             .filter(|a| !g.closed_at.contains_key(&a.id.0))
+            .filter(|a| {
+                scope
+                    .project
+                    .as_deref()
+                    .is_none_or(|p| a.project_id.as_ref().map(|id| id.0.as_str()) == Some(p))
+            })
             .filter(|a| {
                 let mut ok =
                     query_lower.is_empty() && norm_files.is_empty() && scope.symbols.is_empty();
@@ -192,7 +203,8 @@ impl KnoxStore for FakeStore {
         let mut used = 0usize;
         let mut truncated = false;
         let mut kept = Vec::new();
-        for a in matched {
+        let total = matched.len();
+        for a in matched.into_iter().skip(offset) {
             let line = format!("[{}] {}: {}", a.id.0, a.action_type, a.summary);
             let cost = estimate_tokens(&line);
             if used + cost > budget && !kept.is_empty() {
@@ -203,13 +215,14 @@ impl KnoxStore for FakeStore {
             lines.push(line);
             kept.push(a);
         }
+        let next_cursor = (offset + kept.len() < total).then(|| (offset + kept.len()).to_string());
 
         Ok(ContextResult {
             actions: kept,
             markdown: lines.join("\n"),
             budget_used: used,
             truncated,
-            next_cursor: None,
+            next_cursor,
         })
     }
 
@@ -313,8 +326,16 @@ impl KnoxStore for FakeStore {
         let mut violations = Vec::new();
         let warnings = Vec::new();
         let norm_files: Vec<String> = req.files.iter().map(|f| normalize_path(f)).collect();
+        let intent_lower = req.intent.as_deref().unwrap_or("").to_ascii_lowercase();
         for a in g.actions.values() {
             if !a.is_current || !a.action_type.eq_ignore_ascii_case("guardrail") {
+                continue;
+            }
+            if req
+                .project
+                .as_deref()
+                .is_some_and(|p| a.project_id.as_ref().map(|id| id.0.as_str()) != Some(p))
+            {
                 continue;
             }
             let file_hit = g
@@ -322,7 +343,14 @@ impl KnoxStore for FakeStore {
                 .get(&a.id.0)
                 .map(|fs| fs.iter().any(|f| norm_files.contains(f)))
                 .unwrap_or(false);
-            if file_hit {
+            let sym_hit = !req.symbols.is_empty()
+                && g.action_symbols
+                    .get(&a.id.0)
+                    .map(|ss| ss.iter().any(|s| req.symbols.contains(s)))
+                    .unwrap_or(false);
+            let intent_hit = !intent_lower.is_empty()
+                && a.summary.to_ascii_lowercase().contains(&intent_lower);
+            if file_hit || sym_hit || intent_hit {
                 violations.push(json!({
                     "id": a.id.0,
                     "summary": a.summary,
@@ -483,5 +511,9 @@ impl KnoxStore for FakeStore {
             total_edges: g.code_edges.len() + g.bridge_edges.len(),
             schema_version: 12,
         })
+    }
+
+    fn supersede(&self, old_id: &ActionId, new_id: &ActionId) -> KnoxResult<()> {
+        FakeStore::supersede(self, old_id, new_id)
     }
 }

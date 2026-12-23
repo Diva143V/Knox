@@ -1,11 +1,8 @@
 //! IPC command handlers for Knox session management.
 
+use knox::commands::cmd_start_session_store;
 use knox::core::ids::SessionId;
 use knox::core::types::Session;
-use knox::storage::sessions::{
-    end_session as db_end_session, list_recent_sessions as db_list_recent_sessions,
-    start_session as db_start_session,
-};
 use tauri::State;
 
 use crate::AppState;
@@ -17,10 +14,10 @@ pub async fn start_session(
     actor: String,
     project: Option<String>,
 ) -> Result<Session, String> {
-    let db = state.db.clone();
+    let store = state.store.clone();
     tokio::task::spawn_blocking(move || {
-        let db = db.blocking_lock();
-        db_start_session(&db, &actor, project.as_deref()).map_err(|e| e.to_string())
+        cmd_start_session_store(store.as_ref(), &actor, project.as_deref())
+            .map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -32,10 +29,11 @@ pub async fn end_session(
     state: State<'_, AppState>,
     session_id: String,
 ) -> Result<Session, String> {
-    let db = state.db.clone();
+    let store = state.store.clone();
     tokio::task::spawn_blocking(move || {
-        let db = db.blocking_lock();
-        db_end_session(&db, &SessionId::from(session_id)).map_err(|e| e.to_string())
+        store
+            .end_session(&SessionId::from(session_id))
+            .map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -48,11 +46,8 @@ pub async fn get_sessions(
     limit: Option<usize>,
 ) -> Result<Vec<Session>, String> {
     let max_limit = limit.unwrap_or(20).clamp(1, 100);
-    let db = state.db.clone();
-    tokio::task::spawn_blocking(move || {
-        let db = db.blocking_lock();
-        db_list_recent_sessions(&db, max_limit).map_err(|e| e.to_string())
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    let store = state.store.clone();
+    tokio::task::spawn_blocking(move || store.list_sessions(max_limit).map_err(|e| e.to_string()))
+        .await
+        .map_err(|e| e.to_string())?
 }

@@ -14,9 +14,9 @@ use super::relate_adapter_trace::{
     empty_trace_result, trace_action_lineage, trace_code_target, trace_shortest_path,
 };
 use super::relate_cypher::{
-    dir_size_bytes, escape_cypher_lit, map_relate_err, matches_word_boundary, normalize_path,
+    dir_size_bytes, map_relate_err, matches_word_boundary, normalize_path,
     params, provenance_str, query_code_keys, query_count, query_string_set, s_val,
-    sanitize_code_rel_type, sanitize_rel_type, val_as_str, val_as_string_vec,
+    sanitize_code_rel_type, sanitize_rel_type, val_as_i64, val_as_str, val_as_string_vec,
 };
 use chrono::{DateTime, Utc};
 use relate::{
@@ -216,19 +216,54 @@ impl RelateAdapter {
             return Vec::new();
         };
         let mut guard = self.overlay_db.lock().unwrap_or_else(|p| p.into_inner());
-        if guard.is_none()
-            && overlay_dir.exists()
-            && let Ok(odb) = open_relate_readonly(overlay_dir)
-        {
-            *guard = Some(odb);
+        if guard.is_none() && overlay_dir.exists() {
+            match open_relate_readonly(overlay_dir) {
+                Ok(odb) => *guard = Some(odb),
+                Err(e) => {
+                    tracing::warn!(
+                        overlay = %overlay_dir.display(),
+                        error = %e,
+                        "Failed to open RelateDB org overlay"
+                    );
+                }
+            }
         }
         let Some(ref odb) = *guard else {
             return Vec::new();
         };
-        let Ok(mut conn) = odb.connect() else {
-            return Vec::new();
+        let mut conn = match odb.connect() {
+            Ok(c) => c,
+            Err(e) => {
+                tracing::warn!(
+                    overlay = %overlay_dir.display(),
+                    error = %e,
+                    "Failed to connect to RelateDB org overlay"
+                );
+                return Vec::new();
+            }
         };
-        load_actions_with_meta(&mut conn).unwrap_or_default()
+        match load_actions_with_meta(&mut conn) {
+            Ok(rows) => rows,
+            Err(e) => {
+                tracing::warn!(
+                    overlay = %overlay_dir.display(),
+                    error = %e,
+                    "Failed to load actions from RelateDB org overlay"
+                );
+                Vec::new()
+            }
+        }
+    }
+
+    fn load_combined_actions(&self) -> KnoxResult<HashMap<String, ActionWithMeta>> {
+        let mut combined: HashMap<String, ActionWithMeta> = HashMap::new();
+        for item in self.with_overlay_actions() {
+            combined.insert(item.0.id.0.clone(), item);
+        }
+        for item in self.with_conn_if_open(Vec::new(), load_actions_with_meta)? {
+            combined.insert(item.0.id.0.clone(), item);
+        }
+        Ok(combined)
     }
 
     /// Marks `old_id` as superseded by `new_id` with a validated bi-temporal close timestamp.
@@ -249,7 +284,18 @@ impl RelateAdapter {
                 .and_then(val_as_str)
                 .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
                 .map(|d| d.with_timezone(&Utc))
-                .unwrap_or_else(Utc::now);
+                .ok_or_else(|| {
+                    KnoxError::InvalidInput(format!("Missing or invalid valid_from on {}", old_id.0))
+                })?;
+            let new_exists = conn
+                .query_with_params(
+                    "MATCH (a:Action {id: $id}) RETURN a.id",
+                    params(&[("id", s_val(&new_id.0))]),
+                )
+                .map_err(map_relate_err)?;
+            if new_exists.rows.is_empty() {
+                return Err(KnoxError::ActionNotFound(new_id.0.clone()));
+            }
             let now = Utc::now();
             validate_bitemporal_close(vf, now)?;
             conn.begin().map_err(map_relate_err)?;
@@ -284,6 +330,7 @@ impl RelateAdapter {
         symbols_by_action: &HashMap<String, Vec<String>>,
     ) -> KnoxResult<WriteReceipt> {
         self.ensure_writable()?;
+        let default_project = batch.project_id.clone();
         let default_author = self
             .config
             .principal
@@ -305,6 +352,15 @@ impl RelateAdapter {
             if action.session_id.is_none() {
                 action.session_id = session_default.clone();
             }
+            if action.project_id.is_none() {
+                action.project_id = default_project.clone();
+            }
+            let author = if action.actor.trim().is_empty() {
+                action.actor = default_author.clone();
+                action.actor.clone()
+            } else {
+                action.actor.clone()
+            };
             let id = action.id.clone();
             let files: Vec<String> = files_by_action
                 .get(&id.0)
@@ -317,7 +373,7 @@ impl RelateAdapter {
                 .get(&id.0)
                 .cloned()
                 .unwrap_or_else(|| action.symbols.clone());
-            to_write.push((action, default_author.clone(), files, syms));
+            to_write.push((action, author, files, syms));
             receipt.committed_ids.push(id);
         }
 
@@ -584,34 +640,28 @@ impl RelateAdapter {
     pub fn is_closed(&self, key: &str) -> KnoxResult<bool> {
         let norm = normalize_path(key);
         self.with_conn_if_open(false, |conn| {
-            let c1 = query_count(
+            let closed_action = query_count_param(
                 conn,
-                &format!(
-                    "MATCH (a:Action {{id: '{}'}}) WHERE a.closed_at IS NOT NULL RETURN count(a)",
-                    escape_cypher_lit(key)
-                ),
+                "MATCH (a:Action {id: $key}) WHERE a.closed_at IS NOT NULL RETURN count(a)",
+                key,
             )?;
-            if c1 > 0 {
+            if closed_action > 0 {
                 return Ok(true);
             }
-            let c2 = query_count(
+            let closed_file = query_count_param(
                 conn,
-                &format!(
-                    "MATCH (f:CodeFile {{path: '{}'}}) WHERE f.closed_at IS NOT NULL RETURN count(f)",
-                    escape_cypher_lit(&norm)
-                ),
+                "MATCH (f:CodeFile {path: $key}) WHERE f.closed_at IS NOT NULL RETURN count(f)",
+                &norm,
             )?;
-            if c2 > 0 {
+            if closed_file > 0 {
                 return Ok(true);
             }
-            let c3 = query_count(
+            let closed_sym = query_count_param(
                 conn,
-                &format!(
-                    "MATCH (s:CodeSymbol {{key: '{}'}}) WHERE s.closed_at IS NOT NULL RETURN count(s)",
-                    escape_cypher_lit(&norm)
-                ),
+                "MATCH (s:CodeSymbol {key: $key}) WHERE s.closed_at IS NOT NULL RETURN count(s)",
+                &norm,
             )?;
-            Ok(c3 > 0)
+            Ok(closed_sym > 0)
         })
     }
 }
@@ -622,45 +672,63 @@ impl KnoxStore for RelateAdapter {
     }
 
     fn read_context(&self, scope: ContextScope, budget: usize) -> KnoxResult<ContextResult> {
-        let mut combined: HashMap<String, ActionWithMeta> = HashMap::new();
-        for item in self.with_overlay_actions() {
-            combined.insert(item.0.id.0.clone(), item);
-        }
-        let local = self.with_conn_if_open(Vec::new(), load_actions_with_meta)?;
-        for item in local {
-            combined.insert(item.0.id.0.clone(), item);
-        }
-
+        let combined = self.load_combined_actions()?;
         let query_lower = scope.query.as_deref().unwrap_or("").to_ascii_lowercase();
         let norm_files: Vec<String> = scope.files.iter().map(|f| normalize_path(f)).collect();
+        let project_filter = clean_opt(scope.project.as_deref());
+        let offset = scope
+            .cursor
+            .as_deref()
+            .and_then(|c| c.parse::<usize>().ok())
+            .unwrap_or(0);
+
+        let ft_hit_ids: Option<HashSet<String>> = if !query_lower.is_empty() {
+            self.with_conn_if_open(None, |conn| {
+                let res = match conn.query_with_params(
+                    "CALL db.index.fulltext.queryNodes('action_summary_ft', $q) YIELD node RETURN node.id",
+                    params(&[("q", s_val(&query_lower))]),
+                ) {
+                    Ok(r) => r,
+                    Err(e) => {
+                        tracing::debug!(error = %e, "action_summary_ft unavailable; falling back to scan");
+                        return Ok(None);
+                    }
+                };
+                let ids: HashSet<String> = res
+                    .rows
+                    .into_iter()
+                    .filter_map(|r| r.first().and_then(val_as_str).map(ToString::to_string))
+                    .collect();
+                Ok(if ids.is_empty() { None } else { Some(ids) })
+            })?
+        } else {
+            None
+        };
 
         let mut matched: Vec<KnoxAction> = combined
             .into_values()
             .filter(|(_, closed, _, _)| !*closed)
+            .filter(|(a, _, _, _)| matches_project(a, project_filter))
             .filter(|(a, _, files, syms)| {
-                let mut ok =
+                let empty_scope =
                     query_lower.is_empty() && norm_files.is_empty() && scope.symbols.is_empty();
-                if !query_lower.is_empty() && a.summary.to_ascii_lowercase().contains(&query_lower)
-                {
-                    ok = true;
-                }
-                if !norm_files.is_empty() && files.iter().any(|f| norm_files.contains(f)) {
-                    ok = true;
-                }
-                if !scope.symbols.is_empty() && syms.iter().any(|s| scope.symbols.contains(s)) {
-                    ok = true;
-                }
-                ok
+                let query_hit = !query_lower.is_empty()
+                    && (ft_hit_ids.as_ref().is_some_and(|ids| ids.contains(&a.id.0))
+                        || action_haystack(a).contains(&query_lower));
+                let file_hit = !norm_files.is_empty() && files.iter().any(|f| norm_files.contains(f));
+                let sym_hit = !scope.symbols.is_empty() && syms.iter().any(|s| scope.symbols.contains(s));
+                empty_scope || query_hit || file_hit || sym_hit
             })
             .map(|(a, _, _, _)| a)
             .collect();
         matched.sort_by_key(|a| std::cmp::Reverse(a.timestamp));
 
+        let total_matched = matched.len();
         let mut lines = Vec::new();
         let mut kept = Vec::new();
         let mut used = 0usize;
         let mut truncated = false;
-        for a in matched {
+        for a in matched.into_iter().skip(offset) {
             let line = format!("[{}] {}: {}", a.id.0, a.action_type, a.summary);
             let cost = estimate_tokens(&line);
             if used + cost > budget && !kept.is_empty() {
@@ -671,12 +739,14 @@ impl KnoxStore for RelateAdapter {
             lines.push(line);
             kept.push(a);
         }
+        let next_index = offset + kept.len();
+        let next_cursor = (truncated && next_index < total_matched).then(|| next_index.to_string());
         Ok(ContextResult {
             actions: kept,
             markdown: lines.join("\n"),
             budget_used: used,
             truncated,
-            next_cursor: None,
+            next_cursor,
         })
     }
 
@@ -698,20 +768,23 @@ impl KnoxStore for RelateAdapter {
 
     fn check_guardrails(&self, req: GuardrailCheck) -> KnoxResult<GuardrailReport> {
         let norm_files: Vec<String> = req.files.iter().map(|f| normalize_path(f)).collect();
-        let mut combined: HashMap<String, ActionWithMeta> = HashMap::new();
-        for item in self.with_overlay_actions() {
-            combined.insert(item.0.id.0.clone(), item);
-        }
-        for item in self.with_conn_if_open(Vec::new(), load_actions_with_meta)? {
-            combined.insert(item.0.id.0.clone(), item);
-        }
+        let project_filter = clean_opt(req.project.as_deref());
+        let intent_lower = req.intent.as_deref().unwrap_or("").to_ascii_lowercase();
+        let combined = self.load_combined_actions()?;
 
         let mut violations = Vec::new();
-        for (a, closed, files, _) in combined.into_values() {
+        for (a, closed, files, syms) in combined.into_values() {
             if closed || !a.action_type.eq_ignore_ascii_case("guardrail") {
                 continue;
             }
-            if files.iter().any(|f| norm_files.contains(f)) {
+            if !matches_project(&a, project_filter) {
+                continue;
+            }
+            let file_hit = !norm_files.is_empty() && files.iter().any(|f| norm_files.contains(f));
+            let sym_hit = !req.symbols.is_empty() && syms.iter().any(|s| req.symbols.contains(s));
+            let intent_hit = !intent_lower.is_empty()
+                && a.summary.to_ascii_lowercase().contains(&intent_lower);
+            if file_hit || sym_hit || intent_hit {
                 violations.push(json!({
                     "id": a.id.0,
                     "summary": a.summary,
@@ -747,7 +820,8 @@ impl KnoxStore for RelateAdapter {
                     let sub = file.subsystem.clone().unwrap_or_default();
                     conn.query_with_params(
                         "MERGE (f:CodeFile {path: $path}) \
-                         SET f.subsystem = $sub, f.valid_from = $vf, f.closed_at = null",
+                         ON CREATE SET f.valid_from = $vf \
+                         SET f.subsystem = $sub, f.closed_at = null",
                         params(&[
                             ("path", s_val(&file.path)),
                             ("sub", s_val(&sub)),
@@ -768,8 +842,9 @@ impl KnoxStore for RelateAdapter {
                     symbol_index.push((key.clone(), sym.name.clone()));
                     conn.query_with_params(
                         "MERGE (s:CodeSymbol {key: $key}) \
+                         ON CREATE SET s.valid_from = $vf \
                          SET s.file_path = $fp, s.name = $name, s.kind = $kind, \
-                             s.subsystem = $sub, s.valid_from = $vf, s.closed_at = null",
+                             s.subsystem = $sub, s.closed_at = null",
                         params(&[
                             ("key", s_val(&key)),
                             ("fp", s_val(&sym.file_path)),
@@ -866,17 +941,33 @@ impl KnoxStore for RelateAdapter {
 
                 for removed in delta.removed_keys {
                     let key = normalize_path(&removed);
-                    conn.query_with_params(
-                        "MATCH (f:CodeFile {path: $key}) SET f.closed_at = $closed_at",
-                        params(&[("key", s_val(&key)), ("closed_at", s_val(&now))]),
-                    )
-                    .map_err(map_relate_err)?;
-                    conn.query_with_params(
-                        "MATCH (s:CodeSymbol {key: $key}) SET s.closed_at = $closed_at",
-                        params(&[("key", s_val(&key)), ("closed_at", s_val(&now))]),
-                    )
-                    .map_err(map_relate_err)?;
-                    receipt.soft_invalidated += 1;
+                    let rf = conn
+                        .query_with_params(
+                            "MATCH (f:CodeFile {path: $key}) WHERE f.closed_at IS NULL SET f.closed_at = $closed_at RETURN count(f)",
+                            params(&[("key", s_val(&key)), ("closed_at", s_val(&now))]),
+                        )
+                        .map_err(map_relate_err)?;
+                    let rs = conn
+                        .query_with_params(
+                            "MATCH (s:CodeSymbol {key: $key}) WHERE s.closed_at IS NULL SET s.closed_at = $closed_at RETURN count(s)",
+                            params(&[("key", s_val(&key)), ("closed_at", s_val(&now))]),
+                        )
+                        .map_err(map_relate_err)?;
+                    let closed_f = rf
+                        .rows
+                        .first()
+                        .and_then(|r| r.first())
+                        .and_then(val_as_i64)
+                        .unwrap_or(0)
+                        .max(0) as usize;
+                    let closed_s = rs
+                        .rows
+                        .first()
+                        .and_then(|r| r.first())
+                        .and_then(val_as_i64)
+                        .unwrap_or(0)
+                        .max(0) as usize;
+                    receipt.soft_invalidated += closed_f + closed_s;
                 }
                 Ok(())
             })();
@@ -920,6 +1011,438 @@ impl KnoxStore for RelateAdapter {
             markdown: lines.join("\n"),
             budget_used: used,
             truncated,
+        })
+    }
+
+    fn get_action(&self, id: &ActionId) -> KnoxResult<Option<KnoxAction>> {
+        let mut combined = self.load_combined_actions()?;
+        Ok(combined.remove(&id.0).map(|(a, _, _, _)| a))
+    }
+
+    fn query_actions(&self, filter: &crate::core::types::QueryFilter) -> KnoxResult<Vec<KnoxAction>> {
+        let combined = self.load_combined_actions()?;
+        let search_lower = filter.query.as_deref().unwrap_or("").to_ascii_lowercase();
+        let file_filter = filter.file_path.as_deref().map(normalize_path);
+        let project_filter = clean_opt(filter.project.as_deref());
+        let actor_filter = clean_opt(filter.actor.as_deref());
+        let type_filter = clean_opt(filter.action_type.as_deref());
+        let mut out: Vec<KnoxAction> = combined
+            .into_values()
+            .filter(|(_, closed, _, _)| !filter.current_only || !*closed)
+            .filter(|(a, _, _, _)| matches_project(a, project_filter))
+            .filter(|(a, _, _, _)| actor_filter.is_none_or(|x| a.actor.eq_ignore_ascii_case(x)))
+            .filter(|(a, _, _, _)| type_filter.is_none_or(|x| a.action_type.eq_ignore_ascii_case(x)))
+            .filter(|(_, _, files, _)| file_filter.as_ref().is_none_or(|fp| files.iter().any(|f| f == fp)))
+            .filter(|(a, _, _, _)| search_lower.is_empty() || action_haystack(a).contains(&search_lower))
+            .map(|(a, _, _, _)| a)
+            .collect();
+        out.sort_by_key(|a| std::cmp::Reverse(a.timestamp));
+        if filter.limit > 0 && out.len() > filter.limit {
+            out.truncate(filter.limit);
+        }
+        Ok(out)
+    }
+
+    fn supersede(&self, old_id: &ActionId, new_id: &ActionId) -> KnoxResult<()> {
+        RelateAdapter::supersede(self, old_id, new_id)
+    }
+
+    fn update_action(&self, action: &KnoxAction) -> KnoxResult<()> {
+        self.ensure_writable()?;
+        validate_action_write(action)?;
+        let author = if action.actor.trim().is_empty() {
+            self.config.principal.as_deref().unwrap_or("local")
+        } else {
+            action.actor.as_str()
+        };
+        let files: Vec<String> = action.files.iter().map(|f| normalize_path(f)).collect();
+        self.with_conn(|conn| {
+            let exists = conn
+                .query_with_params(
+                    "MATCH (a:Action {id: $id}) RETURN a.id",
+                    params(&[("id", s_val(&action.id.0))]),
+                )
+                .map_err(map_relate_err)?;
+            if exists.rows.is_empty() {
+                return Err(KnoxError::ActionNotFound(action.id.0.clone()));
+            }
+            upsert_action_cypher(conn, action, author, &files, &action.symbols)
+        })
+    }
+
+    fn list_projects(&self) -> KnoxResult<Vec<crate::core::types::Project>> {
+        self.with_conn_if_open(Vec::new(), |conn| {
+            let res = conn
+                .query("MATCH (p:Project) RETURN p.payload_json")
+                .map_err(map_relate_err)?;
+            let mut projects = Vec::with_capacity(res.rows.len());
+            for row in res.rows {
+                let Some(payload) = row.first().and_then(val_as_str) else {
+                    continue;
+                };
+                let proj =
+                    serde_json::from_str::<crate::core::types::Project>(payload).map_err(|e| {
+                        KnoxError::InvalidInput(format!("Corrupt Project payload_json: {e}"))
+                    })?;
+                projects.push(proj);
+            }
+            Ok(projects)
+        })
+    }
+
+    fn upsert_project(&self, project: &crate::core::types::Project) -> KnoxResult<()> {
+        self.ensure_writable()?;
+        let payload_json = serde_json::to_string(project)?;
+        self.with_conn(|conn| {
+            conn.query_with_params(
+                "MERGE (p:Project {id: $id}) \
+                 SET p.name = $name, p.path = $path, p.payload_json = $payload_json",
+                params(&[
+                    ("id", s_val(&project.id.0)),
+                    ("name", s_val(&project.name)),
+                    ("path", s_val(&project.path)),
+                    ("payload_json", s_val(&payload_json)),
+                ]),
+            )
+            .map_err(map_relate_err)?;
+            Ok(())
+        })
+    }
+
+    fn get_project_egress(&self, project_id: &str) -> KnoxResult<bool> {
+        self.with_conn_if_open(false, |conn| {
+            let res = conn
+                .query_with_params(
+                    "MATCH (p:Project {id: $id}) RETURN p.egress",
+                    params(&[("id", s_val(project_id))]),
+                )
+                .map_err(map_relate_err)?;
+            Ok(res
+                .rows
+                .first()
+                .and_then(|row| row.first())
+                .and_then(|v| match v {
+                    RelateValue::Bool(b) => Some(*b),
+                    RelateValue::Int(i) => Some(*i != 0),
+                    _ => None,
+                })
+                .unwrap_or(false))
+        })
+    }
+
+    fn set_project_egress(&self, project_id: &str, allowed: bool) -> KnoxResult<()> {
+        self.ensure_writable()?;
+        self.with_conn(|conn| {
+            let res = conn
+                .query_with_params(
+                    "MATCH (p:Project {id: $id}) RETURN p.id",
+                    params(&[("id", s_val(project_id))]),
+                )
+                .map_err(map_relate_err)?;
+            if res.rows.is_empty() {
+                return Err(KnoxError::InvalidInput(format!(
+                    "Project '{project_id}' not found"
+                )));
+            }
+            conn.query_with_params(
+                "MATCH (p:Project {id: $id}) SET p.egress = $egress",
+                params(&[("id", s_val(project_id)), ("egress", RelateValue::Bool(allowed))]),
+            )
+            .map_err(map_relate_err)?;
+            Ok(())
+        })
+    }
+
+    fn start_session(
+        &self,
+        session_id: &SessionId,
+        actor: &str,
+        project_id: Option<&crate::core::ids::ProjectId>,
+    ) -> KnoxResult<()> {
+        self.ensure_writable()?;
+        let now = Utc::now().to_rfc3339();
+        let pid_val = project_id
+            .map(|p| s_val(&p.0))
+            .unwrap_or(RelateValue::Null);
+        let session = crate::core::types::Session {
+            id: session_id.clone(),
+            actor: actor.to_string(),
+            project_id: project_id.cloned(),
+            project: project_id.map(|p| p.0.clone()),
+            started_at: Utc::now(),
+            ended_at: None,
+            is_open: true,
+        };
+        let payload_json = serde_json::to_string(&session)?;
+        self.with_conn(|conn| {
+            conn.query_with_params(
+                "MERGE (s:Session {id: $id}) \
+                 ON CREATE SET s.started_at = $started_at \
+                 SET s.actor = $actor, s.project_id = $project_id, s.is_open = true, \
+                     s.closed_at = null, s.payload_json = $payload_json",
+                params(&[
+                    ("id", s_val(&session_id.0)),
+                    ("actor", s_val(actor)),
+                    ("project_id", pid_val),
+                    ("started_at", s_val(&now)),
+                    ("payload_json", s_val(&payload_json)),
+                ]),
+            )
+            .map_err(map_relate_err)?;
+            Ok(())
+        })
+    }
+
+    fn list_sessions(&self, limit: usize) -> KnoxResult<Vec<crate::core::types::Session>> {
+        self.with_conn_if_open(Vec::new(), |conn| {
+            let res = conn
+                .query("MATCH (s:Session) RETURN s.payload_json")
+                .map_err(map_relate_err)?;
+            let mut out = Vec::with_capacity(res.rows.len());
+            for row in res.rows {
+                let Some(payload) = row.first().and_then(val_as_str) else {
+                    continue;
+                };
+                let sess =
+                    serde_json::from_str::<crate::core::types::Session>(payload).map_err(|e| {
+                        KnoxError::InvalidInput(format!("Corrupt Session payload_json: {e}"))
+                    })?;
+                out.push(sess);
+            }
+            out.sort_by_key(|s| std::cmp::Reverse(s.started_at));
+            if limit > 0 && out.len() > limit {
+                out.truncate(limit);
+            }
+            Ok(out)
+        })
+    }
+
+    fn link_actions(&self, from: &ActionId, to: &ActionId, edge_type: &str) -> KnoxResult<()> {
+        self.ensure_writable()?;
+        if from == to {
+            return Err(KnoxError::InvalidInput(
+                "Self-loop action edge is not allowed".to_string(),
+            ));
+        }
+        let rel = sanitize_rel_type(edge_type);
+        let cypher = format!(
+            "MATCH (a:Action {{id: $from}}), (b:Action {{id: $to}}) MERGE (a)-[:{rel}]->(b)"
+        );
+        self.with_conn(|conn| {
+            if query_count_param(conn, "MATCH (a:Action {id: $key}) RETURN count(a)", &from.0)? == 0
+            {
+                return Err(KnoxError::ActionNotFound(from.0.clone()));
+            }
+            if query_count_param(conn, "MATCH (b:Action {id: $key}) RETURN count(b)", &to.0)? == 0 {
+                return Err(KnoxError::ActionNotFound(to.0.clone()));
+            }
+            conn.query_with_params(
+                &cypher,
+                params(&[("from", s_val(&from.0)), ("to", s_val(&to.0))]),
+            )
+            .map_err(map_relate_err)?;
+            Ok(())
+        })
+    }
+
+    fn integrity_check(&self) -> KnoxResult<bool> {
+        self.with_conn_if_open(true, |conn| {
+            let _ = load_actions_with_meta(conn)?;
+            let _ = conn
+                .query("MATCH (p:Project) RETURN count(p)")
+                .map_err(map_relate_err)?;
+            let _ = conn
+                .query("MATCH (s:Session) RETURN count(s)")
+                .map_err(map_relate_err)?;
+            Ok(true)
+        })
+    }
+
+    fn get_action_deltas(
+        &self,
+        action_id: &ActionId,
+    ) -> KnoxResult<Vec<crate::core::types::ActionDelta>> {
+        self.with_conn_if_open(Vec::new(), |conn| {
+            let res = conn
+                .query_with_params(
+                    "MATCH (a:Action {id: $id}) RETURN a.deltas_json",
+                    params(&[("id", s_val(&action_id.0))]),
+                )
+                .map_err(map_relate_err)?;
+            let Some(raw) = res.rows.first().and_then(|r| r.first()).and_then(val_as_str) else {
+                return Ok(Vec::new());
+            };
+            if raw.trim().is_empty() {
+                return Ok(Vec::new());
+            }
+            serde_json::from_str::<Vec<crate::core::types::ActionDelta>>(raw).map_err(|e| {
+                KnoxError::InvalidInput(format!("Corrupt Action deltas_json: {e}"))
+            })
+        })
+    }
+
+    fn end_session(&self, session_id: &SessionId) -> KnoxResult<crate::core::types::Session> {
+        self.ensure_writable()?;
+        let now = Utc::now();
+        let now_str = now.to_rfc3339();
+        self.with_conn(|conn| {
+            let res = conn
+                .query_with_params(
+                    "MATCH (s:Session {id: $id}) RETURN s.payload_json",
+                    params(&[("id", s_val(&session_id.0))]),
+                )
+                .map_err(map_relate_err)?;
+            let Some(payload) = res.rows.first().and_then(|r| r.first()).and_then(val_as_str)
+            else {
+                return Err(KnoxError::InvalidInput(format!(
+                    "Session not found: {}",
+                    session_id.0
+                )));
+            };
+            let mut session = serde_json::from_str::<crate::core::types::Session>(payload)
+                .map_err(|e| {
+                    KnoxError::InvalidInput(format!("Corrupt Session payload_json: {e}"))
+                })?;
+            session.is_open = false;
+            session.ended_at = Some(now);
+            let payload_json = serde_json::to_string(&session)?;
+            conn.query_with_params(
+                "MATCH (s:Session {id: $id}) \
+                 SET s.is_open = false, s.closed_at = $closed_at, s.payload_json = $payload_json",
+                params(&[
+                    ("id", s_val(&session_id.0)),
+                    ("closed_at", s_val(&now_str)),
+                    ("payload_json", s_val(&payload_json)),
+                ]),
+            )
+            .map_err(map_relate_err)?;
+            Ok(session)
+        })
+    }
+
+    fn resolve_doubt(&self, doubt_id: &ActionId, note: &str) -> KnoxResult<bool> {
+        self.ensure_writable()?;
+        let Some(mut action) = self.get_action(doubt_id)? else {
+            return Ok(false);
+        };
+        action.is_resolved = Some(true);
+        if !note.trim().is_empty() {
+            let existing = action.rationale.unwrap_or_default();
+            action.rationale = Some(if existing.is_empty() {
+                note.trim().to_string()
+            } else {
+                format!("{existing}\nResolution: {}", note.trim())
+            });
+        }
+        self.update_action(&action)?;
+        Ok(true)
+    }
+
+    fn check_idempotency(&self, key: &str) -> KnoxResult<Option<String>> {
+        self.with_conn_if_open(None, |conn| {
+            let res = conn
+                .query_with_params(
+                    "MATCH (k:IdempotencyKey {key: $key}) RETURN k.response_json",
+                    params(&[("key", s_val(key))]),
+                )
+                .map_err(map_relate_err)?;
+            Ok(res
+                .rows
+                .first()
+                .and_then(|r| r.first())
+                .and_then(val_as_str)
+                .map(ToString::to_string))
+        })
+    }
+
+    fn record_idempotency(
+        &self,
+        key: &str,
+        payload_hash: &str,
+        response_json: &str,
+    ) -> KnoxResult<()> {
+        self.ensure_writable()?;
+        let now = Utc::now().to_rfc3339();
+        self.with_conn(|conn| {
+            conn.query_with_params(
+                "MERGE (k:IdempotencyKey {key: $key}) \
+                 SET k.payload_hash = $hash, k.response_json = $resp, k.created_at = $ts",
+                params(&[
+                    ("key", s_val(key)),
+                    ("hash", s_val(payload_hash)),
+                    ("resp", s_val(response_json)),
+                    ("ts", s_val(&now)),
+                ]),
+            )
+            .map_err(map_relate_err)?;
+            Ok(())
+        })
+    }
+
+    fn put_embedding(&self, action_id: &ActionId, vector: &[f32]) -> KnoxResult<()> {
+        self.ensure_writable()?;
+        let list = RelateValue::List(
+            vector
+                .iter()
+                .map(|v| RelateValue::Float(*v as f64))
+                .collect::<Vec<_>>()
+                .into(),
+        );
+        self.with_conn(|conn| {
+            if query_count_param(
+                conn,
+                "MATCH (a:Action {id: $key}) RETURN count(a)",
+                &action_id.0,
+            )? == 0
+            {
+                return Err(KnoxError::ActionNotFound(action_id.0.clone()));
+            }
+            conn.query_with_params(
+                "MATCH (a:Action {id: $id}) SET a.embedding = $vec",
+                params(&[("id", s_val(&action_id.0)), ("vec", list)]),
+            )
+            .map_err(map_relate_err)?;
+            Ok(())
+        })
+    }
+
+    fn vector_search(&self, vector: &[f32], limit: usize) -> KnoxResult<Vec<(ActionId, f32)>> {
+        if vector.is_empty() || limit == 0 {
+            return Ok(Vec::new());
+        }
+        self.with_conn_if_open(Vec::new(), |conn| {
+            let res = conn
+                .query("MATCH (a:Action) WHERE a.embedding IS NOT NULL RETURN a.id, a.embedding")
+                .map_err(map_relate_err)?;
+            let mut scored = Vec::new();
+            for row in res.rows {
+                let Some(id) = row.first().and_then(val_as_str) else {
+                    continue;
+                };
+                let Some(RelateValue::List(items)) = row.get(1) else {
+                    continue;
+                };
+                let stored: Vec<f32> = items
+                    .iter()
+                    .filter_map(|v| match v {
+                        RelateValue::Float(f) => Some(*f as f32),
+                        RelateValue::Int(i) => Some(*i as f32),
+                        _ => None,
+                    })
+                    .collect();
+                if stored.len() != vector.len() {
+                    return Err(KnoxError::InvalidInput(format!(
+                        "Embedding dimension mismatch: query={}, stored={}",
+                        vector.len(),
+                        stored.len()
+                    )));
+                }
+                let score = crate::storage::embeddings::cosine_similarity(vector, &stored);
+                scored.push((ActionId::from(id), score));
+            }
+            scored.sort_by(|a, b| b.1.total_cmp(&a.1));
+            scored.truncate(limit);
+            Ok(scored)
         })
     }
 
@@ -1041,6 +1564,35 @@ fn finish_txn(conn: &mut Connection, op: KnoxResult<()>) -> KnoxResult<()> {
     }
 }
 
+fn query_count_param(conn: &mut Connection, cypher: &str, key: &str) -> KnoxResult<i64> {
+    let res = conn
+        .query_with_params(cypher, params(&[("key", s_val(key))]))
+        .map_err(map_relate_err)?;
+    Ok(res
+        .rows
+        .first()
+        .and_then(|r| r.first())
+        .and_then(val_as_i64)
+        .unwrap_or(0))
+}
+
+fn clean_opt(raw: Option<&str>) -> Option<&str> {
+    raw.map(str::trim).filter(|s| !s.is_empty())
+}
+
+fn matches_project(action: &KnoxAction, project_filter: Option<&str>) -> bool {
+    project_filter.is_none_or(|p| action.project_id.as_ref().map(|id| id.0.as_str()) == Some(p))
+}
+
+fn action_haystack(action: &KnoxAction) -> String {
+    format!(
+        "{} {}",
+        action.summary,
+        action.rationale.as_deref().unwrap_or("")
+    )
+    .to_ascii_lowercase()
+}
+
 fn upsert_action_cypher(
     conn: &mut Connection,
     action: &KnoxAction,
@@ -1070,12 +1622,19 @@ fn upsert_action_cypher(
         .as_ref()
         .map(|s| s_val(&s.0))
         .unwrap_or(RelateValue::Null);
+    let project_val = action
+        .project_id
+        .as_ref()
+        .map(|p| s_val(&p.0))
+        .unwrap_or(RelateValue::Null);
     let cypher = format!(
         "MERGE (a:Action {{id: $id}}) \
+         ON CREATE SET a.valid_from = $vf \
          SET a{labels}, a.action_type = $action_type, a.actor = $actor, a.author = $author, \
              a.summary = $summary, a.timestamp = $ts, a.session_id = $sid, \
-             a.is_current = $is_current, a.valid_from = $vf, a.files = $files, \
-             a.symbols = $symbols, a.payload_json = $payload_json"
+             a.project_id = $project_id, \
+             a.is_current = CASE WHEN a.closed_at IS NOT NULL THEN false ELSE $is_current END, \
+             a.files = $files, a.symbols = $symbols, a.payload_json = $payload_json"
     );
     conn.query_with_params(
         &cypher,
@@ -1087,6 +1646,7 @@ fn upsert_action_cypher(
             ("summary", s_val(&action.summary)),
             ("ts", s_val(&valid_from)),
             ("sid", session_val),
+            ("project_id", project_val),
             ("is_current", RelateValue::Bool(action.is_current)),
             ("vf", s_val(&valid_from)),
             ("files", files_val),
@@ -1139,9 +1699,9 @@ fn load_actions_with_meta(conn: &mut Connection) -> KnoxResult<Vec<ActionWithMet
         let Some(payload) = row.first().and_then(val_as_str) else {
             continue;
         };
-        let Ok(action) = serde_json::from_str::<KnoxAction>(payload) else {
-            continue;
-        };
+        let action = serde_json::from_str::<KnoxAction>(payload).map_err(|e| {
+            KnoxError::InvalidInput(format!("Corrupt Action payload_json in RelateDB: {e}"))
+        })?;
         let closed = matches!(row.get(1), Some(RelateValue::Bool(true)));
         let files = row.get(2).map(val_as_string_vec).unwrap_or_default();
         let syms = row.get(3).map(val_as_string_vec).unwrap_or_default();

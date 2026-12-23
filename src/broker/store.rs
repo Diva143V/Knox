@@ -6,9 +6,9 @@ use std::path::PathBuf;
 
 use crate::broker::client::BrokerClient;
 use crate::core::error::KnoxResult;
-use crate::core::ids::SessionId;
+use crate::core::ids::{ActionId, ProjectId, SessionId};
 use crate::core::profile::ProfilePaths;
-use crate::core::types::TraceResult;
+use crate::core::types::{ActionDelta, KnoxAction, Project, QueryFilter, Session, TraceResult};
 use crate::storage::db::StorageStats;
 use crate::storage::relate_adapter::{OpenMode, RelateAdapter, RelateConfig};
 use crate::storage::store::{
@@ -116,6 +116,115 @@ impl KnoxStore for BrokeredRelateStore {
         self.writer()?.close_session(session_id.clone(), budget)
     }
 
+    fn get_action(&self, id: &ActionId) -> KnoxResult<Option<KnoxAction>> {
+        self.reader.get_action(id)
+    }
+
+    fn query_actions(&self, filter: &QueryFilter) -> KnoxResult<Vec<KnoxAction>> {
+        self.reader.query_actions(filter)
+    }
+
+    fn supersede(&self, old_id: &ActionId, new_id: &ActionId) -> KnoxResult<()> {
+        self.writer()?.supersede(old_id.clone(), new_id.clone())
+    }
+
+    fn update_action(&self, action: &KnoxAction) -> KnoxResult<()> {
+        let mut owned = action.clone();
+        if owned.actor.trim().is_empty()
+            && let Some(ref p) = self.principal
+        {
+            owned.actor = p.clone();
+        }
+        self.writer()?.update_action(owned)
+    }
+
+    fn list_projects(&self) -> KnoxResult<Vec<Project>> {
+        self.reader.list_projects()
+    }
+
+    fn upsert_project(&self, project: &Project) -> KnoxResult<()> {
+        self.writer()?.upsert_project(project.clone())
+    }
+
+    fn get_project_egress(&self, project_id: &str) -> KnoxResult<bool> {
+        self.reader.get_project_egress(project_id)
+    }
+
+    fn set_project_egress(&self, project_id: &str, allowed: bool) -> KnoxResult<()> {
+        self.writer()?
+            .set_project_egress(project_id.to_string(), allowed)
+    }
+
+    fn start_session(
+        &self,
+        session_id: &SessionId,
+        actor: &str,
+        project_id: Option<&ProjectId>,
+    ) -> KnoxResult<()> {
+        let resolved_actor = if actor.trim().is_empty() {
+            self.principal.as_deref().unwrap_or(actor)
+        } else {
+            actor
+        };
+        self.writer()?.start_session(
+            session_id.clone(),
+            resolved_actor.to_string(),
+            project_id.cloned(),
+        )
+    }
+
+    fn list_sessions(&self, limit: usize) -> KnoxResult<Vec<Session>> {
+        self.reader.list_sessions(limit)
+    }
+
+    fn link_actions(&self, from: &ActionId, to: &ActionId, edge_type: &str) -> KnoxResult<()> {
+        self.writer()?
+            .link_actions(from.clone(), to.clone(), edge_type.to_string())
+    }
+
+    fn integrity_check(&self) -> KnoxResult<bool> {
+        self.reader.integrity_check()
+    }
+
+    fn get_action_deltas(&self, action_id: &ActionId) -> KnoxResult<Vec<ActionDelta>> {
+        self.reader.get_action_deltas(action_id)
+    }
+
+    fn end_session(&self, session_id: &SessionId) -> KnoxResult<Session> {
+        self.writer()?.end_session(session_id.clone())
+    }
+
+    fn resolve_doubt(&self, doubt_id: &ActionId, note: &str) -> KnoxResult<bool> {
+        self.writer()?
+            .resolve_doubt(doubt_id.clone(), note.to_string())
+    }
+
+    fn check_idempotency(&self, key: &str) -> KnoxResult<Option<String>> {
+        self.reader.check_idempotency(key)
+    }
+
+    fn record_idempotency(
+        &self,
+        key: &str,
+        payload_hash: &str,
+        response_json: &str,
+    ) -> KnoxResult<()> {
+        self.writer()?.record_idempotency(
+            key.to_string(),
+            payload_hash.to_string(),
+            response_json.to_string(),
+        )
+    }
+
+    fn put_embedding(&self, action_id: &ActionId, vector: &[f32]) -> KnoxResult<()> {
+        self.writer()?
+            .put_embedding(action_id.clone(), vector.to_vec())
+    }
+
+    fn vector_search(&self, vector: &[f32], limit: usize) -> KnoxResult<Vec<(ActionId, f32)>> {
+        self.reader.vector_search(vector, limit)
+    }
+
     fn health(&self) -> KnoxResult<StorageStats> {
         self.reader.health()
     }
@@ -199,6 +308,7 @@ mod tests {
             pid: 999_999,
             addr: "127.0.0.1:1".to_string(),
             started_at: "2026-01-01T00:00:00Z".to_string(),
+            auth_token: None,
         };
         fs::write(
             &paths.broker_state_path,

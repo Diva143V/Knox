@@ -11,6 +11,37 @@ pub fn cmd_status(db: &KnoxDb) -> KnoxResult<StatusReport> {
     get_status_report(db)
 }
 
+/// Computes aggregate knowledge graph statistics through the backend-agnostic [`crate::storage::store::KnoxStore`] seam.
+pub fn cmd_status_store(store: &dyn crate::storage::store::KnoxStore) -> KnoxResult<StatusReport> {
+    let actions = store.query_actions(&crate::core::types::QueryFilter {
+        current_only: false,
+        limit: 100_000,
+        ..Default::default()
+    })?;
+    let sessions = store.list_sessions(100_000)?;
+    let projects = store.list_projects()?;
+
+    let mut actions_by_actor = std::collections::HashMap::new();
+    let mut actions_by_type = std::collections::HashMap::new();
+    let mut last_action_timestamp = None;
+    for action in &actions {
+        *actions_by_actor.entry(action.actor.clone()).or_insert(0) += 1;
+        *actions_by_type.entry(action.action_type.clone()).or_insert(0) += 1;
+        if last_action_timestamp.is_none_or(|prev| action.timestamp > prev) {
+            last_action_timestamp = Some(action.timestamp);
+        }
+    }
+
+    Ok(StatusReport {
+        total_actions: actions.len(),
+        total_sessions: sessions.len(),
+        projects_tracked: projects.len(),
+        last_action_timestamp,
+        actions_by_actor,
+        actions_by_type,
+    })
+}
+
 /// Formats a `StatusReport` into human-readable text for the CLI.
 pub fn format_status_report(report: &StatusReport) -> String {
     let mut lines = Vec::new();

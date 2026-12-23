@@ -333,7 +333,7 @@ export const QueryView: React.FC = () => {
         {consoleMode === "intelligence" ? (
           <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-6">
             {/* Hero AI Search Bar */}
-            <div className="max-w-3xl mx-auto space-y-3">
+            <div className="w-full space-y-3">
               <form
                 onSubmit={handleAskSubmit}
                 className="relative shadow-md rounded-xl border border-border bg-card/80 backdrop-blur-sm overflow-hidden focus-within:ring-2 focus-within:ring-primary/40 focus-within:border-primary transition-all"
@@ -410,13 +410,13 @@ export const QueryView: React.FC = () => {
 
             {/* Answer Display */}
             {askError && (
-              <div className="max-w-3xl mx-auto p-4 rounded-xl bg-danger/10 border border-danger/30 text-danger text-xs font-mono">
+              <div className="w-full p-4 rounded-xl bg-danger/10 border border-danger/30 text-danger text-xs font-mono">
                 {askError}
               </div>
             )}
 
             {isAsking && !currentAnswer && (
-              <div className="max-w-3xl mx-auto p-6 rounded-xl border border-border bg-card/60 space-y-3 animate-pulse">
+              <div className="w-full p-6 rounded-xl border border-border bg-card/60 space-y-3 animate-pulse">
                 <div className="h-4 bg-muted rounded w-1/3" />
                 <div className="h-3 bg-muted rounded w-full" />
                 <div className="h-3 bg-muted rounded w-5/6" />
@@ -425,7 +425,7 @@ export const QueryView: React.FC = () => {
             )}
 
             {currentAnswer && (
-              <div className="max-w-3xl mx-auto space-y-4 animate-in fade-in-50 duration-150">
+              <div className="w-full space-y-4 animate-in fade-in-50 duration-150">
                 {/* Result Card */}
                 <div className="p-5 rounded-xl border border-border bg-card/70 shadow-sm space-y-4">
                   <div className="flex items-center justify-between border-b border-border/60 pb-3 flex-wrap gap-2">

@@ -31,7 +31,7 @@ export const AboutTab: React.FC = () => {
 
         <p className="text-xs text-muted-foreground leading-relaxed">
           Knox acts as persistent, external long-term memory for AI coding agents (Antigravity, Cursor, Claude Code, Gemini CLI).
-          All architectural decisions, implementation actions, and human git commits are indexed into a local-first SQLite WAL knowledge graph with zero telemetry tracking.
+          All architectural decisions, implementation actions, and human git commits are indexed into a local-first RelateDB knowledge graph with zero telemetry tracking.
         </p>
 
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-border font-mono text-2xs">
@@ -41,7 +41,7 @@ export const AboutTab: React.FC = () => {
           </div>
           <div>
             <span className="text-muted-foreground block uppercase">Database</span>
-            <span className="text-foreground font-semibold">SQLite 3.48 (WAL)</span>
+            <span className="text-foreground font-semibold">RelateDB (Parquet/WAL)</span>
           </div>
           <div>
             <span className="text-muted-foreground block uppercase">Frontend</span>

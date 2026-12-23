@@ -490,6 +490,70 @@ pub fn run_calibration() -> CalibrationReport {
     }
 }
 
+/// Computes a `MetricsReport` from the backend-agnostic [`crate::storage::store::KnoxStore`] seam.
+pub fn cmd_metrics_store(
+    store: &dyn crate::storage::store::KnoxStore,
+    project: Option<&str>,
+    include_calibration: bool,
+) -> KnoxResult<MetricsReport> {
+    let actions = store.query_actions(&crate::core::types::QueryFilter {
+        project: project.map(str::to_string),
+        current_only: false,
+        limit: 10_000,
+        ..Default::default()
+    })?;
+    let total_actions = actions.len();
+    let mut seen: std::collections::HashSet<(String, String, String)> =
+        std::collections::HashSet::new();
+    let mut duplicate_actions = 0usize;
+    for a in &actions {
+        let key = (
+            a.actor.clone(),
+            a.action_type.clone(),
+            a.summary.to_ascii_lowercase(),
+        );
+        if !seen.insert(key) {
+            duplicate_actions += 1;
+        }
+    }
+    let duplicate_rate = if total_actions > 0 {
+        duplicate_actions as f64 / total_actions as f64
+    } else {
+        0.0
+    };
+    let sample_actions = vec![KnoxAction {
+        actor: "metrics-probe".to_string(),
+        action_type: "decide".to_string(),
+        summary: "Measure context token compression efficiency".to_string(),
+        files: vec!["src/commands/metrics.rs".to_string()],
+        ..Default::default()
+    }];
+    let efficiency = measure_registered_tool_efficiency(&sample_actions);
+    let calibration = include_calibration.then(run_calibration);
+    Ok(MetricsReport {
+        total_queries: 0,
+        hit_count: 0,
+        hit_rate: 0.0,
+        empty_count: 0,
+        empty_rate: 0.0,
+        empty_breakdown: EmptyBreakdown::default(),
+        total_actions,
+        duplicate_actions,
+        duplicate_rate,
+        successful_retrieval_tokens: 0,
+        tokens_per_successful_retrieval: 0.0,
+        latency_p50_ms: 0.0,
+        latency_p95_ms: 0.0,
+        tool_count: efficiency.tool_count,
+        tool_definition_tokens: efficiency.tool_definition_tokens,
+        compact_savings_percent: efficiency.compact_savings_percent(),
+        vector_count: 0,
+        vector_scan_memory_mb: 0.0,
+        semantic_latency_p95_ms: None,
+        calibration,
+    })
+}
+
 /// Computes the comprehensive `MetricsReport` from telemetry and storage records.
 pub fn cmd_metrics(
     db: &KnoxDb,

@@ -152,7 +152,8 @@ fn tool_ask() -> ToolDescription {
                 "question": { "type": "string" },
                 "project": { "type": "string" },
                 "file_path": { "type": "string" },
-                "strict_citations": { "type": "boolean" }
+                "strict_citations": { "type": "boolean" },
+                "require_remote": { "type": "boolean" }
             },
             "required": ["question", "project"]
         }),

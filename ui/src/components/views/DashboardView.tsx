@@ -274,7 +274,7 @@ export const DashboardView: React.FC = () => {
 
   return (
     <div className="h-full overflow-y-auto">
-      <div className="mx-auto max-w-6xl space-y-5 px-4 py-5 sm:px-6 sm:py-6">
+      <div className="w-full space-y-5 px-5 py-5 sm:px-6 sm:py-6">
         {/* Title row: scope, health pill, provenance, one primary action */}
         <PageHeader
           title={scopeName}

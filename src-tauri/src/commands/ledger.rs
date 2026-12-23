@@ -25,10 +25,7 @@ async fn resolve_profile_id(
         return ProfileId::from_repo(Path::new(r), None);
     }
     if let Some(app_state) = state {
-        let db = app_state.db.lock().await;
-        if let Some(db_path) = db.path() {
-            return ProfileId::from_db_path(db_path);
-        }
+        return app_state.profile_paths.id.clone();
     }
     ProfileId::sanitize("default")
 }

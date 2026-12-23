@@ -58,6 +58,117 @@ pub struct AskResultDto {
     pub confidence: f64,
 }
 
+/// Executes grounded ask against the backend-agnostic [`crate::storage::store::KnoxStore`] seam.
+pub fn execute_ask_store(
+    store: &dyn crate::storage::store::KnoxStore,
+    config: &KnoxConfig,
+    question: &str,
+    project_input: Option<&str>,
+    file_path: Option<&str>,
+    strict_citations: bool,
+) -> KnoxResult<AskResultDto> {
+    let start_time = std::time::Instant::now();
+    let trimmed_question = question.trim();
+    if trimmed_question.is_empty() {
+        return Err(KnoxError::InvalidInput(
+            "'question' parameter cannot be empty".to_string(),
+        ));
+    }
+
+    let project_id = project_input
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .or_else(|| {
+            store
+                .list_projects()
+                .ok()
+                .and_then(|list| list.into_iter().next().map(|p| p.id.as_str().to_string()))
+        });
+
+    let filter = crate::core::types::QueryFilter {
+        project: project_id.clone(),
+        file_path: file_path.map(str::to_string),
+        limit: 30,
+        ..Default::default()
+    };
+
+    let mut candidates = store.query_actions(&filter)?;
+    let sanitized_question = sanitize_prompt(trimmed_question);
+
+    let ask_req = AskRequest {
+        question: sanitized_question.clone(),
+        file_path: file_path.map(str::to_string),
+        project: project_id.clone(),
+        strict_citations,
+    };
+
+    let router = ModelRouter::for_project_store(config, store, project_id.as_deref());
+    router.check_egress()?;
+
+    if router.is_enabled()
+        && let Ok(q_vec) = router.embed(&sanitized_question)
+        && let Ok(similar) = store.vector_search(&q_vec, 10)
+    {
+        for (act_id, score) in similar {
+            if score < 0.4 || candidates.iter().any(|c| c.id == act_id) {
+                continue;
+            }
+            if let Ok(Some(act)) = store.get_action(&act_id)
+                && (project_id.is_none()
+                    || act.project_id.as_ref().map(|p| p.as_str()) == project_id.as_deref())
+            {
+                candidates.push(act);
+            }
+        }
+    }
+
+    let candidates_count = candidates.len();
+    let ranked = rank_actions_hybrid(
+        candidates,
+        file_path,
+        &[],
+        Some(&sanitized_question),
+        Some(&router),
+        None,
+    );
+
+    let mut resp = router.answer(&ask_req, &ranked)?;
+    let valid_ids: std::collections::HashSet<ActionId> =
+        ranked.iter().map(|a| a.id.clone()).collect();
+
+    if strict_citations {
+        resp.citations.retain(|c| valid_ids.contains(&c.action_id));
+        resp.answer = filter_hallucinated_citations(&resp.answer, &valid_ids);
+    }
+
+    let latency_ms = start_time.elapsed().as_millis() as u64;
+    let citations_dto: Vec<AskCitationDto> = resp
+        .citations
+        .into_iter()
+        .map(|c| AskCitationDto {
+            action_id: c.action_id.as_str().to_string(),
+            summary: c.summary,
+            file: c.file,
+        })
+        .collect();
+
+    let citations_count = citations_dto.len();
+    let grounded = resp.grounded && citations_count > 0;
+
+    Ok(AskResultDto {
+        question: trimmed_question.to_string(),
+        answer: resp.answer,
+        citations: citations_dto,
+        citations_count,
+        model: resp.model,
+        latency_ms,
+        candidates_evaluated: candidates_count,
+        grounded,
+        confidence: resp.confidence,
+    })
+}
+
 /// Executes grounded ask using explicit configuration (CLI / Tauri).
 pub fn execute_ask(
     db: &KnoxDb,

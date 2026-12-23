@@ -221,6 +221,213 @@ pub fn cmd_hook_uninstall(project_path: &Path) -> KnoxResult<()> {
     Ok(())
 }
 
+/// Extracts, parses, and records the latest git commit message through [`crate::storage::store::KnoxStore`].
+pub fn cmd_hook_record_commit_store(
+    project_path: &Path,
+    store: &dyn crate::storage::store::KnoxStore,
+    msg_file: Option<&Path>,
+    msg_text: Option<&str>,
+) -> KnoxResult<Option<crate::core::ids::ActionId>> {
+    let raw_message = if let Some(text) = msg_text {
+        text.to_string()
+    } else if let Some(file) = msg_file {
+        if file.exists() {
+            fs::read_to_string(file)?
+        } else {
+            return Ok(None);
+        }
+    } else {
+        let out = std::process::Command::new("git")
+            .args(["log", "-1", "--pretty=%B"])
+            .current_dir(project_path)
+            .output()
+            .ok();
+        match out {
+            Some(o) if o.status.success() => String::from_utf8_lossy(&o.stdout).to_string(),
+            _ => return Ok(None),
+        }
+    };
+
+    let non_comment_lines: Vec<&str> = raw_message
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.starts_with('#'))
+        .collect();
+    if non_comment_lines.is_empty() {
+        return Ok(None);
+    }
+    let subject = non_comment_lines[0].trim();
+    if subject.is_empty() {
+        return Ok(None);
+    }
+    let body = if non_comment_lines.len() > 1 {
+        let b = non_comment_lines[1..].join("\n").trim().to_string();
+        if b.is_empty() { None } else { Some(b) }
+    } else {
+        None
+    };
+
+    let commit_sha = std::process::Command::new("git")
+        .args(["rev-parse", "HEAD"])
+        .current_dir(project_path)
+        .output()
+        .ok()
+        .and_then(|o| {
+            o.status
+                .success()
+                .then(|| String::from_utf8_lossy(&o.stdout).trim().to_string())
+                .filter(|s| !s.is_empty())
+        });
+
+    let actor = std::process::Command::new("git")
+        .args(["log", "-1", "--pretty=%an"])
+        .current_dir(project_path)
+        .output()
+        .ok()
+        .and_then(|o| {
+            o.status
+                .success()
+                .then(|| String::from_utf8_lossy(&o.stdout).trim().to_string())
+                .filter(|s| !s.is_empty())
+        })
+        .unwrap_or_else(|| "human".to_string());
+
+    let mut files: Vec<String> = Vec::new();
+    if let Ok(o) = std::process::Command::new("git")
+        .args([
+            "diff-tree",
+            "--no-commit-id",
+            "--name-only",
+            "-r",
+            "--root",
+            "HEAD",
+        ])
+        .current_dir(project_path)
+        .output()
+        && o.status.success()
+    {
+        for line in String::from_utf8_lossy(&o.stdout).lines() {
+            let trimmed = line.trim();
+            if !trimmed.is_empty() {
+                files.push(trimmed.replace('\\', "/"));
+            }
+        }
+    }
+
+    if files.is_empty()
+        && let Ok(o) = std::process::Command::new("git")
+            .args(["diff", "--cached", "--name-only"])
+            .current_dir(project_path)
+            .output()
+        && o.status.success()
+    {
+        for line in String::from_utf8_lossy(&o.stdout).lines() {
+            let trimmed = line.trim();
+            if !trimmed.is_empty() {
+                files.push(trimmed.replace('\\', "/"));
+            }
+        }
+    }
+
+    let project_id = store
+        .list_projects()
+        .ok()
+        .and_then(|list| {
+            let target = project_path.to_string_lossy().to_lowercase();
+            list.into_iter()
+                .find(|p| p.path.to_lowercase() == target)
+                .map(|p| p.id)
+        })
+        .or_else(|| {
+            let name = project_path
+                .canonicalize()
+                .ok()
+                .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
+                .unwrap_or_else(|| "default".to_string());
+            let proj = crate::core::types::Project {
+                id: crate::core::ids::ProjectId::new(),
+                name,
+                path: project_path.to_string_lossy().to_string(),
+                remote: None,
+                created_at: chrono::Utc::now(),
+            };
+            store.upsert_project(&proj).ok().map(|_| proj.id)
+        });
+
+    let cutoff = chrono::Utc::now() - chrono::Duration::minutes(15);
+    if let Some(mut existing) = store
+        .query_actions(&crate::core::types::QueryFilter {
+            project: project_id.as_ref().map(|p| p.as_str().to_string()),
+            action_type: Some("human_write".to_string()),
+            since: Some(cutoff),
+            current_only: true,
+            limit: 10,
+            ..Default::default()
+        })
+        .ok()
+        .and_then(|rows| {
+            rows.into_iter()
+                .find(|a| a.tags.iter().any(|t| t == "staged"))
+        })
+    {
+        existing.summary = subject.to_string();
+        if body.is_some() {
+            existing.rationale = body;
+        }
+        existing.commit_sha = commit_sha;
+        for f in files {
+            if !existing.files.contains(&f) {
+                existing.files.push(f);
+            }
+        }
+        if !existing.tags.iter().any(|t| t == "commit") {
+            existing.tags.push("commit".to_string());
+        }
+        let existing_id = existing.id.clone();
+        store.update_action(&existing)?;
+        refresh_code_layer_best_effort(project_path);
+        return Ok(Some(existing_id));
+    }
+
+    let action_id = crate::core::ids::ActionId::new();
+    let action = crate::core::types::KnoxAction {
+        id: action_id.clone(),
+        actor: actor.clone(),
+        action_type: "human_write".to_string(),
+        summary: subject.to_string(),
+        rationale: body,
+        files,
+        tags: vec!["git".to_string(), "commit".to_string()],
+        confidence: Some(1.0),
+        timestamp: chrono::Utc::now(),
+        session_id: None,
+        project_id: project_id.clone(),
+        parent_action_id: None,
+        supersedes: None,
+        is_current: true,
+        relations: Vec::new(),
+        symbols: Vec::new(),
+        rejected_alternatives: Vec::new(),
+        context_summary: Some("Git commit captured by Knox hook".to_string()),
+        significance: Some("minor".to_string()),
+        is_resolved: Some(true),
+        resolution_note: None,
+        commit_sha,
+        delta_summary: None,
+        dedupe_key: None,
+        seen_count: 1,
+    };
+
+    let receipt = store.record_batch(crate::storage::store::WriteBatch {
+        project_id,
+        session_id: None,
+        actor,
+        actions: vec![action],
+    })?;
+    refresh_code_layer_best_effort(project_path);
+    Ok(receipt.committed_ids.into_iter().next())
+}
+
 /// Extracts, parses, and summarizes the latest git commit message into a scoped
 /// `KnoxAction` in the knowledge graph.
 ///

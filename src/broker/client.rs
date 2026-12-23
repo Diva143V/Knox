@@ -5,9 +5,12 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use crate::broker::{BrokerRequest, BrokerResponse, BrokerState, DEFAULT_SPAWN_TIMEOUT};
+use crate::broker::{
+    BrokerEnvelope, BrokerRequest, BrokerResponse, BrokerState, DEFAULT_SPAWN_TIMEOUT,
+};
 use crate::core::error::{KnoxError, KnoxResult};
-use crate::core::ids::SessionId;
+use crate::core::ids::{ActionId, ProjectId, SessionId};
+use crate::core::types::{KnoxAction, Project, Session};
 use crate::core::profile::ProfilePaths;
 use crate::storage::store::{CodeDelta, HandoffDigest, ImportReceipt, WriteBatch, WriteReceipt};
 
@@ -15,9 +18,10 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 const IO_TIMEOUT: Duration = Duration::from_secs(30);
 const SPAWN_POLL_INTERVAL: Duration = Duration::from_millis(50);
 
-/// Client for sending serialized [`BrokerRequest`] messages to a running broker daemon.
+/// Client for sending authenticated [`BrokerRequest`] messages to a running broker daemon.
 pub struct BrokerClient {
     addr: String,
+    auth_token: Option<String>,
 }
 
 impl BrokerClient {
@@ -30,7 +34,10 @@ impl BrokerClient {
             ))
         })?;
         let state: BrokerState = serde_json::from_str(&raw)?;
-        Ok(Self { addr: state.addr })
+        Ok(Self {
+            addr: state.addr,
+            auth_token: state.auth_token,
+        })
     }
 
     /// Connects to a running broker, removing stale state and spawning one on demand if needed.
@@ -79,12 +86,21 @@ impl BrokerClient {
         )))
     }
 
-    /// Creates a client targeting an explicit TCP socket address.
+    /// Creates a client targeting an explicit loopback TCP socket address.
     pub fn from_addr(addr: impl Into<String>) -> Self {
-        Self { addr: addr.into() }
+        Self {
+            addr: addr.into(),
+            auth_token: None,
+        }
     }
 
-    /// Sends a single request line and decodes the daemon's response line.
+    /// Attaches the daemon's bearer token for authenticated requests.
+    pub fn with_auth_token(mut self, token: impl Into<String>) -> Self {
+        self.auth_token = Some(token.into());
+        self
+    }
+
+    /// Sends a single authenticated request line and decodes the daemon's response line.
     pub fn send(&self, request: &BrokerRequest) -> KnoxResult<BrokerResponse> {
         const MAX_BROKER_FRAME_BYTES: u64 = 16 * 1024 * 1024;
         let sock: SocketAddr = self.addr.parse().map_err(|_| {
@@ -105,7 +121,11 @@ impl BrokerClient {
         if let Err(err) = stream.set_write_timeout(Some(IO_TIMEOUT)) {
             tracing::debug!(error = %err, "Failed to set broker stream write timeout");
         }
-        let payload = serde_json::to_string(request)?;
+        let envelope = BrokerEnvelope {
+            token: self.auth_token.clone(),
+            request: request.clone(),
+        };
+        let payload = serde_json::to_string(&envelope)?;
         writeln!(stream, "{payload}")?;
         stream.flush()?;
         let mut reader = BufReader::new(stream.take(MAX_BROKER_FRAME_BYTES + 1));
@@ -168,6 +188,109 @@ impl BrokerClient {
         }
     }
 
+    /// Marks `old_id` as superseded by `new_id` through the broker daemon.
+    pub fn supersede(&self, old_id: ActionId, new_id: ActionId) -> KnoxResult<()> {
+        match self.send(&BrokerRequest::Supersede { old_id, new_id })? {
+            BrokerResponse::Superseded => Ok(()),
+            BrokerResponse::Error { message } => Err(KnoxError::Database(message)),
+            other => Err(KnoxError::Database(format!(
+                "Unexpected broker reply: {other:?}"
+            ))),
+        }
+    }
+
+    fn expect_ok(&self, request: &BrokerRequest) -> KnoxResult<()> {
+        match self.send(request)? {
+            BrokerResponse::Ok => Ok(()),
+            BrokerResponse::Error { message } => Err(KnoxError::Database(message)),
+            other => Err(KnoxError::Database(format!(
+                "Unexpected broker reply: {other:?}"
+            ))),
+        }
+    }
+
+    /// Updates an existing action record through the broker daemon.
+    pub fn update_action(&self, action: KnoxAction) -> KnoxResult<()> {
+        self.expect_ok(&BrokerRequest::UpdateAction { action })
+    }
+
+    /// Inserts or updates a project record through the broker daemon.
+    pub fn upsert_project(&self, project: Project) -> KnoxResult<()> {
+        self.expect_ok(&BrokerRequest::UpsertProject { project })
+    }
+
+    /// Persists outbound cloud model egress permission for a project through the broker daemon.
+    pub fn set_project_egress(&self, project_id: String, allowed: bool) -> KnoxResult<()> {
+        self.expect_ok(&BrokerRequest::SetProjectEgress {
+            project_id,
+            allowed,
+        })
+    }
+
+    /// Starts or records a new session through the broker daemon.
+    pub fn start_session(
+        &self,
+        session_id: SessionId,
+        actor: String,
+        project_id: Option<ProjectId>,
+    ) -> KnoxResult<()> {
+        self.expect_ok(&BrokerRequest::StartSession {
+            session_id,
+            actor,
+            project_id,
+        })
+    }
+
+    /// Ends an active session through the broker daemon.
+    pub fn end_session(&self, session_id: SessionId) -> KnoxResult<Session> {
+        match self.send(&BrokerRequest::EndSession { session_id })? {
+            BrokerResponse::Session { session } => Ok(session),
+            BrokerResponse::Error { message } => Err(KnoxError::Database(message)),
+            other => Err(KnoxError::Database(format!(
+                "Unexpected broker reply: {other:?}"
+            ))),
+        }
+    }
+
+    /// Marks an open doubt action as resolved through the broker daemon.
+    pub fn resolve_doubt(&self, doubt_id: ActionId, note: String) -> KnoxResult<bool> {
+        match self.send(&BrokerRequest::ResolveDoubt { doubt_id, note })? {
+            BrokerResponse::Resolved { resolved } => Ok(resolved),
+            BrokerResponse::Error { message } => Err(KnoxError::Database(message)),
+            other => Err(KnoxError::Database(format!(
+                "Unexpected broker reply: {other:?}"
+            ))),
+        }
+    }
+
+    /// Creates a directed causal link between two actions through the broker daemon.
+    pub fn link_actions(&self, from: ActionId, to: ActionId, edge_type: String) -> KnoxResult<()> {
+        self.expect_ok(&BrokerRequest::LinkActions {
+            from,
+            to,
+            edge_type,
+        })
+    }
+
+    /// Persists an idempotency record through the broker daemon.
+    pub fn record_idempotency(
+        &self,
+        key: String,
+        payload_hash: String,
+        response_json: String,
+    ) -> KnoxResult<()> {
+        self.expect_ok(&BrokerRequest::RecordIdempotency {
+            key,
+            payload_hash,
+            response_json,
+        })
+    }
+
+    /// Persists a vector embedding for `action_id` through the broker daemon.
+    pub fn put_embedding(&self, action_id: ActionId, vector: Vec<f32>) -> KnoxResult<()> {
+        self.expect_ok(&BrokerRequest::PutEmbedding { action_id, vector })
+    }
+
     /// Requests a Parquet snapshot checkpoint and WAL compaction on the broker daemon.
     pub fn compact(&self) -> KnoxResult<u64> {
         match self.send(&BrokerRequest::Compact)? {
@@ -181,44 +304,19 @@ impl BrokerClient {
 }
 
 struct SpawnLockGuard {
-    path: PathBuf,
-}
-
-impl Drop for SpawnLockGuard {
-    fn drop(&mut self) {
-        if let Err(err) = fs::remove_file(&self.path)
-            && err.kind() != std::io::ErrorKind::NotFound
-        {
-            tracing::debug!(
-                path = %self.path.display(),
-                error = %err,
-                "Failed to remove broker spawn lock"
-            );
-        }
-    }
+    _file: fs::File,
 }
 
 fn try_acquire_spawn_lock(lock_path: &Path) -> Option<SpawnLockGuard> {
-    if let Ok(meta) = fs::metadata(lock_path)
-        && let Ok(modified) = meta.modified()
-        && modified.elapsed().unwrap_or_default() > DEFAULT_SPAWN_TIMEOUT * 2
-        && let Err(err) = fs::remove_file(lock_path)
-        && err.kind() != std::io::ErrorKind::NotFound
-    {
-        tracing::debug!(
-            path = %lock_path.display(),
-            error = %err,
-            "Failed to clear stale broker spawn lock"
-        );
-    }
-    match OpenOptions::new()
+    let file = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
         .write(true)
-        .create_new(true)
         .open(lock_path)
-    {
-        Ok(_) => Some(SpawnLockGuard {
-            path: lock_path.to_path_buf(),
-        }),
+        .ok()?;
+    match file.try_lock() {
+        Ok(()) => Some(SpawnLockGuard { _file: file }),
         Err(_) => None,
     }
 }

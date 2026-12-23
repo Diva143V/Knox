@@ -244,7 +244,7 @@ export const StatsView: React.FC = () => {
   const barWidth = Math.min(44, slotWidth * 0.56);
 
   return (
-    <div className="p-5 sm:p-6 space-y-5 max-w-7xl mx-auto overflow-y-auto h-full">
+    <div className="p-5 sm:p-6 space-y-5 w-full overflow-y-auto h-full">
       <PageHeader
         title="Metrics & Graph Health"
         description="Aggregate action metrics, actor volume, token ledger economics, and MCP observability spans."

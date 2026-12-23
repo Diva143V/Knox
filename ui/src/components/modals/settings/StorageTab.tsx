@@ -40,11 +40,24 @@ export const StorageTab: React.FC = () => {
       .finally(() => setIsLoadingStats(false));
   };
 
+  const [legacyModeAvailable, setLegacyModeAvailable] = useState(true);
+
   const scanForStrays = () => {
     setIsScanningStrays(true);
     KnoxAPI.scanStrayDatabases()
-      .then(setStrays)
-      .catch((e) => console.warn("Failed to scan stray databases:", e))
+      .then((rows) => {
+        setLegacyModeAvailable(true);
+        setStrays(rows);
+      })
+      .catch((e) => {
+        const msg = String(e);
+        if (msg.includes("Legacy SQLite mode not active")) {
+          setLegacyModeAvailable(false);
+          setStrays([]);
+        } else {
+          console.warn("Failed to scan stray databases:", e);
+        }
+      })
       .finally(() => setIsScanningStrays(false));
   };
 
@@ -170,14 +183,14 @@ export const StorageTab: React.FC = () => {
           </div>
 
           <div className="p-2.5 rounded-md bg-muted/60 border border-border font-mono text-xs text-foreground break-all select-all">
-            {config?.kg_path || "~/.knox/knox.db"}
+            {config?.kg_path || "~/.knox/profiles/default/store"}
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs font-mono">
             <div className="p-2 rounded-md bg-muted/30 border border-border">
               <span className="text-2xs text-muted-foreground uppercase block">Tracked Projects</span>
               <span className="font-semibold text-foreground mt-0.5 block">
-                {status?.projects_tracked || 1}
+                {status?.projects_tracked ?? 0}
               </span>
             </div>
             <div className="p-2 rounded-md bg-muted/30 border border-border">
@@ -187,22 +200,24 @@ export const StorageTab: React.FC = () => {
             <div className="p-2 rounded-md bg-muted/30 border border-border col-span-2 sm:col-span-1">
               <span className="text-2xs text-muted-foreground uppercase block">Schema Version</span>
               <span className="font-semibold text-foreground mt-0.5 block">
-                v{dbStats?.schema_version || 11}
+                {dbStats?.schema_version ? `v${dbStats.schema_version}` : "—"}
               </span>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 pt-1">
-            <Button
-              type="button"
-              variant="primary"
-              size="sm"
-              onClick={handleRelocateDb}
-              className="gap-1.5"
-            >
-              <FolderOpen className="size-3.5" />
-              <span>Relocate Database…</span>
-            </Button>
+            {legacyModeAvailable && (
+              <Button
+                type="button"
+                variant="primary"
+                size="sm"
+                onClick={handleRelocateDb}
+                className="gap-1.5"
+              >
+                <FolderOpen className="size-3.5" />
+                <span>Relocate Database…</span>
+              </Button>
+            )}
 
             <Button
               type="button"

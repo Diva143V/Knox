@@ -33,6 +33,184 @@ pub struct IngestExplanation {
     pub excluded: bool,
 }
 
+/// Persists parsed actions through [`crate::storage::store::KnoxStore`] in a single batch.
+pub fn persist_actions_to_store(
+    actions: Vec<KnoxAction>,
+    tool_detected: String,
+    project_scope: Option<&str>,
+    store: &dyn crate::storage::store::KnoxStore,
+) -> KnoxResult<IngestReport> {
+    if actions.is_empty() {
+        return Ok(IngestReport {
+            tool_detected,
+            ..Default::default()
+        });
+    }
+
+    let project_id = project_scope.and_then(|scope| {
+        let lower = scope.to_lowercase();
+        store.list_projects().ok().and_then(|list| {
+            list.into_iter()
+                .find(|p| p.id.as_str() == scope || p.path.to_lowercase() == lower)
+                .map(|p| p.id)
+        })
+    });
+
+    let mut files_touched = HashSet::new();
+    for a in &actions {
+        for f in &a.files {
+            files_touched.insert(f.clone());
+        }
+    }
+
+    let session_id = crate::core::ids::SessionId::new();
+    let _ = store.start_session(&session_id, &tool_detected, project_id.as_ref());
+
+    let total = actions.len();
+    let receipt = store.record_batch(crate::storage::store::WriteBatch {
+        project_id,
+        session_id: Some(session_id.clone()),
+        actor: tool_detected.clone(),
+        actions,
+    })?;
+
+    let mut prev_id = None;
+    for id in &receipt.committed_ids {
+        if let Some(ref prev) = prev_id {
+            let _ = store.link_actions(prev, id, "follows");
+        }
+        prev_id = Some(id.clone());
+    }
+    let _ = store.end_session(&session_id);
+
+    let actions_imported = receipt.committed_ids.len();
+    Ok(IngestReport {
+        actions_imported,
+        files_touched: files_touched.len(),
+        sessions_created: usize::from(actions_imported > 0),
+        duplicates_skipped: total.saturating_sub(actions_imported).saturating_sub(receipt.skipped_noise),
+        tool_detected,
+    })
+}
+
+/// Ingests a transcript file into [`crate::storage::store::KnoxStore`].
+pub fn cmd_ingest_store(
+    transcript_path: &Path,
+    store: &dyn crate::storage::store::KnoxStore,
+    explain: bool,
+) -> KnoxResult<IngestReport> {
+    let (tool_detected, actions) = ingest_file_with_tool(transcript_path)?;
+    let existing_projects = store.list_projects().unwrap_or_default();
+    let inferred = infer_project_path(transcript_path, &actions, &existing_projects);
+    let report = persist_actions_to_store(actions, tool_detected, inferred.as_deref(), store)?;
+    if explain {
+        eprintln!("{}", rules::rule_table_summary());
+    }
+    Ok(report)
+}
+
+/// Ingests raw transcript content into [`crate::storage::store::KnoxStore`].
+pub fn cmd_ingest_raw_store(
+    content: &str,
+    store: &dyn crate::storage::store::KnoxStore,
+    actor_override: Option<&str>,
+    explain: bool,
+) -> KnoxResult<IngestReport> {
+    let (mut tool_detected, mut actions) = ingest_bytes_with_tool(content.as_bytes())?;
+    if let Some(actor) = actor_override {
+        let trimmed = actor.trim();
+        if !trimmed.is_empty() && !trimmed.eq_ignore_ascii_case("auto") {
+            tool_detected = trimmed.to_string();
+            for a in &mut actions {
+                a.actor = trimmed.to_string();
+            }
+        }
+    }
+    let report = persist_actions_to_store(actions, tool_detected, None, store)?;
+    if explain {
+        eprintln!("{}", rules::rule_table_summary());
+    }
+    Ok(report)
+}
+
+/// Ingests git commit history into [`crate::storage::store::KnoxStore`].
+pub fn cmd_ingest_git_store(
+    project_path: &Path,
+    max_commits: usize,
+    store: &dyn crate::storage::store::KnoxStore,
+) -> KnoxResult<IngestReport> {
+    let actions = crate::ingest::git_log::run_git_log(project_path, max_commits)?;
+    let project_str = project_path.to_string_lossy().to_string();
+    persist_actions_to_store(actions, "git".to_string(), Some(&project_str), store)
+}
+
+/// Generates a dry-run transcript preview against [`crate::storage::store::KnoxStore`].
+pub fn cmd_preview_store(
+    path: Option<&Path>,
+    content: Option<&str>,
+    store: &dyn crate::storage::store::KnoxStore,
+) -> KnoxResult<IngestPreview> {
+    let (tool_detected, actions) = if let Some(p) = path {
+        ingest_file_with_tool(p)?
+    } else if let Some(c) = content {
+        ingest_bytes_with_tool(c.as_bytes())?
+    } else {
+        return Err(KnoxError::ParseError(
+            "Neither path nor content provided for preview".to_string(),
+        ));
+    };
+
+    let existing = store
+        .query_actions(&crate::core::types::QueryFilter {
+            current_only: false,
+            limit: 1000,
+            ..Default::default()
+        })
+        .unwrap_or_default();
+
+    let mut plans_count = 0;
+    let mut writes_count = 0;
+    let mut debugs_count = 0;
+    let mut decisions_count = 0;
+    let mut files_set = HashSet::new();
+    let mut duplicates_count = 0;
+
+    for a in &actions {
+        match a.action_type.as_str() {
+            "plan" => plans_count += 1,
+            "write" => writes_count += 1,
+            "debug" => debugs_count += 1,
+            "decide" => decisions_count += 1,
+            _ => {}
+        }
+        for f in &a.files {
+            files_set.insert(f.clone());
+        }
+        if existing
+            .iter()
+            .any(|e| e.actor == a.actor && e.action_type == a.action_type && e.summary == a.summary)
+        {
+            duplicates_count += 1;
+        }
+    }
+
+    let sample_actions = actions.iter().take(6).cloned().collect();
+    let mut files_touched: Vec<String> = files_set.into_iter().collect();
+    files_touched.sort();
+
+    Ok(IngestPreview {
+        tool_detected,
+        total_actions: actions.len(),
+        plans_count,
+        writes_count,
+        debugs_count,
+        decisions_count,
+        files_touched,
+        duplicates_count,
+        sample_actions,
+    })
+}
+
 pub fn cmd_ingest(transcript_path: &Path, db: &KnoxDb, explain: bool) -> KnoxResult<IngestReport> {
     let (tool_detected, actions) = ingest_file_with_tool(transcript_path)?;
     if actions.is_empty() {

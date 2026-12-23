@@ -307,7 +307,7 @@ export const WorkspaceView: React.FC = () => {
   const steps = buildWizardSteps({ workspacePath, knoxMdContent, hookInstalled });
 
   return (
-    <div className="p-5 sm:p-6 space-y-5 max-w-4xl mx-auto overflow-y-auto h-full">
+    <div className="p-5 sm:p-6 space-y-5 w-full overflow-y-auto h-full">
       <PageHeader
         title="Workspace"
         description="Initialize a repository with knox.md and optionally install the pre-commit hook that records human edits on commit."

@@ -295,7 +295,7 @@ export const IngestView: React.FC = () => {
   };
 
   return (
-    <div className="p-5 sm:p-6 space-y-5 max-w-4xl mx-auto overflow-y-auto h-full pb-16">
+    <div className="p-5 sm:p-6 space-y-5 w-full overflow-y-auto h-full pb-16">
       <PageHeader
         title="Universal Ingest Studio"
         description="Bootstrap the knowledge graph from AI coding agents, Git commits, or raw chat transcripts. Deterministic parsing — zero LLM tokens used."

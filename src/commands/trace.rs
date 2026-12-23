@@ -27,6 +27,60 @@ pub struct TraceParams {
     pub project: Option<String>,
 }
 
+/// Runs a bounded causal trace through the backend-agnostic [`crate::storage::store::KnoxStore`] seam.
+pub fn cmd_trace_store(
+    store: &dyn crate::storage::store::KnoxStore,
+    params: &TraceParams,
+) -> KnoxResult<TraceResult> {
+    let from = params
+        .from
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let to = params
+        .to
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let file_path = params
+        .file_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let anchor = match (from, to, file_path) {
+        (Some(f), Some(t), _) => crate::storage::store::TraceAnchor::Path {
+            from: crate::core::ids::ActionId::from(f),
+            to: crate::core::ids::ActionId::from(t),
+        },
+        (Some(f), None, _) => {
+            crate::storage::store::TraceAnchor::Action(crate::core::ids::ActionId::from(f))
+        }
+        (_, _, Some(fp)) => crate::storage::store::TraceAnchor::FilePath(fp.to_string()),
+        _ => {
+            return Err(KnoxError::InvalidInput(
+                "Trace requires 'from' action ID or 'file_path'".to_string(),
+            ));
+        }
+    };
+    let mut opts = crate::storage::store::TraceOpts {
+        project: params.project.clone(),
+        ..Default::default()
+    };
+    if let Some(d) = params.depth {
+        opts.depth = d;
+    }
+    if let Some(m) = params.max_nodes {
+        opts.max_nodes = m;
+    }
+    if let Some(b) = params.budget {
+        opts.budget = b;
+    }
+    if let Some(dir) = params.direction.as_ref().or(params.mode.as_ref()) {
+        opts.direction = dir.clone();
+    }
+    store.trace(anchor, opts)
+}
+
 pub use crate::core::types::TraceResult;
 
 /// Runs the causal trace for `knox_trace`.

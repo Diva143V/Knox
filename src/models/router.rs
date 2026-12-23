@@ -33,6 +33,23 @@ impl ModelRouter {
         Self::for_project(config, None, None)
     }
 
+    /// Creates a router from KnoxConfig, resolving project-level cloud egress via [`crate::storage::store::KnoxStore`].
+    pub fn for_project_store(
+        config: &KnoxConfig,
+        store: &dyn crate::storage::store::KnoxStore,
+        project_id: Option<&str>,
+    ) -> Self {
+        let mut resolved_config = config.clone();
+        if !resolved_config.allow_cloud_egress
+            && let Some(pid) = project_id
+            && let Ok(true) = store.get_project_egress(pid)
+        {
+            resolved_config.allow_cloud_egress = true;
+        }
+        let profile = ModelProfile::from_config(&resolved_config);
+        Self::from_profile(profile)
+    }
+
     /// Creates a router from KnoxConfig, resolving project-level cloud egress in SQLite if needed.
     pub fn for_project(
         config: &KnoxConfig,

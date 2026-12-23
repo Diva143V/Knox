@@ -135,6 +135,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         teams,
                     },
                 );
+            } else {
+                eprintln!(
+                    "knox-gateway warning: ignoring malformed KNOX_STATIC_TOKENS entry (expected token:subject:org[:scope[:teams]])"
+                );
             }
         }
     }
@@ -211,12 +215,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(jwt) = jwt_verifier {
         composite = composite.with_verifier(jwt);
     }
+    let has_jwks = jwks_verifier.is_some();
     if let Some(jwks) = jwks_verifier {
         composite = composite.with_verifier(jwks);
     }
-    if !has_static && std::env::var("KNOX_JWT_SECRET").is_err() {
+    if !has_static && !has_jwks && std::env::var("KNOX_JWT_SECRET").is_err() {
         eprintln!(
-            "knox-gateway info: no static or JWT auth configured; use persisted tokens in {admin_dir}"
+            "knox-gateway info: no static, OIDC/JWKS, or JWT auth configured; use persisted tokens in {admin_dir}"
         );
     }
     let auth: Arc<dyn TokenVerifier> = Arc::new(composite);
@@ -245,6 +250,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_kernel(kernel)
         .with_sync_store(sync_store)
         .with_admin_store(admin_store);
+    if let Ok(default_org) = std::env::var("KNOX_JWT_DEFAULT_ORG")
+        .or_else(|_| std::env::var("KNOX_OIDC_DEFAULT_ORG"))
+    {
+        let trimmed = default_org.trim();
+        if !trimmed.is_empty() {
+            gateway = gateway.with_kernel_org(trimmed.to_string());
+        }
+    }
 
     if let Ok(org_profiles) = std::env::var("KNOX_ORG_PROFILES") {
         for entry in org_profiles

@@ -3,7 +3,7 @@
 use tauri::State;
 
 use crate::AppState;
-use knox::commands::doctor::{DoctorReport, cmd_doctor};
+use knox::commands::doctor::{DoctorReport, cmd_doctor_store};
 
 /// Runs operational diagnostics and returns a `DoctorReport`.
 #[tauri::command]
@@ -11,10 +11,9 @@ pub async fn run_doctor(
     state: State<'_, AppState>,
     project: Option<String>,
 ) -> Result<DoctorReport, String> {
-    let db = state.db.clone();
+    let store = state.store.clone();
     tokio::task::spawn_blocking(move || {
-        let db = db.blocking_lock();
-        cmd_doctor(&db, project.as_deref()).map_err(|e| e.to_string())
+        cmd_doctor_store(store.as_ref(), project.as_deref()).map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?

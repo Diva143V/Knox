@@ -38,6 +38,40 @@ fn parse_since_timestamp(since: Option<&str>) -> Option<DateTime<Utc>> {
     })
 }
 
+/// Executes structured action queries through the backend-agnostic [`crate::storage::store::KnoxStore`] seam.
+pub fn cmd_query_actions_store(
+    store: &dyn crate::storage::store::KnoxStore,
+    params: &QueryActionsParams,
+) -> KnoxResult<QueryResult> {
+    let filter = QueryFilter {
+        file_path: params.file_path.clone(),
+        project: params.project.clone(),
+        actor: params.actor.clone(),
+        action_type: params.action_type.clone(),
+        since: parse_since_timestamp(params.since.as_deref()),
+        current_only: params.current_only.unwrap_or(true),
+        limit: params.limit.unwrap_or(100),
+        query: params.search.clone(),
+        ..Default::default()
+    };
+    let results = store.query_actions(&filter)?;
+    let mut out = QueryResult {
+        total_count: results.len(),
+        has_more: false,
+        reason: results.is_empty().then(|| "no_match".to_string()),
+        next: None,
+        results,
+    };
+    apply_in_memory_filters(
+        &mut out,
+        params.action_type.as_deref(),
+        params.search.as_deref(),
+        params.significance.as_deref(),
+        params.is_resolved,
+    );
+    Ok(out)
+}
+
 /// Full-text search with optional `is_current` post-filtering.
 pub fn search_via_fts(
     db: &KnoxDb,
@@ -178,7 +212,7 @@ pub fn cmd_query_actions(db: &KnoxDb, params: &QueryActionsParams) -> KnoxResult
 }
 
 /// Parses prefix query patterns such as project, actor, and tag.
-fn parse_prefix_filter(trimmed: &str) -> Option<QueryFilter> {
+pub fn parse_prefix_filter(trimmed: &str) -> Option<QueryFilter> {
     if let Some(rest) = trimmed.strip_prefix("project:") {
         Some(QueryFilter {
             project: Some(rest.trim().to_string()),
@@ -279,7 +313,7 @@ pub fn cmd_query(
 }
 
 /// Determines whether a search string resembles a file path.
-fn is_file_pattern(pattern: &str) -> bool {
+pub fn is_file_pattern(pattern: &str) -> bool {
     pattern.contains('/')
         || pattern.contains('\\')
         || pattern.ends_with(".rs")

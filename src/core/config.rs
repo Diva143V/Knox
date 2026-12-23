@@ -67,7 +67,19 @@ impl KnoxConfig {
             .map(expand_tilde)
             .unwrap_or_else(|_| default_config_file_path());
 
-        let mut config = Self::load_from_file(&config_path).unwrap_or_default();
+        let mut config = match Self::load_from_file(&config_path) {
+            Ok(c) => c,
+            Err(e) => {
+                if config_path.exists() {
+                    tracing::warn!(
+                        path = %config_path.display(),
+                        error = %e,
+                        "Failed to parse Knox config file; falling back to defaults"
+                    );
+                }
+                Self::default()
+            }
+        };
 
         if let Ok(path_str) = env::var("KNOX_PATH")
             .or_else(|_| env::var("KNOX_KG_PATH"))

@@ -424,10 +424,7 @@ export const McpView: React.FC = () => {
 
   return (
     <div
-      className={cn(
-        "p-5 sm:p-6 space-y-5 mx-auto overflow-y-auto h-full transition-all duration-300",
-        showTerminal ? "max-w-7xl" : "max-w-4xl"
-      )}
+      className="p-5 sm:p-6 space-y-5 w-full overflow-y-auto h-full transition-all duration-300"
     >
       <PageHeader
         title="Model Context Protocol (MCP) Server"

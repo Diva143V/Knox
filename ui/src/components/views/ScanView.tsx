@@ -143,7 +143,7 @@ export const ScanView: React.FC = () => {
   };
 
   return (
-    <div className="p-5 sm:p-6 space-y-5 max-w-4xl mx-auto overflow-y-auto h-full">
+    <div className="p-5 sm:p-6 space-y-5 w-full overflow-y-auto h-full">
       <PageHeader
         title="Human Edit Scan"
         description="Compare staged git changes against recent agent actions and record untracked manual edits as human actions."

@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use knox::commands::cmd_scan;
+use knox::commands::cmd_scan_store;
 use knox::core::types::ScanReport;
 use tauri::State;
 
@@ -17,10 +17,9 @@ pub async fn scan_staged(
     let path = project
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."));
-    let db = state.db.clone();
+    let store = state.store.clone();
     tokio::task::spawn_blocking(move || {
-        let db = db.blocking_lock();
-        cmd_scan(&path, &db).map_err(|e| e.to_string())
+        cmd_scan_store(&path, store.as_ref()).map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?

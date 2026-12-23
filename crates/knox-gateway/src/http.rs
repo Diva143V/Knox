@@ -194,11 +194,22 @@ pub(crate) fn write_http_response(
 ) -> std::io::Result<()> {
     let reason = match resp.status {
         200 => "OK",
+        201 => "Created",
+        202 => "Accepted",
+        204 => "No Content",
+        400 => "Bad Request",
         401 => "Unauthorized",
         403 => "Forbidden",
         404 => "Not Found",
+        405 => "Method Not Allowed",
         500 => "Internal Server Error",
+        503 => "Service Unavailable",
         _ => "Error",
+    };
+    let cors_headers = if resp.status == 204 {
+        "Access-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Authorization, Content-Type, Accept\r\n"
+    } else {
+        ""
     };
     let cache_header = if resp.content_type == "text/event-stream" {
         "Cache-Control: no-cache\r\n"
@@ -210,7 +221,7 @@ pub(crate) fn write_http_response(
         None => String::new(),
     };
     let head = format!(
-        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\n{}{auth_header}Content-Length: {}\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\n{}{cors_headers}{auth_header}Content-Length: {}\r\nConnection: close\r\n\r\n",
         resp.status,
         reason,
         resp.content_type,

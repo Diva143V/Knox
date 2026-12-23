@@ -21,6 +21,7 @@ import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { Input } from "@/components/ui/Input";
 import { CodeBlock } from "@/components/ui/CodeBlock";
+import { APP_VERSION } from "@/lib/navigation";
 import { cn } from "@/lib/cn";
 
 const AI_CONFIGS = [
@@ -264,7 +265,7 @@ export const OnboardingWizard: React.FC = () => {
                 className="text-sm font-semibold text-foreground flex items-center gap-2"
               >
                 Knox Setup & Onboarding Wizard
-                <Badge variant="secondary">v1.2.1</Badge>
+                <Badge variant="secondary">v{APP_VERSION}</Badge>
               </h2>
               <p className="text-xs text-muted-foreground">
                 Step {currentStep + 1} of {STEPS.length} —{" "}
@@ -333,7 +334,7 @@ export const OnboardingWizard: React.FC = () => {
                 </h3>
                 <p className="text-xs text-muted-foreground max-w-md mx-auto leading-relaxed">
                   Knox records coding decisions, human edits, and architectural
-                  lineage in SQLite on your machine. Agents query the graph
+                  lineage in RelateDB on your machine. Agents query the graph
                   instead of rediscovering context every session.
                 </p>
               </div>
@@ -348,7 +349,7 @@ export const OnboardingWizard: React.FC = () => {
                   {
                     icon: Shield,
                     title: "Private & local",
-                    body: "Rust core + SQLite with FTS5 — data stays on disk.",
+                    body: "Rust core + RelateDB Parquet/WAL — data stays on disk.",
                   },
                   {
                     icon: PlugZap,
@@ -518,7 +519,7 @@ export const OnboardingWizard: React.FC = () => {
                 <div className="flex justify-between text-muted-foreground">
                   <span>Format</span>
                   <span className="text-foreground">
-                    SQLite + FTS5 full-text index
+                    RelateDB + full-text graph index
                   </span>
                 </div>
               </div>

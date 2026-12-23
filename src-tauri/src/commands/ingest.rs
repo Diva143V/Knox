@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use knox::commands::{cmd_ingest, cmd_ingest_git, cmd_ingest_raw, cmd_preview};
+use knox::commands::{cmd_ingest_git_store, cmd_ingest_raw_store, cmd_ingest_store, cmd_preview_store};
 use knox::core::types::{DetectedTranscript, IngestPreview, IngestReport};
 use knox::ingest::detect_local_transcripts as detect_transcripts_core;
 use tauri::State;
@@ -21,10 +21,9 @@ pub async fn ingest_transcript(
         return Err(format!("File does not exist: {}", path_buf.display()));
     }
 
-    let db = state.db.clone();
+    let store = state.store.clone();
     tokio::task::spawn_blocking(move || {
-        let db = db.blocking_lock();
-        cmd_ingest(&path_buf, &db, false).map_err(|e| e.to_string())
+        cmd_ingest_store(&path_buf, store.as_ref(), false).map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -37,16 +36,16 @@ pub async fn ingest_raw_transcript(
     content: String,
     actor_override: Option<String>,
 ) -> Result<IngestReport, String> {
-    let db = state.db.clone();
+    let store = state.store.clone();
     tokio::task::spawn_blocking(move || {
-        let db = db.blocking_lock();
-        cmd_ingest_raw(&content, &db, actor_override.as_deref(), false).map_err(|e| e.to_string())
+        cmd_ingest_raw_store(&content, store.as_ref(), actor_override.as_deref(), false)
+            .map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
 }
 
-/// Generates a dry-run preview of a transcript file or raw text before committing to SQLite.
+/// Generates a dry-run preview of a transcript file or raw text before committing to the store.
 #[tauri::command]
 pub async fn preview_transcript(
     state: State<'_, AppState>,
@@ -54,10 +53,10 @@ pub async fn preview_transcript(
     content: Option<String>,
 ) -> Result<IngestPreview, String> {
     let path_buf = path.map(PathBuf::from);
-    let db = state.db.clone();
+    let store = state.store.clone();
     tokio::task::spawn_blocking(move || {
-        let db = db.blocking_lock();
-        cmd_preview(path_buf.as_deref(), content.as_deref(), &db).map_err(|e| e.to_string())
+        cmd_preview_store(path_buf.as_deref(), content.as_deref(), store.as_ref())
+            .map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -78,10 +77,10 @@ pub async fn ingest_git_history(
         ));
     }
 
-    let db = state.db.clone();
+    let store = state.store.clone();
     tokio::task::spawn_blocking(move || {
-        let db = db.blocking_lock();
-        cmd_ingest_git(&path_buf, max_commits.unwrap_or(50), &db).map_err(|e| e.to_string())
+        cmd_ingest_git_store(&path_buf, max_commits.unwrap_or(50), store.as_ref())
+            .map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?

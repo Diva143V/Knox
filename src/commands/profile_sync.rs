@@ -16,12 +16,14 @@ use crate::storage::store::{KnoxStore, WriteBatch};
 pub struct MigrationParityReport {
     pub sqlite_actions: usize,
     pub relate_actions: usize,
+    pub relate_total_after: usize,
     pub skipped_noise: usize,
     pub migrated_edges: usize,
     pub migrated_closed_sessions: usize,
     pub migrated_guardrails: usize,
     pub migrated_file_links: usize,
     pub migrated_symbol_links: usize,
+    pub parity_ok: bool,
     pub backup_created: bool,
     pub backup_path: Option<String>,
 }
@@ -65,15 +67,21 @@ pub fn migrate_sqlite_to_relate(
             snapshot.guardrails,
         )?;
 
+    let relate_total_after = relate.export_snapshot_actions()?.len();
+    let expected = sqlite_count.saturating_sub(receipt.skipped_noise);
+    let parity_ok = relate_total_after == expected;
+
     Ok(MigrationParityReport {
         sqlite_actions: sqlite_count,
         relate_actions: receipt.committed_ids.len(),
+        relate_total_after,
         skipped_noise: receipt.skipped_noise,
         migrated_edges,
         migrated_closed_sessions,
         migrated_guardrails,
         migrated_file_links,
         migrated_symbol_links,
+        parity_ok,
         backup_created,
         backup_path: Some(backup_path.display().to_string()),
     })

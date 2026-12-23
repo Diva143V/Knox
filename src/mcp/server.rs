@@ -20,7 +20,6 @@ use crate::mcp::protocol::{McpError, McpRequest, McpResponse};
 use crate::mcp::session_manager::SessionManager;
 use crate::mcp::tools::all_tools;
 use crate::storage::db::KnoxDb;
-use crate::storage::sqlite_adapter::SqliteAdapter;
 
 fn compute_schema_tax_per_call() -> usize {
     let serialized = serde_json::to_vec(&all_tools()).unwrap_or_default();
@@ -77,14 +76,18 @@ pub async fn run_mcp_server(db: KnoxDb) -> KnoxResult<()> {
     } else {
         config.session_timeout
     };
-    // T1.7: Log resolved DB path and schema version to stderr only to prevent corrupting stdio JSON-RPC
-    let db_path = db
-        .path()
-        .map(|p| p.display().to_string())
-        .unwrap_or_else(|| "in-memory".to_string());
-    let schema_v = db.schema_version().unwrap_or(0);
-    eprintln!("[knox-mcp] Connected database: {db_path} (schema v{schema_v})");
-    tracing::info!(db_path = %db_path, schema_version = %schema_v, "Knox MCP server started");
+    if crate::storage::runtime::is_legacy_sqlite_mode() {
+        let db_path = db
+            .path()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|| "in-memory".to_string());
+        let schema_v = db.schema_version().unwrap_or(0);
+        eprintln!("[knox-mcp] Connected database: {db_path} (schema v{schema_v})");
+        tracing::info!(db_path = %db_path, schema_version = %schema_v, "Knox MCP server started");
+    } else {
+        eprintln!("[knox-mcp] Connected store: RelateDB (BrokeredRelateStore)");
+        tracing::info!(store = "relate", "Knox MCP server started");
+    }
     let stdin = tokio::io::BufReader::new(tokio::io::stdin());
     let stdout = tokio::io::stdout();
     run_mcp_server_loop(db, stdin, stdout, DEFAULT_TIMEOUT_CHECK_INTERVAL, max_idle).await
@@ -105,11 +108,21 @@ where
     let shared_db = Arc::new(Mutex::new(db));
     let session_manager = Arc::new(SessionManager::new());
 
+    let legacy_path = std::env::var("KNOX_DB_PATH")
+        .ok()
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| crate::core::config::KnoxConfig::from_env().resolve_db_path());
     let (profile_id, ledger, span_writer): (String, Arc<dyn TokenLedger>, Option<SpanWriter>) = {
         let db_guard = shared_db.lock().unwrap_or_else(|p| p.into_inner());
-        match db_guard.path() {
-            Some(p) => {
-                let id = ProfileId::from_db_path(p);
+        let resolved_id = db_guard
+            .path()
+            .map(ProfileId::from_db_path)
+            .or_else(|| {
+                (!crate::storage::runtime::is_legacy_sqlite_mode())
+                    .then(|| ProfileId::from_db_path(&legacy_path))
+            });
+        match resolved_id {
+            Some(id) => {
                 let paths = ProfilePaths::resolve(id.clone());
                 if let Err(e) = paths.ensure_dirs() {
                     tracing::warn!(
@@ -135,27 +148,16 @@ where
     let egress_enabled = std::env::var("KNOX_ALLOW_CLOUD_EGRESS")
         .map(|v| matches!(v.as_str(), "1" | "true" | "TRUE"))
         .unwrap_or(false);
-    let use_relate_store = std::env::var("KNOX_STORE")
-        .map(|v| v.trim().eq_ignore_ascii_case("relate"))
-        .unwrap_or(false);
     let schema_tax = compute_schema_tax_per_call();
-    let kernel_store: Arc<dyn crate::storage::store::KnoxStore> = if use_relate_store {
-        let paths = ProfilePaths::resolve(ProfileId::sanitize(&profile_id));
-        match crate::broker::BrokeredRelateStore::open(paths) {
-            Ok(store) => {
-                eprintln!("[knox-mcp] KNOX_STORE=relate active (BrokeredRelateStore)");
-                Arc::new(store)
-            }
-            Err(err) => {
-                eprintln!(
-                    "[knox-mcp] warning: KNOX_STORE=relate failed ({err}); falling back to SQLite"
-                );
-                Arc::new(SqliteAdapter::from_shared(shared_db.clone()))
-            }
-        }
+    let pid = ProfileId::sanitize(&profile_id);
+    let kernel_store = crate::storage::runtime::open_default_store(&pid, Some(&legacy_path))?;
+    if crate::storage::runtime::is_legacy_sqlite_mode() {
+        eprintln!("[knox-mcp] warning: KNOX_STORE=sqlite active (legacy rollback mode)");
     } else {
-        Arc::new(SqliteAdapter::from_shared(shared_db.clone()))
-    };
+        eprintln!(
+            "[knox-mcp] RelateDB active (BrokeredRelateStore); set KNOX_STORE=sqlite for legacy rollback"
+        );
+    }
     let mut kernel = KnoxKernel::new(kernel_store, ledger, profile_id, egress_enabled)
         .with_schema_tax(schema_tax);
     if let Some(writer) = span_writer {
@@ -261,9 +263,7 @@ fn handle_line(
                 ));
             }
             let start = Instant::now();
-            let use_kernel_dispatch = std::env::var("KNOX_STORE")
-                .map(|v| v.trim().eq_ignore_ascii_case("relate"))
-                .unwrap_or(false);
+            let use_kernel_dispatch = !crate::storage::runtime::is_legacy_sqlite_mode();
             let resp = if use_kernel_dispatch && let Some(ref tool) = tool_name {
                 let args_val = tool_args.cloned().unwrap_or(serde_json::Value::Null);
                 let actor = crate::core::profile::AuthorIdentity::from_active_or_env().principal;

@@ -5,11 +5,11 @@ use crate::commands::guardrails::{CheckGuardrailsParams, cmd_check_guardrails};
 use crate::commands::handoff::{HandoffParams, cmd_handoff};
 use crate::commands::trace::{TraceParams, cmd_trace};
 use crate::core::error::{KnoxError, KnoxResult};
-use crate::core::ids::SessionId;
-use crate::core::types::TraceResult;
+use crate::core::ids::{ActionId, SessionId};
+use crate::core::types::{KnoxAction, QueryFilter, TraceResult};
 use crate::storage::db::{KnoxDb, StorageStats};
 use crate::storage::guards::{is_noise_action, validate_action_write};
-use crate::storage::nodes::insert_action;
+use crate::storage::nodes::insert_action_conn;
 use crate::storage::store::{
     CodeDelta, ContextResult, ContextScope, GuardrailCheck, GuardrailReport, HandoffDigest,
     ImportReceipt, KnoxStore, TraceAnchor, TraceOpts, WriteBatch, WriteReceipt,
@@ -64,7 +64,7 @@ impl KnoxStore for SqliteAdapter {
         let batch_project = batch.project_id;
         let batch_actor = batch.actor;
         let actions = batch.actions;
-        guard.with_tx(|_conn| {
+        guard.with_tx(|conn| {
             for action in &actions {
                 let mut action = action.clone();
                 if is_noise_action(&action) {
@@ -84,7 +84,7 @@ impl KnoxStore for SqliteAdapter {
                 if action.actor.trim().is_empty() {
                     action.actor = batch_actor.clone();
                 }
-                insert_action(&guard, &action)?;
+                insert_action_conn(conn, &action)?;
                 receipt.committed_ids.push(action.id);
             }
             Ok(())
@@ -104,7 +104,11 @@ impl KnoxStore for SqliteAdapter {
             ..ContextParams::default()
         };
         let out = cmd_context(&guard, input)?;
-        let actions = serde_json::from_value(out.results).unwrap_or_default();
+        let actions = serde_json::from_value(out.results).map_err(|e| {
+            crate::core::error::KnoxError::InvalidInput(format!(
+                "Failed to decode SQLite read_context actions: {e}"
+            ))
+        })?;
         Ok(ContextResult {
             actions,
             markdown: out.markdown.unwrap_or_default(),
@@ -214,6 +218,96 @@ impl KnoxStore for SqliteAdapter {
             budget_used: out.digest.budget_used,
             truncated: out.digest.truncated,
         })
+    }
+
+    fn get_action(&self, id: &ActionId) -> KnoxResult<Option<KnoxAction>> {
+        let guard = self.db.lock().unwrap_or_else(|p| p.into_inner());
+        crate::storage::nodes::get_action(&guard, id)
+    }
+
+    fn query_actions(&self, filter: &QueryFilter) -> KnoxResult<Vec<KnoxAction>> {
+        let guard = self.db.lock().unwrap_or_else(|p| p.into_inner());
+        Ok(crate::storage::queries::query_actions(&guard, filter)?.results)
+    }
+
+    fn list_projects(&self) -> KnoxResult<Vec<crate::core::types::Project>> {
+        let guard = self.db.lock().unwrap_or_else(|p| p.into_inner());
+        crate::storage::nodes::list_projects(&guard)
+    }
+
+    fn get_project_egress(&self, project_id: &str) -> KnoxResult<bool> {
+        let guard = self.db.lock().unwrap_or_else(|p| p.into_inner());
+        crate::storage::sessions::is_project_egress_allowed(&guard, project_id)
+    }
+
+    fn set_project_egress(&self, project_id: &str, allowed: bool) -> KnoxResult<()> {
+        if self.read_only_migration_mode {
+            return Err(crate::core::error::KnoxError::DatabaseBusy(
+                "SqliteAdapter is in read-only migration mode".to_string(),
+            ));
+        }
+        let guard = self.db.lock().unwrap_or_else(|p| p.into_inner());
+        crate::storage::sessions::set_project_egress(&guard, project_id, allowed)
+    }
+
+    fn list_sessions(&self, limit: usize) -> KnoxResult<Vec<crate::core::types::Session>> {
+        let guard = self.db.lock().unwrap_or_else(|p| p.into_inner());
+        crate::storage::sessions::list_recent_sessions(&guard, limit)
+    }
+
+    fn integrity_check(&self) -> KnoxResult<bool> {
+        let guard = self.db.lock().unwrap_or_else(|p| p.into_inner());
+        guard
+            .integrity_check()
+            .map(|res| res.eq_ignore_ascii_case("ok"))
+    }
+
+    fn get_action_deltas(
+        &self,
+        action_id: &ActionId,
+    ) -> KnoxResult<Vec<crate::core::types::ActionDelta>> {
+        let guard = self.db.lock().unwrap_or_else(|p| p.into_inner());
+        crate::storage::nodes::get_deltas_by_action(&guard, action_id)
+    }
+
+    fn end_session(&self, session_id: &SessionId) -> KnoxResult<crate::core::types::Session> {
+        if self.read_only_migration_mode {
+            return Err(KnoxError::InvalidInput(
+                "SqliteAdapter is in read-only migration mode".to_string(),
+            ));
+        }
+        let guard = self.db.lock().unwrap_or_else(|p| p.into_inner());
+        crate::storage::sessions::end_session(&guard, session_id)
+    }
+
+    fn resolve_doubt(&self, doubt_id: &ActionId, note: &str) -> KnoxResult<bool> {
+        if self.read_only_migration_mode {
+            return Err(KnoxError::InvalidInput(
+                "SqliteAdapter is in read-only migration mode".to_string(),
+            ));
+        }
+        let guard = self.db.lock().unwrap_or_else(|p| p.into_inner());
+        if crate::storage::nodes::get_action(&guard, doubt_id)?.is_none() {
+            return Ok(false);
+        }
+        crate::storage::nodes::resolve_doubt(&guard, doubt_id, note, None)?;
+        Ok(true)
+    }
+
+    fn put_embedding(&self, action_id: &ActionId, vector: &[f32]) -> KnoxResult<()> {
+        if self.read_only_migration_mode {
+            return Err(KnoxError::InvalidInput(
+                "SqliteAdapter is in read-only migration mode".to_string(),
+            ));
+        }
+        let guard = self.db.lock().unwrap_or_else(|p| p.into_inner());
+        crate::storage::embeddings::insert_embedding(&guard, action_id, vector, "default")?;
+        Ok(())
+    }
+
+    fn vector_search(&self, vector: &[f32], limit: usize) -> KnoxResult<Vec<(ActionId, f32)>> {
+        let guard = self.db.lock().unwrap_or_else(|p| p.into_inner());
+        crate::storage::embeddings::find_similar_actions(&guard, None, vector, limit, 0.0)
     }
 
     fn health(&self) -> KnoxResult<StorageStats> {

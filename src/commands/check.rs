@@ -54,6 +54,23 @@ pub struct CheckResult {
     pub reason: Option<String>,
 }
 
+/// Runs a pre-flight guardrail check through the backend-agnostic [`crate::storage::store::KnoxStore`] seam.
+pub fn cmd_check_store(
+    store: &dyn crate::storage::store::KnoxStore,
+    params: &CheckParams,
+) -> KnoxResult<crate::storage::store::GuardrailReport> {
+    store.check_guardrails(crate::storage::store::GuardrailCheck {
+        project: params.project.clone(),
+        files: params.files.clone(),
+        symbols: params.symbols.clone(),
+        intent: params
+            .intent
+            .clone()
+            .or_else(|| params.proposed_action.clone()),
+        strict: params.strict.unwrap_or(false),
+    })
+}
+
 /// Runs the pre-flight guardrail check for `knox_check`.
 pub fn cmd_check(db: &KnoxDb, params: CheckParams) -> KnoxResult<CheckResult> {
     let start_instant = std::time::Instant::now();

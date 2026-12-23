@@ -15,6 +15,144 @@ use crate::graph::loader::{SubgraphDirection, build_node_index, load_subgraph_bo
 use crate::ingest::summary::normalize_query_file_path;
 use crate::storage::db::KnoxDb;
 
+/// Explains an action ID or file path through the backend-agnostic [`crate::storage::store::KnoxStore`] seam.
+pub fn cmd_explain_store(
+    store: &dyn crate::storage::store::KnoxStore,
+    target: &str,
+    max_nodes: usize,
+) -> KnoxResult<crate::core::types::TraceResult> {
+    let trimmed = target.trim();
+    if trimmed.is_empty() {
+        return Err(KnoxError::InvalidInput(
+            "Explain target must not be empty".to_string(),
+        ));
+    }
+    let anchor = if store.get_action(&ActionId::from(trimmed))?.is_some() {
+        crate::storage::store::TraceAnchor::Action(ActionId::from(trimmed))
+    } else {
+        crate::storage::store::TraceAnchor::FilePath(trimmed.to_string())
+    };
+    store.trace(
+        anchor,
+        crate::storage::store::TraceOpts {
+            max_nodes: max_nodes.max(1),
+            ..Default::default()
+        },
+    )
+}
+
+/// Converts a backend-agnostic [`crate::core::types::TraceResult`] into the legacy [`ExplainResult`] DTO.
+pub fn explain_from_trace(target: &str, trace: &crate::core::types::TraceResult) -> ExplainResult {
+    let trimmed = target.trim();
+    if trace.reason.as_deref() == Some("not_found")
+        || (trace.chain.is_none() && trace.markdown.is_empty())
+    {
+        return ExplainResult {
+            id: trimmed.to_string(),
+            action_type: String::new(),
+            actor: String::new(),
+            summary: String::new(),
+            source: None,
+            degree: 0,
+            incoming_count: 0,
+            outgoing_count: 0,
+            connections: Vec::new(),
+            truncated: trace.truncated,
+            reason: trace.reason.clone().or_else(|| Some("not_found".to_string())),
+        };
+    }
+
+    let chain_items = trace
+        .chain
+        .as_ref()
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+
+    let first = chain_items.first();
+    let id = first
+        .and_then(|v| v.get("id"))
+        .and_then(|v| v.as_str())
+        .or_else(|| trace.target_id.as_ref().and_then(|v| v.as_str()))
+        .unwrap_or(trimmed)
+        .to_string();
+    let action_type = first
+        .and_then(|v| v.get("action_type"))
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_string();
+    let actor = first
+        .and_then(|v| v.get("actor"))
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_string();
+    let summary = first
+        .and_then(|v| v.get("summary"))
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_string();
+    let source = first
+        .and_then(|v| v.get("files"))
+        .and_then(|v| v.as_array())
+        .and_then(|arr| arr.first())
+        .and_then(|v| v.as_str())
+        .map(String::from);
+
+    let mut connections = Vec::new();
+    for item in chain_items.iter().skip(1) {
+        let target_id = item
+            .get("id")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string();
+        if target_id.is_empty() {
+            continue;
+        }
+        connections.push(ExplainConnection {
+            direction: item
+                .get("direction")
+                .and_then(|v| v.as_str())
+                .unwrap_or("out")
+                .to_string(),
+            target_id,
+            summary: item
+                .get("summary")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string(),
+            action_type: item
+                .get("action_type")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string(),
+            edge_type: item
+                .get("edge_type")
+                .and_then(|v| v.as_str())
+                .unwrap_or("relates_to")
+                .to_string(),
+            provenance: format_edge_provenance(item.get("provenance").and_then(|v| v.as_str())),
+        });
+    }
+
+    let outgoing_count = connections.iter().filter(|c| c.direction == "out").count();
+    let incoming_count = connections.iter().filter(|c| c.direction == "in").count();
+    let degree = outgoing_count + incoming_count;
+
+    ExplainResult {
+        id,
+        action_type,
+        actor,
+        summary,
+        source,
+        degree,
+        incoming_count,
+        outgoing_count,
+        connections,
+        truncated: trace.truncated,
+        reason: trace.reason.clone(),
+    }
+}
+
 /// Maximum connections returned in text mode before summarizing remaining.
 const DEFAULT_MAX_DISPLAY_CONNECTIONS: usize = 20;
 

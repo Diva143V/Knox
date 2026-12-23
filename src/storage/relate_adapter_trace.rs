@@ -137,9 +137,14 @@ pub(super) fn trace_action_lineage(
     opts: &TraceOpts,
 ) -> KnoxResult<TraceResult> {
     let max_depth = opts.depth.clamp(1, 16);
+    let edge_pattern = match opts.direction.to_ascii_lowercase().as_str() {
+        "in" | "incoming" | "ancestors" | "up" => format!("<-[*1..{max_depth}]-"),
+        "out" | "outgoing" | "descendants" | "impact" | "down" => format!("-[*1..{max_depth}]->"),
+        _ => format!("-[*1..{max_depth}]-"),
+    };
     let cypher = format!(
         "MATCH (start:Action {{id: $id}}) \
-         OPTIONAL MATCH (start)-[*1..{max_depth}]-(n:Action) \
+         OPTIONAL MATCH (start){edge_pattern}(n:Action) \
          RETURN DISTINCT start.id, start.action_type, start.summary, \
                          n.id, n.action_type, n.summary \
          LIMIT {}",
@@ -177,24 +182,51 @@ pub(super) fn trace_code_target(
     kind: &str,
     opts: &TraceOpts,
 ) -> KnoxResult<TraceResult> {
-    let cypher = if kind == "file" {
-        "MATCH (a:Action)-[r:DECIDED_ON]->(f:CodeFile {path: $key}) \
-         RETURN DISTINCT a.id, a.action_type, a.summary, r.provenance"
+    let limit = opts.max_nodes.max(1);
+    let max_depth = opts.depth.clamp(1, 16);
+    let match_head = if kind == "file" {
+        "MATCH (a:Action)-[r:DECIDED_ON]->(t:CodeFile {path: $key})"
     } else {
-        "MATCH (a:Action)-[r:AFFECTS_SYMBOL]->(s:CodeSymbol {key: $key}) \
-         RETURN DISTINCT a.id, a.action_type, a.summary, r.provenance"
+        "MATCH (a:Action)-[r:AFFECTS_SYMBOL]->(t:CodeSymbol {key: $key})"
+    };
+    let cypher = if max_depth > 1 {
+        format!(
+            "{match_head} \
+             OPTIONAL MATCH (a)-[*1..{}]-(rel:Action) \
+             RETURN DISTINCT a.id, a.action_type, a.summary, \
+                             rel.id, rel.action_type, rel.summary \
+             LIMIT {limit}",
+            max_depth - 1
+        )
+    } else {
+        format!(
+            "{match_head} \
+             RETURN DISTINCT a.id, a.action_type, a.summary, r.provenance \
+             LIMIT {limit}"
+        )
     };
     let res = conn
-        .query_with_params(cypher, params(&[("key", s_val(target_key))]))
+        .query_with_params(&cypher, params(&[("key", s_val(target_key))]))
         .map_err(map_relate_err)?;
+    let mut seen = HashSet::new();
     let mut rows: Vec<(String, String, String)> = Vec::new();
     for r in res.rows {
-        if let (Some(id), Some(at), Some(sum)) = (
-            r.first().and_then(val_as_str),
-            r.get(1).and_then(val_as_str),
-            r.get(2).and_then(val_as_str),
-        ) {
-            rows.push((id.to_string(), at.to_string(), sum.to_string()));
+        for base in [0usize, 3usize] {
+            if base == 3 && max_depth <= 1 {
+                break;
+            }
+            if let (Some(id), Some(at), Some(sum)) = (
+                r.get(base).and_then(val_as_str),
+                r.get(base + 1).and_then(val_as_str),
+                r.get(base + 2).and_then(val_as_str),
+            ) && seen.insert(id.to_string())
+            {
+                rows.push((id.to_string(), at.to_string(), sum.to_string()));
+            }
+        }
+        if rows.len() >= limit {
+            rows.truncate(limit);
+            break;
         }
     }
     build_trace_result(target_key.to_string(), opts, rows)

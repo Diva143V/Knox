@@ -48,6 +48,70 @@ fn resolve_project_arg(db: &KnoxDb, project: Option<&str>) -> KnoxResult<Option<
     }
 }
 
+/// Exports projects, sessions, and actions as JSONL from [`crate::storage::store::KnoxStore`].
+pub fn cmd_export_store<W: Write>(
+    store: &dyn crate::storage::store::KnoxStore,
+    project: Option<&str>,
+    writer: &mut W,
+) -> KnoxResult<TransferReport> {
+    let mut report = TransferReport::default();
+    let projects = store.list_projects().unwrap_or_default();
+    for proj in projects {
+        if project.is_some_and(|p| proj.id.as_str() != p && proj.name != p && proj.path != p) {
+            continue;
+        }
+        writeln!(
+            writer,
+            "{}",
+            serde_json::to_string(&json!({ "type": "project", "project": proj }))?
+        )?;
+        report.projects += 1;
+    }
+    let sessions = store.list_sessions(1000).unwrap_or_default();
+    for sess in sessions {
+        if project.is_some_and(|p| sess.project_id.as_ref().map(|id| id.as_str()) != Some(p)) {
+            continue;
+        }
+        writeln!(
+            writer,
+            "{}",
+            serde_json::to_string(&json!({ "type": "session", "session": sess }))?
+        )?;
+        report.sessions += 1;
+    }
+    let actions = store.query_actions(&crate::core::types::QueryFilter {
+        project: project.map(str::to_string),
+        current_only: false,
+        limit: 10_000,
+        ..Default::default()
+    })?;
+    for action in &actions {
+        writeln!(
+            writer,
+            "{}",
+            serde_json::to_string(&json!({ "type": "action", "action": action }))?
+        )?;
+        report.actions += 1;
+    }
+    writer.flush()?;
+    Ok(report)
+}
+
+/// Exports JSONL from [`crate::storage::store::KnoxStore`] directly to `path`.
+pub fn export_to_file_store(
+    store: &dyn crate::storage::store::KnoxStore,
+    project: Option<&str>,
+    path: &Path,
+) -> KnoxResult<TransferReport> {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)?;
+    }
+    let mut file = fs::File::create(path)?;
+    cmd_export_store(store, project, &mut file)
+}
+
 pub fn cmd_export<W: Write>(
     db: &KnoxDb,
     project: Option<&str>,

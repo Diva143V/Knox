@@ -224,11 +224,12 @@ impl AdminStore {
         mut staged: PersistedState,
         entry: AuditEntry,
     ) -> std::io::Result<()> {
-        // Persist staged state atomically first so failed writes never mutate live state or audit logs.
-        staged.audit.push(entry.clone());
-        self.save_locked(&staged)?;
         if let Some(path) = &self.audit_log_path {
+            self.save_locked(&staged)?;
             Self::append_audit_file(path, &entry)?;
+        } else {
+            staged.audit.push(entry);
+            self.save_locked(&staged)?;
         }
         *state = staged;
         Ok(())
@@ -456,6 +457,16 @@ impl AdminStore {
 
     /// Lists audit events for `org`.
     pub fn list_audit(&self, org: &str) -> Vec<AuditEntry> {
+        if let Some(path) = &self.audit_log_path {
+            let Ok(content) = fs::read_to_string(path) else {
+                return Vec::new();
+            };
+            return content
+                .lines()
+                .filter_map(|line| serde_json::from_str::<AuditEntry>(line.trim()).ok())
+                .filter(|a| a.org == org)
+                .collect();
+        }
         let state = self.state.lock().unwrap_or_else(|p| p.into_inner());
         state
             .audit

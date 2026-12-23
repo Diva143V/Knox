@@ -220,6 +220,89 @@ pub fn check_knox_md(project: Option<&str>) -> KnoxMdStatus {
     }
 }
 
+/// Runs operational diagnostics against the backend-agnostic [`crate::storage::store::KnoxStore`] seam.
+pub fn cmd_doctor_store(
+    store: &dyn crate::storage::store::KnoxStore,
+    project: Option<&str>,
+) -> KnoxResult<DoctorReport> {
+    let storage = store.health()?;
+    let integrity_ok = store.integrity_check()?;
+    let integrity_check = if integrity_ok {
+        "ok".to_string()
+    } else {
+        "integrity check reported issues".to_string()
+    };
+
+    let zombie_cutoff = chrono::Utc::now() - chrono::Duration::hours(24);
+    let zombie_sessions = store
+        .list_sessions(200)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|s| s.is_open && s.started_at < zombie_cutoff)
+        .count();
+
+    let actions = store
+        .query_actions(&crate::core::types::QueryFilter {
+            project: project.map(str::to_string),
+            limit: 1000,
+            ..Default::default()
+        })
+        .unwrap_or_default();
+
+    let mut actors: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    let mut connected = 0usize;
+    for a in &actions {
+        if !a.actor.trim().is_empty() {
+            actors.insert(a.actor.clone());
+        }
+        if !a.relations.is_empty() {
+            connected += 1;
+        }
+    }
+    let relation_coverage = if actions.is_empty() {
+        0.0
+    } else {
+        connected as f64 / actions.len() as f64
+    };
+    let bound_models = if actors.is_empty() {
+        vec![
+            "claude".to_string(),
+            "cursor".to_string(),
+            "gemini".to_string(),
+        ]
+    } else {
+        actors.into_iter().collect()
+    };
+
+    let observability = project
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .and_then(|p| {
+            let profile_id = ProfileId::from_repo(Path::new(p), None);
+            let paths = ProfilePaths::resolve(profile_id.clone());
+            summarize_spans_at(&profile_id, &paths.telemetry_dir.join("spans.jsonl"))
+        });
+
+    Ok(DoctorReport {
+        empty_rate: 0.0,
+        empty_breakdown: EmptyBreakdown::default(),
+        zombie_sessions,
+        top_rejected_edge_types: Vec::new(),
+        promotion_candidates: Vec::new(),
+        db_size_bytes: storage.db_size_bytes,
+        wal_size_bytes: storage.wal_size_bytes,
+        page_count: storage.page_count,
+        page_size: storage.page_size,
+        integrity_check,
+        schema_version: storage.schema_version,
+        relation_coverage,
+        bound_models,
+        knox_md_status: Some(check_knox_md(project)),
+        graphify_status: Some(crate::commands::import::detect_local_graphify()),
+        observability,
+    })
+}
+
 /// Runs operational diagnostics and computes a `DoctorReport`.
 pub fn cmd_doctor(db: &KnoxDb, project: Option<&str>) -> KnoxResult<DoctorReport> {
     // Retention sweeps: best-effort pruning across append-only tables
@@ -330,7 +413,7 @@ pub fn format_doctor_report(report: &DoctorReport) -> String {
     let mut out = String::with_capacity(1024);
     out.push_str("=== Knox Health & Diagnostics Report ===\n\n");
     out.push_str(&format!(
-        "SQLite Integrity Check : {}\n",
+        "Store Integrity Check  : {}\n",
         report.integrity_check
     ));
     out.push_str(&format!(
@@ -462,7 +545,7 @@ mod tests {
 
         let text = format_doctor_report(&report);
         assert!(text.contains("=== Knox Health & Diagnostics Report ==="));
-        assert!(text.contains("SQLite Integrity Check : ok"));
+        assert!(text.contains("Store Integrity Check  : ok"));
     }
 
     #[test]

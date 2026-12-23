@@ -18,6 +18,7 @@ pub mod registry;
 pub mod relate_adapter;
 mod relate_adapter_trace;
 mod relate_cypher;
+pub mod runtime;
 pub mod schema_cypher;
 pub mod sessions;
 pub mod snapshot;
@@ -53,6 +54,7 @@ pub use registry::{
     RegistryEntry, find_registered_project, list_registered_projects, register_project,
     registry_path,
 };
+pub use runtime::{is_legacy_sqlite_mode, open_default_store};
 pub use sessions::{
     end_session, find_open_session, get_session, is_project_egress_allowed, list_recent_sessions,
     prune_sessions, resolve_or_create_project_with_remote, resolve_project_identifier,

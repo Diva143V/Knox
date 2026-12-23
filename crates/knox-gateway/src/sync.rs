@@ -262,8 +262,23 @@ impl SyncStore for JsonlSyncAdapter {
         let path = self.org_file(org);
         let all = Self::read_all(&path)?;
         let next_cursor = all.len();
+        let mut hidden_ids: HashSet<String> = HashSet::new();
+        for item in &all {
+            if item.kind == SyncRecordKind::Tombstone {
+                hidden_ids.insert(item.id.clone());
+            }
+            if let Some(ref sup) = item.supersedes {
+                hidden_ids.insert(sup.clone());
+            }
+        }
         let items = if cursor < all.len() {
-            all[cursor..].to_vec()
+            all[cursor..]
+                .iter()
+                .filter(|item| {
+                    item.kind != SyncRecordKind::Tombstone && !hidden_ids.contains(&item.id)
+                })
+                .cloned()
+                .collect()
         } else {
             Vec::new()
         };

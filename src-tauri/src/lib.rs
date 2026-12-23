@@ -4,7 +4,12 @@ pub mod commands;
 pub mod util;
 
 use knox::core::config::KnoxConfig;
+use knox::core::profile::{ProfileId, ProfilePaths};
 use knox::storage::db::KnoxDb;
+use knox::storage::runtime::open_default_store;
+#[cfg(test)]
+use knox::storage::sqlite_adapter::SqliteAdapter;
+use knox::storage::store::KnoxStore;
 use std::sync::Arc;
 use tauri::{
     Emitter, Manager, WindowEvent,
@@ -15,8 +20,24 @@ use tokio::sync::Mutex;
 
 /// Shared state available to all Tauri command invocations.
 pub struct AppState {
-    pub db: Arc<Mutex<KnoxDb>>,
+    pub store: Arc<dyn KnoxStore>,
+    pub profile_paths: ProfilePaths,
+    pub legacy_db: Option<Arc<Mutex<KnoxDb>>>,
     pub config: Arc<Mutex<KnoxConfig>>,
+}
+
+impl AppState {
+    #[cfg(test)]
+    pub fn from_memory(db: KnoxDb, config: KnoxConfig) -> Self {
+        let shared = Arc::new(std::sync::Mutex::new(db));
+        let store: Arc<dyn KnoxStore> = Arc::new(SqliteAdapter::from_shared(shared));
+        Self {
+            store,
+            profile_paths: ProfilePaths::resolve(ProfileId::sanitize("test")),
+            legacy_db: Some(Arc::new(Mutex::new(KnoxDb::open_memory().unwrap()))),
+            config: Arc::new(Mutex::new(config)),
+        }
+    }
 }
 
 /// Logs a fatal startup or runtime error to stderr and the system temporary directory.
@@ -88,10 +109,13 @@ fn setup_tray(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
             "quit" => {
-                if let Some(state) = app.try_state::<AppState>()
-                    && let Ok(db) = state.db.try_lock()
-                {
-                    let _ = db.checkpoint_truncate();
+                if let Some(state) = app.try_state::<AppState>() {
+                    let _ = state.store.compact();
+                    if let Some(legacy) = &state.legacy_db
+                        && let Ok(db) = legacy.try_lock()
+                    {
+                        let _ = db.checkpoint_truncate();
+                    }
                 }
                 app.exit(0);
             }
@@ -118,7 +142,6 @@ fn setup_tray(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         let _ = window.set_focus();
     }
 
-    // Spawn background real-time database watcher to synchronize GUI with agent writes
     let handle = app.handle().clone();
     tauri::async_runtime::spawn(async move {
         let mut last_mtime: Option<std::time::SystemTime> = None;
@@ -128,14 +151,23 @@ fn setup_tray(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         loop {
             tokio::time::sleep(tokio::time::Duration::from_millis(1500)).await;
 
-            let target_path = if let Some(state) = handle.try_state::<AppState>() {
+            let (target_path, has_legacy) = if let Some(state) = handle.try_state::<AppState>() {
                 let conf = state.config.lock().await;
-                conf.kg_path.clone()
+                let path = if state.legacy_db.is_some() {
+                    conf.kg_path.clone()
+                } else {
+                    state.profile_paths.store_dir.clone()
+                };
+                (path, state.legacy_db.is_some())
             } else {
                 break;
             };
 
-            let wal_path = std::path::PathBuf::from(format!("{}-wal", target_path.display()));
+            let wal_path = if has_legacy {
+                std::path::PathBuf::from(format!("{}-wal", target_path.display()))
+            } else {
+                target_path.join("knox.wal")
+            };
 
             let cur_mtime = std::fs::metadata(&target_path)
                 .and_then(|m| m.modified())
@@ -172,7 +204,22 @@ fn handle_window_event(window: &tauri::Window, event: &WindowEvent) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let config = KnoxConfig::from_env();
-    let db = init_db(&config.kg_path);
+    let legacy_db = if knox::storage::runtime::is_legacy_sqlite_mode() {
+        Some(Arc::new(Mutex::new(init_db(&config.kg_path))))
+    } else {
+        None
+    };
+    let profile_id = ProfileId::from_db_path(&config.kg_path);
+    let profile_paths = ProfilePaths::resolve(profile_id.clone());
+    let store: Arc<dyn KnoxStore> =
+        match open_default_store(&profile_id, Some(&config.kg_path)) {
+            Ok(s) => s,
+            Err(e) => {
+                let msg = format!("Failed to initialize Knox store: {e}");
+                write_fatal_error(&msg);
+                std::process::exit(1);
+            }
+        };
 
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
@@ -186,7 +233,9 @@ pub fn run() {
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_shell::init())
         .manage(AppState {
-            db: Arc::new(Mutex::new(db)),
+            store,
+            profile_paths,
+            legacy_db,
             config: Arc::new(Mutex::new(config)),
         })
         .invoke_handler(tauri::generate_handler![
@@ -263,9 +312,13 @@ pub fn run() {
     app.run(|app_handle, event| {
         if let (tauri::RunEvent::ExitRequested { .. }, Some(state)) =
             (event, app_handle.try_state::<AppState>())
-            && let Ok(db) = state.db.try_lock()
         {
-            let _ = db.checkpoint_truncate();
+            let _ = state.store.compact();
+            if let Some(legacy) = &state.legacy_db
+                && let Ok(db) = legacy.try_lock()
+            {
+                let _ = db.checkpoint_truncate();
+            }
         }
     });
 }
@@ -278,10 +331,7 @@ mod tests {
     fn test_app_state_initialization() {
         let config = KnoxConfig::default();
         let db = KnoxDb::open_memory().unwrap();
-        let state = AppState {
-            db: Arc::new(Mutex::new(db)),
-            config: Arc::new(Mutex::new(config)),
-        };
+        let state = AppState::from_memory(db, config);
         assert!(state.config.try_lock().unwrap().session_timeout.as_secs() > 0);
     }
 

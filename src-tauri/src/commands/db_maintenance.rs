@@ -14,41 +14,37 @@ use super::dto::{ConfigDto, StrayDatabaseDto};
 /// Fetches storage and health telemetry (size, WAL size, counts, schema version).
 #[tauri::command]
 pub async fn get_db_stats(state: State<'_, AppState>) -> Result<StorageStats, String> {
-    let cfg_arc = state.config.clone();
-    let db_arc = state.db.clone();
-    tokio::task::spawn_blocking(move || {
-        let kg_path = {
-            let cfg = cfg_arc.blocking_lock();
-            cfg.kg_path.clone()
-        };
-        let db = db_arc.blocking_lock();
-        db.get_storage_stats(Some(&kg_path))
-            .map_err(|e| e.to_string())
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    let store = state.store.clone();
+    tokio::task::spawn_blocking(move || store.health().map_err(|e| e.to_string()))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
-/// Executes a SQLite PRAGMA integrity_check against the active database.
+/// Executes a structural integrity check against the active store.
 #[tauri::command]
 pub async fn run_db_integrity(state: State<'_, AppState>) -> Result<String, String> {
-    let db_arc = state.db.clone();
+    let store = state.store.clone();
     tokio::task::spawn_blocking(move || {
-        let db = db_arc.blocking_lock();
-        db.integrity_check().map_err(|e| e.to_string())
+        let ok = store.integrity_check().map_err(|e| e.to_string())?;
+        Ok(if ok {
+            "ok".to_string()
+        } else {
+            "integrity check reported issues".to_string()
+        })
     })
     .await
     .map_err(|e| e.to_string())?
 }
 
-/// Reclaims unused disk space and defragments SQLite pages via VACUUM.
+/// Compacts the active store (RelateDB WAL checkpoint or SQLite vacuum).
 #[tauri::command]
 pub async fn run_db_vacuum(state: State<'_, AppState>) -> Result<String, String> {
-    let db_arc = state.db.clone();
+    let store = state.store.clone();
     tokio::task::spawn_blocking(move || {
-        let db = db_arc.blocking_lock();
-        db.vacuum().map_err(|e| e.to_string())?;
-        Ok("Database vacuum completed successfully.".to_string())
+        let reclaimed = store.compact().map_err(|e| e.to_string())?;
+        Ok(format!(
+            "Store compaction completed ({reclaimed} bytes reclaimed)."
+        ))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -59,7 +55,9 @@ pub async fn run_db_vacuum(state: State<'_, AppState>) -> Result<String, String>
 pub async fn scan_stray_databases(
     state: State<'_, AppState>,
 ) -> Result<Vec<StrayDatabaseDto>, String> {
-    let db_arc = state.db.clone();
+    let Some(db_arc) = state.legacy_db.clone() else {
+        return Err("Legacy SQLite mode not active (use knox migrate relate)".to_string());
+    };
     let cfg_arc = state.config.clone();
     tokio::task::spawn_blocking(move || {
         let kg_path = {
@@ -81,7 +79,9 @@ pub async fn consolidate_stray_database(
     state: State<'_, AppState>,
     path: String,
 ) -> Result<knox::commands::migrate::ConsolidationReport, String> {
-    let db_arc = state.db.clone();
+    let Some(db_arc) = state.legacy_db.clone() else {
+        return Err("Legacy SQLite mode not active (use knox migrate relate)".to_string());
+    };
     tokio::task::spawn_blocking(move || {
         let db = db_arc.blocking_lock();
         let src_path = std::path::PathBuf::from(path);
@@ -97,7 +97,9 @@ pub async fn relocate_database(
     state: State<'_, AppState>,
     new_dir: String,
 ) -> Result<ConfigDto, String> {
-    let db_arc = state.db.clone();
+    let Some(db_arc) = state.legacy_db.clone() else {
+        return Err("Legacy SQLite mode not active (use knox migrate relate)".to_string());
+    };
     let cfg_arc = state.config.clone();
     tokio::task::spawn_blocking(move || {
         let mut cfg = cfg_arc.blocking_lock();
@@ -109,12 +111,14 @@ pub async fn relocate_database(
     .map_err(|e| e.to_string())?
 }
 
-/// Reveals the SQLite database folder in the OS file explorer.
+/// Reveals the active store folder (RelateDB profile store or legacy SQLite DB path) in the OS file explorer.
 #[tauri::command]
 pub async fn reveal_db_folder(state: State<'_, AppState>) -> Result<(), String> {
-    let path = {
+    let path = if state.legacy_db.is_some() {
         let cfg = state.config.lock().await;
         cfg.kg_path.clone()
+    } else {
+        state.profile_paths.store_dir.clone()
     };
     tokio::task::spawn_blocking(move || crate::util::reveal::reveal_path_in_explorer(&path))
         .await
@@ -133,22 +137,13 @@ mod tests {
     async fn test_db_maintenance_flow() {
         let config = KnoxConfig::default();
         let db = KnoxDb::open_memory().unwrap();
-        let state = AppState {
-            db: Arc::new(Mutex::new(db)),
-            config: Arc::new(Mutex::new(config)),
-        };
+        let state = AppState::from_memory(db, config);
 
-        let integrity = {
-            let db = state.db.lock().await;
-            db.integrity_check().unwrap()
-        };
-        assert_eq!(integrity.to_lowercase(), "ok");
+        let integrity = state.store.integrity_check().unwrap();
+        assert!(integrity);
 
-        {
-            let db = state.db.lock().await;
-            db.vacuum().unwrap();
-            let stats = db.get_storage_stats(None).unwrap();
-            assert!(stats.schema_version >= 3);
-        }
+        let _ = state.store.compact().unwrap();
+        let stats = state.store.health().unwrap();
+        assert!(stats.schema_version >= 3);
     }
 }

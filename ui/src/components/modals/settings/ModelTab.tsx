@@ -235,7 +235,7 @@ export const ModelTab: React.FC = () => {
               {
                 id: "off",
                 name: "Off (Default)",
-                desc: "Zero inference. Fast SQLite FTS and heuristics.",
+                desc: "Zero inference. Fast graph search and heuristics.",
               },
               {
                 id: "mock",
