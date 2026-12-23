@@ -1015,16 +1015,58 @@ impl KnoxGateway {
                 let symbols = str_vec(args, "symbols");
                 let intent = opt_str(args, "intent");
                 let strict = args.get("strict").and_then(Value::as_bool).unwrap_or(false);
-                kernel
+                let mut val = kernel
                     .check(GuardrailCheck {
-                        project,
-                        files,
-                        symbols,
-                        intent,
+                        project: project.clone(),
+                        files: files.clone(),
+                        symbols: symbols.clone(),
+                        intent: intent.clone(),
                         strict,
                     })
                     .and_then(|r| serde_json::to_value(r).map_err(Into::into))
-                    .map_err(|e| e.to_string())
+                    .map_err(|e| e.to_string())?;
+                if self.config.egress_enabled
+                    && let Ok(pulled) = self.sync_store.pull_decisions_filtered(
+                        &principal.org,
+                        0,
+                        project.as_deref(),
+                    )
+                {
+                    let terms: Vec<String> = files
+                        .iter()
+                        .chain(symbols.iter())
+                        .chain(intent.iter())
+                        .map(|s| s.trim().to_ascii_lowercase())
+                        .filter(|s| !s.is_empty())
+                        .collect();
+                    let teammate_decisions: Vec<&SyncDecision> = pulled
+                        .items
+                        .iter()
+                        .filter(|item| {
+                            item.kind == SyncRecordKind::Decision && item.actor != principal.subject
+                        })
+                        .filter(|item| {
+                            if terms.is_empty() {
+                                return true;
+                            }
+                            let hay = format!(
+                                "{} {} {}",
+                                item.summary,
+                                item.refs.join(" "),
+                                item.payload
+                            )
+                            .to_ascii_lowercase();
+                            terms.iter().any(|t| hay.contains(t))
+                        })
+                        .collect();
+                    if let Some(obj) = val.as_object_mut() {
+                        obj.insert(
+                            "remote_teammate_decisions".to_string(),
+                            serde_json::to_value(teammate_decisions).unwrap_or_else(|_| json!([])),
+                        );
+                    }
+                }
+                Ok(val)
             }
             "knox_record" | "knox_update" => {
                 if !principal.scopes.contains(&Scope::Write) {

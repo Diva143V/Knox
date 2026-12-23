@@ -13,6 +13,7 @@ import {
 import { Button } from "@/components/ui/Button";
 import { cn } from "@/lib/cn";
 import { useKnoxStore } from "@/store/useKnoxStore";
+import { RemoteAdminPanel } from "./RemoteAdminPanel";
 
 export type LocalRole = "viewer" | "member" | "admin";
 
@@ -58,6 +59,7 @@ function writeLocalFallback(registry: PeopleRegistry): void {
 
 export const PeopleTab: React.FC = () => {
   const { showToast } = useKnoxStore();
+  const [section, setSection] = useState<"local" | "remote">("local");
   const [registry, setRegistry] = useState<PeopleRegistry>({ active_id: null, people: [] });
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -242,6 +244,38 @@ export const PeopleTab: React.FC = () => {
           Import from Git
         </Button>
       </div>
+
+      <div className="inline-flex rounded-md border border-border bg-muted/30 p-0.5 gap-0.5">
+        <button
+          type="button"
+          onClick={() => setSection("local")}
+          className={cn(
+            "px-3 py-1 rounded text-xs font-medium transition-colors",
+            section === "local"
+              ? "bg-background text-foreground shadow-sm"
+              : "text-muted-foreground hover:text-foreground"
+          )}
+        >
+          Local Profiles
+        </button>
+        <button
+          type="button"
+          onClick={() => setSection("remote")}
+          className={cn(
+            "px-3 py-1 rounded text-xs font-medium transition-colors",
+            section === "remote"
+              ? "bg-background text-foreground shadow-sm"
+              : "text-muted-foreground hover:text-foreground"
+          )}
+        >
+          Remote Gateway (/admin)
+        </button>
+      </div>
+
+      {section === "remote" ? (
+        <RemoteAdminPanel />
+      ) : (
+        <>
 
       {/* Error banner (no silent fallback in desktop mode) */}
       {loadError && (
@@ -475,6 +509,8 @@ export const PeopleTab: React.FC = () => {
           </div>
         ))}
       </div>
+        </>
+      )}
     </div>
   );
 };

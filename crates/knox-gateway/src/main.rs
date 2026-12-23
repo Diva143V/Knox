@@ -212,12 +212,51 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let kernel = Arc::new(KnoxKernel::new(store, ledger, profile_id, egress));
     let sync_store = Arc::new(JsonlSyncAdapter::new(sync_dir));
 
-    let gateway = Arc::new(
-        KnoxGateway::with_verifier(config, auth)
-            .with_kernel(kernel)
-            .with_sync_store(sync_store)
-            .with_admin_store(admin_store),
-    );
+    let mut gateway = KnoxGateway::with_verifier(config, auth)
+        .with_kernel(kernel)
+        .with_sync_store(sync_store)
+        .with_admin_store(admin_store);
+
+    if let Ok(org_profiles) = std::env::var("KNOX_ORG_PROFILES") {
+        for entry in org_profiles
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            if let Some((org, org_profile_id)) = entry.split_once(':') {
+                let org = org.trim();
+                let org_profile_id = org_profile_id.trim();
+                if org.is_empty() || org_profile_id.is_empty() {
+                    continue;
+                }
+                let org_paths = ProfilePaths::resolve(ProfileId::sanitize(org_profile_id));
+                org_paths.ensure_dirs()?;
+                let org_store: Arc<dyn knox::storage::store::KnoxStore> = if use_broker {
+                    Arc::new(knox::broker::BrokeredRelateStore::open_without_spawn(
+                        org_paths.clone(),
+                    )?)
+                } else {
+                    Arc::new(RelateAdapter::open(RelateConfig::new(
+                        &org_paths.store_dir,
+                        OpenMode::ReadWrite,
+                    ))?)
+                };
+                let org_ledger = Arc::new(JsonlLedgerAdapter::new(org_paths.ledger_path));
+                let org_kernel = Arc::new(KnoxKernel::new(
+                    org_store,
+                    org_ledger,
+                    org_profile_id.to_string(),
+                    egress,
+                ));
+                eprintln!(
+                    "knox-gateway multi-org: attached kernel for org={org} (profile={org_profile_id})"
+                );
+                gateway = gateway.with_org_kernel(org.to_string(), org_kernel);
+            }
+        }
+    }
+
+    let gateway = Arc::new(gateway);
     let running = spawn_http_gateway(gateway, &bind)?;
     println!("knox-gateway listening on http://{}", running.addr());
 

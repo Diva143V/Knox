@@ -553,3 +553,91 @@ fn mcp_jsonrpc_errors_notifications_and_options_preflight() {
     });
     assert_eq!(opt.status, 204);
 }
+
+#[test]
+fn knox_check_includes_synced_teammate_decisions_from_same_org() {
+    let (gw, _store) = make_gateway();
+    let kernel = Arc::new(knox::kernel::KnoxKernel::new(
+        Arc::new(knox::storage::fake_store::FakeStore::new()),
+        Arc::new(knox::core::ledger::JsonlLedgerAdapter::new(
+            std::env::temp_dir().join("knox_gw_check_test_ledger.jsonl"),
+        )),
+        "acme",
+        true,
+    ));
+    let gw = gw.with_org_kernel("acme", kernel);
+
+    // Alice pushes a decision touching src/auth.rs.
+    let push_alice = gw.handle(&req(
+        "POST",
+        "/sync/decisions",
+        "tok-admin",
+        &json!({
+            "items": [{
+                "id": "dec-alice-auth",
+                "summary": "Enforce RS256 JWKS verification in src/auth.rs",
+                "repo": "knox",
+                "refs": ["src/auth.rs"],
+                "payload": { "action_type": "decision", "files": ["src/auth.rs"] }
+            }]
+        })
+        .to_string(),
+    ));
+    assert_eq!(push_alice.status, 200);
+
+    // Bob (same org) runs knox_check on src/auth.rs and sees Alice's synced decision.
+    let bob_check = gw.handle(&req(
+        "POST",
+        "/mcp",
+        "tok-member",
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 99,
+            "method": "tools/call",
+            "params": {
+                "name": "knox_check",
+                "arguments": {
+                    "project": "knox",
+                    "files": ["src/auth.rs"]
+                }
+            }
+        })
+        .to_string(),
+    ));
+    assert_eq!(bob_check.status, 200);
+    let body: Value = serde_json::from_str(&bob_check.body).unwrap();
+    let remote = body["result"]["remote_teammate_decisions"]
+        .as_array()
+        .expect("remote_teammate_decisions array");
+    assert_eq!(remote.len(), 1);
+    assert_eq!(remote[0]["id"], "dec-alice-auth");
+    assert_eq!(remote[0]["actor"], "alice");
+
+    // Alice running knox_check on the same file does NOT see her own decision as a teammate decision.
+    let alice_check = gw.handle(&req(
+        "POST",
+        "/mcp",
+        "tok-admin",
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 100,
+            "method": "tools/call",
+            "params": {
+                "name": "knox_check",
+                "arguments": {
+                    "project": "knox",
+                    "files": ["src/auth.rs"]
+                }
+            }
+        })
+        .to_string(),
+    ));
+    let alice_body: Value = serde_json::from_str(&alice_check.body).unwrap();
+    assert_eq!(
+        alice_body["result"]["remote_teammate_decisions"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
+}
