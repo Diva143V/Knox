@@ -3,7 +3,7 @@
 //! Provides GPU-free, network-free implementations of all five model traits:
 //! - Deterministic pseudo-embeddings with unit normalization.
 //! - Overlap-based candidate reranking.
-//! - Strictly-grounded extractive answering citing `[ref:ACT-ID]`.
+//! - Strictly-grounded answering that summarizes matching actions and cites `[ref:ACT-ID]`.
 //! - Pattern-based proposal extraction from transcripts.
 //! - Rule-based contradiction detection.
 
@@ -171,45 +171,31 @@ impl AnsweringModel for MockModelBackend {
         }
 
         let mut citations = Vec::new();
-        let mut answer_lines = Vec::new();
-
-        if !request.history.is_empty() {
-            answer_lines.push("Continuing from prior conversation:".to_string());
-            for turn in &request.history {
-                answer_lines.push(format!("- {}: {}", turn.role, turn.content));
-            }
-            answer_lines.push(String::new());
-        }
-
-        answer_lines.push(format!(
-            "Based on Knox project memory for query \"{}\":\n",
-            request.question
-        ));
+        let mut summaries = Vec::new();
 
         for action in context.iter().take(5) {
-            let file_hint = action.files.first().cloned();
-            let citation = Citation {
+            citations.push(Citation {
                 action_id: action.id.clone(),
                 summary: action.summary.clone(),
-                file: file_hint,
-            };
-            citations.push(citation);
-
-            answer_lines.push(format!(
-                "- **{}** (actor: {}, type: {}): {} [ref:{}]",
-                action.timestamp.format("%Y-%m-%d"),
-                action.actor,
-                action.action_type,
-                action.summary,
-                action.id
-            ));
-            if let Some(ref r) = action.rationale {
-                answer_lines.push(format!("  *Rationale*: {r}"));
-            }
+                file: action.files.first().cloned(),
+            });
+            summaries.push(format!("{} [ref:{}]", action.summary.trim(), action.id));
         }
 
+        let answer = if summaries.len() == 1 {
+            format!(
+                "Knox memory for this question points to one recorded decision: {}.",
+                summaries[0]
+            )
+        } else {
+            format!(
+                "Knox memory for this question points to these recorded decisions: {}.",
+                summaries.join("; ")
+            )
+        };
+
         Ok(AskResponse {
-            answer: answer_lines.join("\n"),
+            answer,
             citations,
             confidence: 1.0,
             grounded: true,

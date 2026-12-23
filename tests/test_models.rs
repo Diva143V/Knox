@@ -62,7 +62,9 @@ fn test_h1_clean_machine_promise_off_by_default() {
     let answered = router
         .answer(&ask_req, std::slice::from_ref(&candidate))
         .unwrap();
-    assert!(answered.answer.contains("Knox project memory"));
+    assert!(answered.answer.contains("Knox memory for this question"));
+    assert!(answered.answer.contains("Standardize on SQLite WAL mode"));
+    assert!(!answered.answer.contains("(actor:"));
     assert_eq!(answered.citations.len(), 1);
     assert_eq!(answered.citations[0].action_id, candidate.id);
 
@@ -750,10 +752,27 @@ fn test_execute_ask_uses_prior_conversation_turns() {
     )
     .unwrap();
     assert!(
-        result
+        !result
             .answer
             .contains("What store did we choose for the Code Layer?"),
-        "multi-turn ask must include prior turns:\n{}",
+        "visible answer must not paste prior conversation turns:\n{}",
+        result.answer
+    );
+    assert!(
+        !result.answer.contains("Continuing from prior conversation"),
+        "visible answer must not dump conversation history:\n{}",
+        result.answer
+    );
+    assert!(
+        result
+            .answer
+            .contains("Use RelateDB for the Code Layer store"),
+        "fallback answer must summarize the matching decision:\n{}",
+        result.answer
+    );
+    assert!(
+        !result.answer.contains("(actor:"),
+        "fallback answer must not dump ledger row fields:\n{}",
         result.answer
     );
     assert!(result.grounded);
