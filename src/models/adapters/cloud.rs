@@ -181,12 +181,20 @@ impl AnsweringModel for CloudAdapter {
             request.question
         );
 
+        let mut messages = vec![json!({ "role": "system", "content": system_prompt })];
+        for turn in &request.history {
+            let role = if turn.role.eq_ignore_ascii_case("assistant") {
+                "assistant"
+            } else {
+                "user"
+            };
+            messages.push(json!({ "role": role, "content": turn.content }));
+        }
+        messages.push(json!({ "role": "user", "content": user_prompt }));
+
         let payload = json!({
             "model": self.chat_model,
-            "messages": [
-                { "role": "system", "content": system_prompt },
-                { "role": "user", "content": user_prompt }
-            ],
+            "messages": messages,
             "temperature": 0.2,
         });
 

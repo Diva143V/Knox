@@ -1,10 +1,11 @@
 //! IPC adapters for model connectivity tests and local daemon probing.
 
-use knox::commands::ask::{AskResultDto, execute_ask_store};
+use knox::commands::ask::{AskResultDto, execute_ask_store_with_history};
 use knox::commands::{
     LocalDaemonProbeConfig, probe_local_daemons, test_model_connection as run_model_connection_test,
 };
 pub use knox::commands::{LocalDaemonStatus, ModelSettingsDto, ModelTestResultDto};
+use knox::models::traits::AskTurn;
 use tauri::State;
 
 use crate::AppState;
@@ -41,20 +42,23 @@ pub async fn ask_knox(
     question: String,
     project: Option<String>,
     file_path: Option<String>,
+    history: Option<Vec<AskTurn>>,
 ) -> Result<AskResultDto, String> {
     let store = state.store.clone();
     let cfg_arc = state.config.clone();
 
     tokio::task::spawn_blocking(move || {
         let cfg = cfg_arc.blocking_lock();
+        let turns = history.unwrap_or_default();
 
-        execute_ask_store(
+        execute_ask_store_with_history(
             store.as_ref(),
             &cfg,
             &question,
             project.as_deref(),
             file_path.as_deref(),
             true,
+            &turns,
         )
         .map_err(|e| e.to_string())
     })

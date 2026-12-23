@@ -173,6 +173,14 @@ impl AnsweringModel for MockModelBackend {
         let mut citations = Vec::new();
         let mut answer_lines = Vec::new();
 
+        if !request.history.is_empty() {
+            answer_lines.push("Continuing from prior conversation:".to_string());
+            for turn in &request.history {
+                answer_lines.push(format!("- {}: {}", turn.role, turn.content));
+            }
+            answer_lines.push(String::new());
+        }
+
         answer_lines.push(format!(
             "Based on Knox project memory for query \"{}\":\n",
             request.question

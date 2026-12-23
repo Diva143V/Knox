@@ -806,61 +806,74 @@ impl KnoxStore for RelateAdapter {
 
         self.with_conn(|conn| {
             let existing_files = query_string_set(conn, "MATCH (f:CodeFile) RETURN f.path")?;
+            let existing_symbols = query_string_set(conn, "MATCH (s:CodeSymbol) RETURN s.key")?;
             let actions = load_actions_with_meta(conn)?;
 
             let mut file_keys = existing_files;
+            let mut symbol_keys = existing_symbols;
             let mut symbol_index: Vec<(String, String)> = Vec::new();
             let mut subsystems = HashSet::new();
 
             conn.begin().map_err(map_relate_err)?;
             let op = (|| -> KnoxResult<()> {
+                let mut file_rows = Vec::new();
                 for mut file in delta.files {
                     file.path = normalize_path(&file.path);
                     file_keys.insert(file.path.clone());
                     let sub = file.subsystem.clone().unwrap_or_default();
-                    conn.query_with_params(
-                        "MERGE (f:CodeFile {path: $path}) \
-                         ON CREATE SET f.valid_from = $vf \
-                         SET f.subsystem = $sub, f.closed_at = null",
-                        params(&[
-                            ("path", s_val(&file.path)),
-                            ("sub", s_val(&sub)),
-                            ("vf", s_val(&now)),
-                        ]),
-                    )
-                    .map_err(map_relate_err)?;
                     if !sub.is_empty() && subsystems.insert(sub.clone()) {
                         upsert_subsystem(conn, &sub)?;
                     }
+                    file_rows.push(relate_map(vec![
+                        ("path", s_val(&file.path)),
+                        ("sub", s_val(&sub)),
+                        ("vf", s_val(&now)),
+                    ]));
                     receipt.nodes_upserted += 1;
                 }
+                unwind_rows(
+                    conn,
+                    "UNWIND $rows AS r \
+                     MERGE (f:CodeFile {path: r.path}) \
+                     ON CREATE SET f.valid_from = r.vf \
+                     SET f.subsystem = r.sub, f.closed_at = null",
+                    file_rows,
+                )?;
 
+                let mut symbol_rows = Vec::new();
                 for mut sym in delta.symbols {
                     sym.file_path = normalize_path(&sym.file_path);
                     let key = format!("{}::{}", sym.file_path, sym.name);
                     let sub = sym.subsystem.clone().unwrap_or_default();
+                    symbol_keys.insert(key.clone());
                     symbol_index.push((key.clone(), sym.name.clone()));
-                    conn.query_with_params(
-                        "MERGE (s:CodeSymbol {key: $key}) \
-                         ON CREATE SET s.valid_from = $vf \
-                         SET s.file_path = $fp, s.name = $name, s.kind = $kind, \
-                             s.subsystem = $sub, s.closed_at = null",
-                        params(&[
-                            ("key", s_val(&key)),
-                            ("fp", s_val(&sym.file_path)),
-                            ("name", s_val(&sym.name)),
-                            ("kind", s_val(&sym.kind)),
-                            ("sub", s_val(&sub)),
-                            ("vf", s_val(&now)),
-                        ]),
-                    )
-                    .map_err(map_relate_err)?;
                     if !sub.is_empty() && subsystems.insert(sub.clone()) {
                         upsert_subsystem(conn, &sub)?;
                     }
+                    symbol_rows.push(relate_map(vec![
+                        ("key", s_val(&key)),
+                        ("fp", s_val(&sym.file_path)),
+                        ("name", s_val(&sym.name)),
+                        ("kind", s_val(&sym.kind)),
+                        ("sub", s_val(&sub)),
+                        ("vf", s_val(&now)),
+                    ]));
                     receipt.nodes_upserted += 1;
                 }
+                unwind_rows(
+                    conn,
+                    "UNWIND $rows AS r \
+                     MERGE (s:CodeSymbol {key: r.key}) \
+                     ON CREATE SET s.valid_from = r.vf \
+                     SET s.file_path = r.fp, s.name = r.name, s.kind = r.kind, \
+                         s.subsystem = r.sub, s.closed_at = null",
+                    symbol_rows,
+                )?;
 
+                let mut subsystem_file_rows = Vec::new();
+                let mut subsystem_symbol_rows = Vec::new();
+                let mut edge_groups: HashMap<(String, bool, bool), Vec<RelateValue>> =
+                    HashMap::new();
                 for edge in delta.edges {
                     let rel_type = sanitize_code_rel_type(&edge.edge_type);
                     let prov = provenance_str(edge.provenance);
@@ -873,35 +886,69 @@ impl KnoxStore for RelateAdapter {
                         if subsystems.insert(sub_name.clone()) {
                             upsert_subsystem(conn, &sub_name)?;
                         }
-                        let cypher = "MATCH (sub:Subsystem {key: $to_key}) \
-                                      MATCH (n) WHERE n.path = $from_key OR n.key = $from_key \
-                                      MERGE (n)-[r:IN_SUBSYSTEM]->(sub) SET r.provenance = $prov";
-                        conn.query_with_params(
-                            cypher,
-                            params(&[
-                                ("from_key", s_val(&normalize_path(&edge.from_key))),
-                                ("to_key", s_val(&edge.to_key)),
-                                ("prov", s_val(prov)),
-                            ]),
-                        )
-                        .map_err(map_relate_err)?;
+                        let from_key = normalize_path(&edge.from_key);
+                        let row = relate_map(vec![
+                            ("from_key", s_val(&from_key)),
+                            ("to_key", s_val(&edge.to_key)),
+                            ("prov", s_val(prov)),
+                        ]);
+                        if symbol_keys.contains(&from_key) {
+                            subsystem_symbol_rows.push(row);
+                        } else if file_keys.contains(&from_key) {
+                            subsystem_file_rows.push(row);
+                        }
                     } else {
-                        let cypher = format!(
-                            "MATCH (a) WHERE a.key = $from_key OR a.path = $from_key \
-                             MATCH (b) WHERE b.key = $to_key OR b.path = $to_key \
-                             MERGE (a)-[r:{rel_type}]->(b) SET r.provenance = $prov"
-                        );
-                        conn.query_with_params(
-                            &cypher,
-                            params(&[
-                                ("from_key", s_val(&normalize_path(&edge.from_key))),
-                                ("to_key", s_val(&normalize_path(&edge.to_key))),
-                                ("prov", s_val(prov)),
-                            ]),
-                        )
-                        .map_err(map_relate_err)?;
+                        let from_key = normalize_path(&edge.from_key);
+                        let to_key = normalize_path(&edge.to_key);
+                        let from_file = file_keys.contains(&from_key);
+                        let to_file = file_keys.contains(&to_key);
+                        let from_ok = from_file || symbol_keys.contains(&from_key);
+                        let to_ok = to_file || symbol_keys.contains(&to_key);
+                        if from_ok && to_ok {
+                            edge_groups
+                                .entry((rel_type.to_string(), from_file, to_file))
+                                .or_default()
+                                .push(relate_map(vec![
+                                    ("from_key", s_val(&from_key)),
+                                    ("to_key", s_val(&to_key)),
+                                    ("prov", s_val(prov)),
+                                ]));
+                        }
                     }
                     receipt.edges_upserted += 1;
+                }
+                unwind_rows(
+                    conn,
+                    "UNWIND $rows AS r \
+                     MATCH (n:CodeFile {path: r.from_key}) \
+                     MATCH (sub:Subsystem {key: r.to_key}) \
+                     MERGE (n)-[e:IN_SUBSYSTEM]->(sub) SET e.provenance = r.prov",
+                    subsystem_file_rows,
+                )?;
+                unwind_rows(
+                    conn,
+                    "UNWIND $rows AS r \
+                     MATCH (n:CodeSymbol {key: r.from_key}) \
+                     MATCH (sub:Subsystem {key: r.to_key}) \
+                     MERGE (n)-[e:IN_SUBSYSTEM]->(sub) SET e.provenance = r.prov",
+                    subsystem_symbol_rows,
+                )?;
+                for ((rel_type, from_file, to_file), rows) in edge_groups {
+                    let from_match = if from_file {
+                        "MATCH (a:CodeFile {path: r.from_key})"
+                    } else {
+                        "MATCH (a:CodeSymbol {key: r.from_key})"
+                    };
+                    let to_match = if to_file {
+                        "MATCH (b:CodeFile {path: r.to_key})"
+                    } else {
+                        "MATCH (b:CodeSymbol {key: r.to_key})"
+                    };
+                    let cypher = format!(
+                        "UNWIND $rows AS r {from_match} {to_match} \
+                         MERGE (a)-[e:{rel_type}]->(b) SET e.provenance = r.prov"
+                    );
+                    unwind_rows(conn, &cypher, rows)?;
                 }
 
                 for (action, _, files, syms) in &actions {
@@ -1658,6 +1705,29 @@ fn upsert_action_cypher(
     Ok(())
 }
 
+fn relate_map(pairs: Vec<(&str, RelateValue)>) -> RelateValue {
+    let mut map = std::collections::BTreeMap::new();
+    for (key, value) in pairs {
+        map.insert(key.to_string(), value);
+    }
+    RelateValue::Map(std::sync::Arc::new(map.into()))
+}
+
+fn unwind_rows(conn: &mut Connection, cypher: &str, rows: Vec<RelateValue>) -> KnoxResult<()> {
+    const BATCH: usize = 1000;
+    if rows.is_empty() {
+        return Ok(());
+    }
+    for chunk in rows.chunks(BATCH) {
+        conn.query_with_params(
+            cypher,
+            params(&[("rows", RelateValue::List(chunk.to_vec().into()))]),
+        )
+        .map_err(map_relate_err)?;
+    }
+    Ok(())
+}
+
 fn upsert_subsystem(conn: &mut Connection, name: &str) -> KnoxResult<()> {
     let key = format!("subsystem::{name}");
     conn.query_with_params(
@@ -2035,5 +2105,59 @@ mod tests {
             })
             .unwrap_err();
         assert!(matches!(err, KnoxError::OversizeInput(_)));
+    }
+
+    #[test]
+    fn test_code_graph_import_medium_delta_finishes_quickly() {
+        let dir = tempfile::tempdir().unwrap();
+        let adapter =
+            RelateAdapter::open(RelateConfig::new(dir.path(), OpenMode::ReadWrite)).unwrap();
+
+        let mut files = Vec::new();
+        let mut symbols = Vec::new();
+        let mut edges = Vec::new();
+        for i in 0..80 {
+            let path = format!("src/mod_{i}.rs");
+            files.push(crate::storage::store::CodeFileNode {
+                path: path.clone(),
+                subsystem: Some("core".to_string()),
+            });
+            for j in 0..4 {
+                let name = format!("fn_{i}_{j}");
+                symbols.push(crate::storage::store::CodeSymbolNode {
+                    file_path: path.clone(),
+                    name: name.clone(),
+                    kind: "function".to_string(),
+                    subsystem: Some("core".to_string()),
+                });
+                if j > 0 {
+                    edges.push(crate::storage::store::CodeEdge {
+                        from_key: format!("{path}::fn_{i}_{}", j - 1),
+                        to_key: format!("{path}::{name}"),
+                        edge_type: "CALLS".to_string(),
+                        provenance: Provenance::Extracted,
+                    });
+                }
+            }
+        }
+
+        let started = std::time::Instant::now();
+        let receipt = adapter
+            .import_code_graph(CodeDelta {
+                project: "scale".to_string(),
+                source_cursor: None,
+                files,
+                symbols,
+                edges,
+                removed_keys: Vec::new(),
+            })
+            .unwrap();
+        let elapsed = started.elapsed();
+        assert_eq!(receipt.nodes_upserted, 80 + 320);
+        assert_eq!(receipt.edges_upserted, 240);
+        assert!(
+            elapsed < std::time::Duration::from_secs(8),
+            "medium Code Layer import took {elapsed:?}; unlabeled MATCH scans are too slow for full-repo scans"
+        );
     }
 }

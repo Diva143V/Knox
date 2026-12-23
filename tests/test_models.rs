@@ -57,6 +57,7 @@ fn test_h1_clean_machine_promise_off_by_default() {
         file_path: None,
         project: None,
         strict_citations: true,
+        history: Vec::new(),
     };
     let answered = router
         .answer(&ask_req, std::slice::from_ref(&candidate))
@@ -156,6 +157,7 @@ fn test_h1_five_model_traits_mock_implementation() {
         file_path: None,
         project: None,
         strict_citations: true,
+        history: Vec::new(),
     };
     let resp = mock
         .answer(&ask_req, std::slice::from_ref(&action_sqlite))
@@ -700,4 +702,234 @@ fn test_ingest_generates_embeddings_when_model_enabled() {
     let query_vector = router.embed("PostgreSQL migration").unwrap();
     let matches = find_similar_actions(&db, Some(proj.id.as_str()), &query_vector, 5, 0.0).unwrap();
     assert_eq!(matches.len(), 2);
+}
+
+#[test]
+fn test_execute_ask_uses_prior_conversation_turns() {
+    use knox::commands::ask::{AskTurn, execute_ask_with_history};
+    use knox::core::types::Project;
+    use knox::storage::insert_project;
+
+    let db = KnoxDb::open_memory().unwrap();
+    let project = Project {
+        id: knox::core::ids::ProjectId::from("proj-chat"),
+        name: "chat".to_string(),
+        path: "D:\\chat".to_string(),
+        remote: None,
+        created_at: Utc::now(),
+    };
+    insert_project(&db, &project).unwrap();
+    let action = KnoxAction {
+        id: ActionId::new(),
+        actor: "agent".to_string(),
+        action_type: "decide".to_string(),
+        summary: "Use RelateDB for the Code Layer store".to_string(),
+        timestamp: Utc::now(),
+        project_id: Some(project.id.clone()),
+        is_current: true,
+        ..Default::default()
+    };
+    insert_action(&db, &action).unwrap();
+
+    let config = KnoxConfig {
+        model_profile: "mock".to_string(),
+        ..Default::default()
+    };
+    let history = [AskTurn {
+        role: "user".to_string(),
+        content: "What store did we choose for the Code Layer?".to_string(),
+    }];
+    let result = execute_ask_with_history(
+        &db,
+        &config,
+        "Why that store?",
+        Some("proj-chat"),
+        None,
+        true,
+        &history,
+    )
+    .unwrap();
+    assert!(
+        result
+            .answer
+            .contains("What store did we choose for the Code Layer?"),
+        "multi-turn ask must include prior turns:\n{}",
+        result.answer
+    );
+    assert!(result.grounded);
+
+    let follow_up = execute_ask_with_history(
+        &db,
+        &config,
+        "Why that store?",
+        Some("proj-chat"),
+        None,
+        true,
+        &history,
+    )
+    .unwrap();
+    assert!(
+        follow_up.grounded && follow_up.citations_count > 0,
+        "follow-up retrieval must still find the prior grounded action:\n{}",
+        follow_up.answer
+    );
+}
+
+#[test]
+fn test_execute_ask_unscoped_searches_all_projects() {
+    use knox::commands::execute_ask;
+    use knox::core::types::Project;
+    use knox::storage::insert_project;
+
+    let db = KnoxDb::open_memory().unwrap();
+    insert_project(
+        &db,
+        &Project {
+            id: knox::core::ids::ProjectId::from("proj-empty"),
+            name: "empty".to_string(),
+            path: "D:\\empty".to_string(),
+            remote: None,
+            created_at: Utc::now(),
+        },
+    )
+    .unwrap();
+    insert_project(
+        &db,
+        &Project {
+            id: knox::core::ids::ProjectId::from("proj-smoke"),
+            name: "smoke".to_string(),
+            path: "D:\\smoke".to_string(),
+            remote: None,
+            created_at: Utc::now(),
+        },
+    )
+    .unwrap();
+    insert_action(
+        &db,
+        &KnoxAction {
+            id: ActionId::new(),
+            actor: "ci-smoke".to_string(),
+            action_type: "decide".to_string(),
+            summary: "Smoke test decision for MCP roundtrip".to_string(),
+            timestamp: Utc::now(),
+            project_id: Some(knox::core::ids::ProjectId::from("proj-smoke")),
+            is_current: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    let config = KnoxConfig {
+        model_profile: "mock".to_string(),
+        ..Default::default()
+    };
+    let result = execute_ask(
+        &db,
+        &config,
+        "What was the smoke test decision for the MCP roundtrip?",
+        None,
+        None,
+        true,
+    )
+    .unwrap();
+    assert!(
+        result.grounded && result.citations_count > 0,
+        "unscoped ask must retrieve actions outside the first project:\n{}",
+        result.answer
+    );
+    assert!(result.candidates_evaluated > 0);
+}
+
+#[test]
+fn test_execute_ask_cloud_egress_still_blocks_without_opt_in() {
+    use knox::commands::execute_ask;
+
+    let db = KnoxDb::open_memory().unwrap();
+    let config = KnoxConfig {
+        model_profile: "cloud".to_string(),
+        model_endpoint: Some("https://api.openai.com/v1".to_string()),
+        model_api_key: Some("sk-test-not-real".to_string()),
+        allow_cloud_egress: false,
+        ..Default::default()
+    };
+    let err = execute_ask(&db, &config, "Why RelateDB?", None, None, true).unwrap_err();
+    let msg = err.to_string().to_ascii_lowercase();
+    assert!(
+        msg.contains("egress") || msg.contains("blocked"),
+        "cloud ask without egress must stay blocked: {msg}"
+    );
+}
+
+#[test]
+fn test_execute_ask_cloud_missing_key_keeps_extractive_fallback() {
+    use knox::commands::execute_ask;
+    use knox::core::types::Project;
+    use knox::storage::insert_project;
+
+    let db = KnoxDb::open_memory().unwrap();
+    insert_project(
+        &db,
+        &Project {
+            id: knox::core::ids::ProjectId::from("proj-cloud"),
+            name: "cloud".to_string(),
+            path: "D:\\cloud".to_string(),
+            remote: None,
+            created_at: Utc::now(),
+        },
+    )
+    .unwrap();
+    insert_action(
+        &db,
+        &KnoxAction {
+            id: ActionId::new(),
+            actor: "agent".to_string(),
+            action_type: "decide".to_string(),
+            summary: "Keep the existing Settings model_api_key for cloud ask".to_string(),
+            timestamp: Utc::now(),
+            project_id: Some(knox::core::ids::ProjectId::from("proj-cloud")),
+            is_current: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    let config = KnoxConfig {
+        model_profile: "cloud".to_string(),
+        model_endpoint: Some("http://127.0.0.1:1".to_string()),
+        model_api_key: None,
+        allow_cloud_egress: true,
+        ..Default::default()
+    };
+    let result = execute_ask(
+        &db,
+        &config,
+        "Where does cloud ask get its API key?",
+        Some("proj-cloud"),
+        None,
+        true,
+    )
+    .unwrap();
+    assert!(
+        result.model.contains("extractive-fallback"),
+        "missing cloud key must keep the extractive fallback path: {}",
+        result.model
+    );
+}
+
+#[test]
+fn test_old_config_json_keeps_model_api_key_fields() {
+    let raw = r#"{
+        "kg_path": "C:/tmp/knox.db",
+        "session_timeout": { "secs": 1800, "nanos": 0 },
+        "global_mode": true,
+        "model_profile": "cloud",
+        "model_api_key": "sk-existing",
+        "chat_model": "gpt-4o-mini",
+        "allow_cloud_egress": true
+    }"#;
+    let cfg: KnoxConfig = serde_json::from_str(raw).unwrap();
+    assert_eq!(cfg.model_api_key.as_deref(), Some("sk-existing"));
+    assert_eq!(cfg.model_profile, "cloud");
+    assert_eq!(cfg.chat_model.as_deref(), Some("gpt-4o-mini"));
+    assert!(cfg.allow_cloud_egress);
 }

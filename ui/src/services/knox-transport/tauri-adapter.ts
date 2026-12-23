@@ -22,6 +22,7 @@ import type {
   ModelTestResultDto,
   LocalDaemonStatus,
   AskResultDto,
+  AskTurn,
   DoctorReport,
   LedgerSummary,
   OtelSpan,
@@ -262,7 +263,8 @@ export const tauriAdapter: KnoxTransport = {
   async askKnox(
     question: string,
     project?: string | null,
-    filePath?: string | null
+    filePath?: string | null,
+    history?: AskTurn[] | null
   ): Promise<AskResultDto> {
     ensureRuntime("askKnox");
     return invoke<AskResultDto>("ask_knox", {
@@ -270,6 +272,7 @@ export const tauriAdapter: KnoxTransport = {
       project: project || null,
       filePath: filePath || null,
       file_path: filePath || null,
+      history: history ?? [],
     });
   },
 

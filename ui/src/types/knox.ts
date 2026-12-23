@@ -278,6 +278,11 @@ export interface LocalDaemonStatus {
   name: string;
 }
 
+export interface AskTurn {
+  role: string;
+  content: string;
+}
+
 export interface AskCitationDto {
   action_id: string;
   summary: string;
