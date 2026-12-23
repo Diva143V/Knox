@@ -10,7 +10,6 @@ authors = ["Diva"]
 description = "Knowledge graph for AI-assisted development"
 license = "MIT"
 repository = "https://github.com/Diva143V/Knox"
-homepage = "https://github.com/Diva143V/Knox"
 readme = "README.md"
 keywords = ["knowledge-graph", "mcp", "ai-agents", "context", "developer-tools"]
 categories = ["command-line-utilities", "development-tools"]
