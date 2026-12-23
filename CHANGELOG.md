@@ -1,0 +1,200 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [2.1.0](https://github.com/Diva143V/Knox/compare/knox-v0.4.0...knox-v2.1.0) - 2026-12-23
+
+### Added
+
+- *(vnext)* fix Windows scan/MCP paths and add Knox chat panel
+- advance RelateDB migration, storage parity, and UI refresh
+- *(vnext)* complete local code for OIDC discovery, MCP matrix, signing guards, and live-bench mock
+- *(gateway)* add live HTTPS JwksCache with TTL refresh and cooldown
+- *(gateway,ui)* wire KNOX_ORG_PROFILES, teammate knox_check sync, and People /admin UI
+- *(bench)* add RelateDB lean-traversal arm and grounded baseline JSON
+- *(ui)* add viewport culling helper and raise Code Layer node cap to 1200
+- *(ingest)* route store-level noise filter through canonical R03/R07 rules
+- *(cli)* add --profile flag to knox export decisions for RelateDB export
+- *(cli)* add knox people subcommand and plan remaining vNext audit slices
+- *(mcp)* add KnoxKernel::dispatch_tool and opt-in KNOX_STORE=relate STDIO routing
+- *(vnext)* fix audit blockers, track ADRs/RFCs, add RS256 JWKS verifier, and wire overlay/record contracts
+- *(gateway)* add multi-user auth, admin API, and HTTP transport; split relate adapters; add people and explain commands; expand live trace UI
+- *(vnext)* integrate relate 1.7.0, broker store, HS256/RFC9728 gateway, live code layer, and review fixes
+- *(ui)* add Scan Code Layer IPC action and Recent Observability Spans table (P3.2)
+- *(vnext)* add WAL snapshot compaction and streaming graph.json reader (P1.1, P1.2)
+- *(vnext)* add native tree-sitter Code Layer, Graphify checkpoint, and P0 seam fixes
+- *(vnext)* add KnoxStore seam, broker, Graphify bridge, gateway crate, and dual-layer UI
+- *(ui)* add consumer-grade AI Brainstorm & Query Console in QueryView
+- *(ui)* add 1-click model provider presets and live daemon probing in ModelTab
+- *(ui,api)* add model presets, daemon detection, and askKnox service bindings
+- *(backend)* add check_local_daemons and ask_knox commands
+- *(ui)* add interactive per-project egress toggles, auto-save, and agent workspace detection
+- *(ingest,models)* wire active model router embeddings into transcript ingestion
+- *(ui,storage)* add first-launch stray database consolidation prompt
+- *(storage,desktop)* storage hygiene, stray DB consolidation IPC, and single-storage UI enforcement
+- *(observability,doctor)* surface relation coverage metric and knox.md relation guidelines
+- *(settings,models)* add model configuration panel and live connection IPC
+- *(storage,migrate)* enforce global database resolution and add consolidation engine
+- *(workspace,tauri)* connected workspace hero card and native file explorer launch
+- *(mcp)* register knox_update tool and compact MCP tool definitions
+- *(core,cli)* knox update command, transcript ingest guards, and single-project fallback
+- *(graph)* complete grounded knowledge graph architecture across P0-P4
+- *(trace)* wire descendants into knox_trace impact query and add CLI trace command
+- *(ui)* add KPI interactive chevrons, empty state CTAs, and WCAG boundary tokens
+- *(cli)* Release v2.1.0 — CLI ask and check subcommands, tool count alignment, and migration release notes
+- *(desktop-ui)* Tauri IPC command contracts and frontend service synchronization
+- *(models)* Workstream H — ModelRouter, vector embeddings and grounded question answering
+- *(capture)* Workstream G — Automated git hook context capture and non-destructive lifecycle
+- *(calibration)* Workstream F — Metrics benchmarking, token economics and overlap calibration
+- *(identity)* Workstream E — Git remote normalization and multi-project resolution
+- *(scale)* Workstream D — Keyset pagination, bounded graph traversal and scale latency
+- *(telemetry)* Workstream C — Diagnostics, query telemetry and health verification
+- add v8 edge table for typed causal graph edges
+- add P0 benchmark harness with fixtures and labelled queries
+- complete Phase 5 ingest + cutover (2.0.0)
+- complete Phase 4 writes and sessions
+- add high-level MCP workflow tools
+- add KG search dropdown with direct zoom, editable nodes & relations, MCP update tool, and real-time sync
+- *(ui)* implement overall settings window modal and universal shortcuts
+- *(ui)* add user settings types, api client methods, and zustand store slice
+- *(desktop)* expose database maintenance and persistent config ipc commands
+- *(core)* add config file persistence and sqlite maintenance helpers
+- *(mcp)* add knox_ingest tool & auto-classify human conversation into doubts, plans, and dialogue
+- *(audit)* update codebases, guardrails, and docs for v3 cognitive memory & doubts lifecycle
+- *(cognitive)* implement user doubts lifecycle, micro-decisions, and continuous cognitive capture
+- *(ingest)* generalize ingest into Universal Multi-Agent Ingestion Studio
+- *(workspace)* make timeout and global mode badges interactive live controls
+- *(ui)* implement multi-step onboarding welcome tour with live tab preview
+- *(ui)* add cosmos circular node mode and live dynamic D3 physics simulation
+- *(mcp)* maximize MCP engine with 14 tools, relations, and token-compact digests
+- multi-project KG hierarchy, action narrative inspector, official logo & desktop icons
+- *(ui)* complete Knox Graphite Vault redesign with light and dark themes
+- *(binary)* consolidate into single unified knox.exe hybrid binary with CLI and GUI support
+- *(installer)* bump to v1.2.1, default NSIS setup wizard with uninstaller, and in-app onboarding wizard
+- *(init)* upgrade knox.md generator to v1.2.0 specification and 5-phase lifecycle protocol
+- *(ui)* implement modern React 19 frontend with 60fps graph canvas and OKLCH design system
+- *(storage)* implement list_recent_sessions query for IPC and desktop consumers
+- *(gui)* introduce Layer 5 native desktop GUI cockpit and 2D physics canvas
+- *(cli)* implement Layer 5 CLI argument parsing, entry point, and e2e suite
+- *(mcp)* implement Layer 4 stdio MCP JSON-RPC server with 9 tools
+- *(commands)* implement Layer 3 business logic commands and git hook scanner
+- *(ingest)* implement Layer 2 transcript ingestion and action grouper
+- *(graph)* implement Layer 2 in-memory petgraph traversal and LRU cache
+- *(storage)* implement Layer 1 SQLite engine, migrations, and FTS5 search
+- *(core)* implement Layer 0 domain models, IDs, config, and error types
+
+### Fixed
+
+- *(clippy)* simplify bool return in CursorMapper::can_parse
+- *(ci)* install WebKit2GTK/glib deps in lint job and drop redundant homepage
+- close ticket 02/03 FAIL gaps and 06/07/08 partials
+- resolve static code audit defects and rebrand to Decision Intelligence
+- *(models)* harden router answering and reranking with graceful fallback
+- *(ui)* dual-case IPC payload in updateConfig and preserve demo config state
+- *(ui)* harden stray database prompt modal against zero-action prompts and error hangs
+- *(migrate)* support consolidation of legacy pre-v9 schemas and orphan edge safety
+- *(tauri,ingest,doctor,ui)* offload tauri ipc to spawn_blocking, cap ingest size, add knox.md staleness check, and polish ui tokens
+- *(context,trace)* validate view contracts in knox_context and wire path_between in knox_trace
+- *(mcp,cli,storage)* resolve interface contracts, scoping, retention, and async safety (C1-C4, S1-S5, H1, H3)
+- *(embeddings)* scope vector search by project, document linear ceiling, and add metrics telemetry
+- *(graph)* filter ancestors, descendants, and path_between by causal edges and assert loader petgraph direction
+- *(ui)* add exhaustive teardown cleanups to all remaining effects
+- *(models)* enforce cloud egress check inside ModelRouter::for_project across context, record, and ask
+- *(ui)* harden effect lifecycle teardowns, remove any casts, and add test suites
+- *(telemetry)* add 90-day query log retention sweep and wrap recording in best_effort
+- *(models)* offload HTTP calls to blocking pool and gate cloud egress per project (Schema v11)
+- *(ui)* Auto-fallback to demo mode for web browser development
+- *(core)* Core engine invariants, storage migrations, transfer streaming and audit defect fixes
+- A1 test mechanics + A8 NO_SCOPE error code
+- close A1-A9 protocol and scope bugs
+- close A1-A9 protocol and scope bugs
+- enforce budgets on check/trace; drop structuredContent
+- *(ui)* make knowledge graph toolbars collapsible
+- *(ui)* remediate theme sync, graph root node, and query navigation
+- *(ui)* remove redundant overlapping badges from DetailInspector header
+- *(ui)* remove tour backdrop blur and add peek window mode
+- *(ui)* resolve layout spacing, inspector text selection, and workspace step flow
+- *(cli)* rebind console handles, protect MCP stdio pipes, harden UI storage, and add knox.cmd launcher
+- *(ui)* define packages root in pnpm-workspace.yaml to satisfy pnpm v9
+
+### Other
+
+- Merge remote-tracking branch 'origin/knox-v2'
+- *(release)* fix SignPath Foundation URL to signpath.org
+- *(release)* expand RELEASE_SIGNING.md with $0 free signing and publishing guide
+- *(readme)* document vNext hybrid KnoxStore architecture; test ActivityMeter state logic
+- audit knox-v2 against the 11-item vNext checklist
+- *(08)* split monolithic views, narrow WebView capabilities, sync IPC docs
+- *(05)* move thoughts, query FTS, model probe, and hook status into knox commands
+- *(04)* typed Tauri inputs and thinner IPC adapters
+- *(03)* separate commands from MCP transport and typed tool IO
+- *(07)* consolidate UI project scoping and typed domain enums
+- *(06)* unify KnoxAPI transport adapters and surface UI errors
+- *(01)* centralize MCP config ops in knox commands
+- *(02)* contain raw SQL and action hydration in src/storage
+- *(config)* normalize formatting in test_config suite
+- *(ui)* align query facet filters, ingest dropzone, and numeric counters
+- *(ui)* improve dashboard recent activity header and velocity chart
+- *(ui)* refine workspace hero card and scope switcher typography
+- *(repo)* sort workspace directories and remove superseded markdown files
+- *(protocol)* synchronize knox.md, README, and diagnostics for 8 tools
+- *(mcp)* align comment tool counts with 7 advertised tools
+- apply clippy simplifications for is_none_or and identity operations
+- *(ui)* modularize McpView into focused subcomponents
+- *(ui)* extract modular subcomponents for SettingsModal and KnoxGraphCanvas
+- *(core)* decompose cmd_record into focused pipeline and eliminate short-circuit unwraps
+- *(ui)* elevate card boundary contrast to >=3:1, adopt PageHeader in QueryView, add skeletons to Scan and Workspace views, and remove arbitrary text sizes
+- *(ui)* Design system alignment — PageHeader unification, contrast fixes, loading skeletons, and scale discipline
+- Close remaining A1/A8 loose ends
+- Fix loose ends from A1/A8 audit pass
+- Fix A1/A8 test and type errors
+- extract command layer for six MCP tools
+- Complete operational schema migration workflow
+- Add causal proximity to retrieval ranking
+- Prioritize constraints in budgeted context
+- Add token efficiency measurements
+- Read guardrails from structured v6 rules
+- Record explainable ingestion outcomes
+- Rank context results by engineering relevance
+- Wire schema v6 state and guardrail rules
+- Add additive schema v6 memory primitives
+- Add resumable session begin and handoff workflows
+- Enforce context budgets across response formats
+- Add token-budgeted compact context tool
+- Reduce false positives in ingest classifier
+- Scope ingested intent files to string arguments
+- Close remaining ingest and scan defects
+- Implement defect-report reliability fixes across core, MCP, and UI
+- apply cargo fmt across workspace
+- *(docs)* move AUDIT.md to docs folder and gitignore report markdown files
+- Merge branch 'pr-3' into main: incorporate collapsible toolbars, UI test suite, and theme sync
+- add comprehensive light and dark theme UI UX audit
+- format codebase with cargo fmt
+- align workflows with unified knox binary and NSIS installer
+- update specifications, roadmap, and guidelines with v1.2.2 architecture
+- untrack docs/ and design screenshots from git index
+- Merge pull request #1 from chvnagarjunababu14-boop/feature/ui-ux-redesign
+- update README, code, and plan to Knox v1.2.1 unified binary and NSIS distribution
+- *(goal)* document v1.2.1 unified binary architecture, NSIS setup wizard, uninstaller, and onboarding flow
+- *(build)* audit remediations, workspace script improvements, and documentation segregation
+- *(github)* modernize CI workflow with tauri build and dual lockfile caching
+- *(npm)* define explicit desktop and cli build scripts in root package.json
+- *(release)* run tauri build from workspace root with root dependencies installed
+- *(release)* build desktop executable with tauri CLI to bundle embedded assets
+- *(knox)* update root workspace knox.md with v1.2.0 active knowledge graph protocol
+- *(release)* add v1.2.0 milestone spec, architectural guidelines, and master audit report
+- *(github)* configure multi-platform CI and automated release packaging workflows
+- *(npm)* configure root workspace package.json and pnpm lockfile
+- *(core)* remove legacy egui and eframe GUI implementation
+- *(workspace)* bump version to 1.2.0 and configure cargo workspace
+- *(ignore)* configure git and tauri file watcher ignore patterns
+- update README, agent protocol knox.md, and v1.0 / v1.1 review reports
+- add GitHub Actions matrix test and release workflows
+- *(specs)* add design decisions, coding standards, and implementation roadmap
+- initialize Cargo manifest, dependencies, and .gitignore
+- first commit
