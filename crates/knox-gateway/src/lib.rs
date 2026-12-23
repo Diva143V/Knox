@@ -17,7 +17,7 @@ pub use admin::{
 pub use auth::{
     AuthVerifier, CompositeVerifier, DEFAULT_JWKS_MIN_REFRESH_INTERVAL, DEFAULT_JWKS_TTL,
     JwksCache, JwksFetcher, JwksVerifier, JwtClaimsVerifier, OidcConfig, Principal, Scope,
-    TokenVerifier, fetch_jwks_http, sign_hs256,
+    TokenVerifier, discover_jwks_url, fetch_jwks_http, parse_jwks_uri_from_discovery, sign_hs256,
 };
 use knox::core::profile::Role;
 use knox::core::types::KnoxAction;

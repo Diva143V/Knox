@@ -1,0 +1,49 @@
+name: Live LLM A/B Benchmark
+
+on:
+  workflow_dispatch:
+    inputs:
+      provider:
+        description: "Provider to run (openai, anthropic, gemini, grok, openrouter)"
+        required: false
+        default: "openai"
+        type: choice
+        options:
+          - openai
+          - anthropic
+          - gemini
+          - grok
+          - openrouter
+
+permissions:
+  contents: read
+
+jobs:
+  live-bench:
+    name: Run Live LLM A/B Benchmark (${{ inputs.provider }})
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Run live LLM A/B benchmark
+        env:
+          KNOX_RUN_LIVE_BENCH: "1"
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          XAI_API_KEY: ${{ secrets.XAI_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+        run: cargo test --test test_bench_ab test_live_llm_ab_benchmark -- --nocapture
+
+      - name: Upload live benchmark report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: token-benchmark-live-${{ inputs.provider }}
+          path: audits/token_benchmark_live.json
+          if-no-files-found: warn
+          retention-days: 30

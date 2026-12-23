@@ -412,12 +412,7 @@ fn test_live_llm_ab_benchmark() {
         (pass_c as f64 / count) * 100.0
     );
 
-    let report = json!({
-        "provider": provider.name(),
-        "model": provider.model(),
-        "timestamp": Utc::now().to_rfc3339(),
-        "results": results,
-    });
+    let report = build_live_benchmark_report(provider.name(), provider.model(), &results);
     let out_path = Path::new("audits/token_benchmark_live.json");
     if let Some(parent) = out_path.parent() {
         let _ = fs::create_dir_all(parent);
@@ -425,6 +420,118 @@ fn test_live_llm_ab_benchmark() {
     fs::write(out_path, serde_json::to_string_pretty(&report).unwrap())
         .expect("write audits/token_benchmark_live.json");
     println!("Wrote live benchmark report to {}", out_path.display());
+}
+
+fn build_live_benchmark_report(provider: &str, model: &str, results: &[LiveTaskResult]) -> Value {
+    let count = results.len().max(1) as f64;
+    let avg = |f: fn(&LiveTaskResult) -> usize| results.iter().map(f).sum::<usize>() as f64 / count;
+    let pass_rate =
+        |f: fn(&LiveTaskResult) -> bool| results.iter().filter(|r| f(r)).count() as f64 / count;
+    json!({
+        "provider": provider,
+        "model": model,
+        "timestamp": Utc::now().to_rfc3339(),
+        "summary": {
+            "task_count": results.len(),
+            "arm_a": {
+                "pass_rate": pass_rate(|r| r.arm_a.passed),
+                "avg_input_tokens": avg(|r| r.arm_a.input_tokens),
+                "avg_output_tokens": avg(|r| r.arm_a.output_tokens),
+            },
+            "arm_b": {
+                "pass_rate": pass_rate(|r| r.arm_b.passed),
+                "avg_input_tokens": avg(|r| r.arm_b.input_tokens),
+                "avg_output_tokens": avg(|r| r.arm_b.output_tokens),
+            },
+            "arm_c": {
+                "pass_rate": pass_rate(|r| r.arm_c.passed),
+                "avg_input_tokens": avg(|r| r.arm_c.input_tokens),
+                "avg_output_tokens": avg(|r| r.arm_c.output_tokens),
+            }
+        },
+        "results": results,
+    })
+}
+
+#[test]
+fn test_live_provider_mock_server_and_summary_report() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback mock server");
+    let addr = listener.local_addr().unwrap();
+    let handle = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut buf = [0u8; 4096];
+        let _ = stream.read(&mut buf);
+        let body = json!({
+            "choices": [{ "message": { "content": "Root cause is in src/auth.rs." } }],
+            "usage": {
+                "prompt_tokens": 120,
+                "completion_tokens": 24,
+                "prompt_tokens_details": { "cached_tokens": 40 }
+            }
+        })
+        .to_string();
+        let resp = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            body.len(),
+            body
+        );
+        let _ = stream.write_all(resp.as_bytes());
+    });
+
+    let provider = LiveProvider::OpenAiCompat {
+        provider_name: "mock-openai",
+        api_key: "test-key".to_string(),
+        base_url: format!("http://{addr}/v1"),
+        model: "mock-model".to_string(),
+    };
+    let raw = provider.call("system", "user");
+    assert_eq!(raw.input_tokens, 120);
+    assert_eq!(raw.cached_tokens, 40);
+    assert_eq!(raw.output_tokens, 24);
+    handle.join().unwrap();
+
+    let fixture = TaskFixture {
+        id: "T00".to_string(),
+        category: "bug_root_cause".to_string(),
+        title: "mock".to_string(),
+        prompt: "mock".to_string(),
+        files: vec!["src/auth.rs".to_string()],
+        symbols: vec![],
+        target_query: "auth".to_string(),
+        writes_in_band: false,
+        seed_decisions: vec![],
+    };
+    let scored = score_live_arm(raw, &fixture);
+    assert!(scored.passed);
+
+    let report = build_live_benchmark_report(
+        "mock-openai",
+        "mock-model",
+        &[LiveTaskResult {
+            id: "T00".to_string(),
+            category: "bug_root_cause".to_string(),
+            arm_a: LiveArmMetrics {
+                input_tokens: 500,
+                cached_tokens: 0,
+                output_tokens: 30,
+                passed: true,
+            },
+            arm_b: LiveArmMetrics {
+                input_tokens: 200,
+                cached_tokens: 0,
+                output_tokens: 25,
+                passed: true,
+            },
+            arm_c: scored,
+        }],
+    );
+    assert_eq!(report["summary"]["task_count"], 1);
+    assert_eq!(report["summary"]["arm_c"]["pass_rate"], 1.0);
+    assert_eq!(report["summary"]["arm_c"]["avg_input_tokens"], 120.0);
+    assert_eq!(report["summary"]["arm_c"]["avg_output_tokens"], 24.0);
 }
 
 enum LiveProvider {

@@ -151,132 +151,55 @@ jobs:
           retention-days: 14
 
   mcp-smoke:
-    name: MCP STDIO Smoke Test
+    name: MCP STDIO Smoke (${{ matrix.os }}, ${{ matrix.store }})
     needs: test-and-build
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            artifact_binary: knox-linux-amd64
+            binary_path: ./bin/knox
+            store: sqlite
+          - os: ubuntu-latest
+            artifact_binary: knox-linux-amd64
+            binary_path: ./bin/knox
+            store: relate
+          - os: macos-latest
+            artifact_binary: knox-macos-amd64
+            binary_path: ./bin/knox
+            store: sqlite
+          - os: macos-latest
+            artifact_binary: knox-macos-amd64
+            binary_path: ./bin/knox
+            store: relate
+          - os: windows-latest
+            artifact_binary: knox-windows-amd64
+            binary_path: ./bin/knox.exe
+            store: sqlite
+          - os: windows-latest
+            artifact_binary: knox-windows-amd64
+            binary_path: ./bin/knox.exe
+            store: relate
     steps:
-      - name: Download Linux release binary
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download release binary
         uses: actions/download-artifact@v4
         with:
-          name: knox-linux-amd64
+          name: ${{ matrix.artifact_binary }}
           path: ./bin
 
-      - name: Verify MCP JSON-RPC initialize and tools/list contract
-        run: |
-          chmod +x ./bin/knox
-          python3 - <<'EOF'
-          import json
-          import os
-          import subprocess
-          import sys
-          import tempfile
-          import threading
+      - name: Set executable permission (Unix)
+        if: matrix.os != 'windows-latest'
+        run: chmod +x ${{ matrix.binary_path }}
 
-          exe = os.path.abspath("./bin/knox")
+      - name: Verify MCP JSON-RPC contract and roundtrip
+        run: python3 scripts/mcp_smoke.py --bin ${{ matrix.binary_path }} --store ${{ matrix.store }} --mode roundtrip
+        if: matrix.os != 'windows-latest'
 
-          def read_line_with_timeout(stream, timeout=10.0):
-              result = [None]
-              error = [None]
-
-              def reader():
-                  try:
-                      result[0] = stream.readline()
-                  except Exception as exc:
-                      error[0] = exc
-
-              thread = threading.Thread(target=reader, daemon=True)
-              thread.start()
-              thread.join(timeout=timeout)
-              if thread.is_alive():
-                  raise TimeoutError("Timed out waiting for response line from knox stdio")
-              if error[0] is not None:
-                  raise error[0]
-              return result[0]
-
-          def parse_jsonrpc(raw_line, label):
-              assert raw_line and raw_line.strip(), f"{label}: empty stdout response"
-              try:
-                  payload = json.loads(raw_line)
-              except json.JSONDecodeError as exc:
-                  raise AssertionError(f"{label}: invalid JSON on stdout: {raw_line!r}") from exc
-              assert isinstance(payload, dict), f"{label}: response is not an object: {payload!r}"
-              assert payload.get("jsonrpc") == "2.0", f"{label}: bad jsonrpc version: {payload!r}"
-              assert "error" not in payload, f"{label}: unexpected JSON-RPC error: {payload!r}"
-              return payload
-
-          with tempfile.TemporaryDirectory() as tmpdir:
-              db_path = os.path.join(tmpdir, "smoke.db")
-              init_proc = subprocess.run([exe, "init", tmpdir], capture_output=True, text=True)
-              assert init_proc.returncode == 0, f"knox init failed: {init_proc.stderr}"
-
-              env = os.environ.copy()
-              env["KNOX_KG_PATH"] = db_path
-              env["KNOX_LOG"] = "warn"
-
-              proc = subprocess.Popen(
-                  [exe, "serve", "--stdio"],
-                  stdin=subprocess.PIPE,
-                  stdout=subprocess.PIPE,
-                  stderr=subprocess.PIPE,
-                  text=True,
-                  encoding="utf-8",
-                  errors="replace",
-                  bufsize=1,
-                  env=env,
-              )
-
-              try:
-                  proc.stdin.write(json.dumps({
-                      "jsonrpc": "2.0",
-                      "id": 1,
-                      "method": "initialize",
-                      "params": {
-                          "protocolVersion": "2025-06-18",
-                          "capabilities": {},
-                          "clientInfo": {"name": "ci-mcp-smoke", "version": "1.0.0"},
-                      },
-                  }) + "\n")
-                  proc.stdin.flush()
-
-                  init_resp = parse_jsonrpc(read_line_with_timeout(proc.stdout), "initialize")
-                  assert init_resp.get("id") == 1, f"initialize: unexpected id {init_resp!r}"
-                  server_info = init_resp.get("result", {}).get("serverInfo", {})
-                  assert server_info.get("name") == "knox", f"initialize: unexpected serverInfo {server_info!r}"
-
-                  proc.stdin.write(json.dumps({
-                      "jsonrpc": "2.0",
-                      "method": "notifications/initialized",
-                  }) + "\n")
-                  proc.stdin.write(json.dumps({
-                      "jsonrpc": "2.0",
-                      "id": 2,
-                      "method": "tools/list",
-                      "params": {},
-                  }) + "\n")
-                  proc.stdin.flush()
-
-                  list_resp = parse_jsonrpc(read_line_with_timeout(proc.stdout), "tools/list")
-                  assert list_resp.get("id") == 2, f"tools/list: unexpected id {list_resp!r}"
-                  tools = list_resp.get("result", {}).get("tools")
-                  assert isinstance(tools, list) and 1 <= len(tools) <= 8, (
-                      f"tools/list: expected 1..8 tools, got {len(tools) if isinstance(tools, list) else type(tools)}"
-                  )
-                  for tool in tools:
-                      assert isinstance(tool, dict) and tool.get("name"), f"invalid tool entry: {tool!r}"
-                      assert isinstance(tool.get("inputSchema"), dict), f"missing inputSchema: {tool!r}"
-
-                  proc.stdin.close()
-                  return_code = proc.wait(timeout=5.0)
-                  extra_stdout = proc.stdout.read()
-                  stderr = proc.stderr.read()
-
-                  assert extra_stdout == "", f"unexpected extra output on stdout: {extra_stdout!r}"
-                  assert return_code == 0, f"non-zero exit code {return_code}; stderr: {stderr}"
-                  assert "panic" not in stderr.lower(), f"panic in stderr: {stderr}"
-
-                  names = [t["name"] for t in tools]
-                  print(f"MCP smoke OK: {len(tools)} tools ({', '.join(names)})")
-              except Exception:
-                  proc.kill()
-                  raise
-          EOF
+      - name: Verify MCP JSON-RPC contract and roundtrip (Windows)
+        run: python scripts/mcp_smoke.py --bin ${{ matrix.binary_path }} --store ${{ matrix.store }} --mode roundtrip
+        if: matrix.os == 'windows-latest'

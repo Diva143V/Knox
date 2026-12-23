@@ -84,6 +84,17 @@ jobs:
         run: pnpm --dir ui build
 
       - name: Build release binary and bundles
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
         run: pnpm tauri build --target ${{ matrix.target }} ${{ matrix.bundle_args }}
 
       - name: Verify build outputs exist
@@ -127,6 +138,20 @@ jobs:
           "INSTALLER_EXE=$installerName" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "INSTALLER_SHA=$installerName.sha256" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
+      - name: Install Sigstore Cosign (optional keyless signing)
+        if: ${{ vars.ENABLE_COSIGN == 'true' }}
+        uses: sigstore/cosign-installer@v3
+
+      - name: Sign release archive with Cosign (keyless OIDC)
+        if: ${{ vars.ENABLE_COSIGN == 'true' }}
+        shell: bash
+        run: cosign sign-blob --yes --bundle "${{ matrix.archive }}.sigstore.json" "${{ matrix.archive }}"
+
+      - name: Sign Windows installer with Cosign (keyless OIDC)
+        if: ${{ vars.ENABLE_COSIGN == 'true' && matrix.use_zip }}
+        shell: bash
+        run: cosign sign-blob --yes --bundle "${{ env.INSTALLER_EXE }}.sigstore.json" "${{ env.INSTALLER_EXE }}"
+
       - name: Attest build provenance
         uses: actions/attest-build-provenance@v2
         with:
@@ -144,6 +169,7 @@ jobs:
           files: |
             ${{ matrix.archive }}
             ${{ matrix.archive }}.sha256
+            ${{ vars.ENABLE_COSIGN == 'true' && format('{0}.sigstore.json', matrix.archive) || '' }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -154,5 +180,6 @@ jobs:
           files: |
             ${{ env.INSTALLER_EXE }}
             ${{ env.INSTALLER_SHA }}
+            ${{ vars.ENABLE_COSIGN == 'true' && format('{0}.sigstore.json', env.INSTALLER_EXE) || '' }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

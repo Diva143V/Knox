@@ -9,7 +9,7 @@ use knox_gateway::sync::JsonlSyncAdapter;
 use knox_gateway::{
     AdminStore, AuthVerifier, CompositeVerifier, DEFAULT_JWKS_TTL, GatewayConfig, JwksCache,
     JwksVerifier, JwtClaimsVerifier, KnoxGateway, OidcConfig, Principal, Scope, TokenVerifier,
-    spawn_http_gateway,
+    discover_jwks_url, spawn_http_gateway,
 };
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -62,7 +62,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             );
             Some(Arc::new(verifier) as Arc<dyn TokenVerifier>)
         }
-        (Some(oidc), None) => {
+        (Some(mut oidc), None) => {
+            if std::env::var("KNOX_OIDC_JWKS_URL")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+                .is_none()
+            {
+                match discover_jwks_url(&oidc.issuer) {
+                    Ok(url) => {
+                        eprintln!("knox-gateway auth: discovered jwks_uri={url}");
+                        oidc.jwks_url = url;
+                    }
+                    Err(err) => {
+                        eprintln!(
+                            "knox-gateway warning: OIDC discovery failed ({err}); falling back to {}",
+                            oidc.jwks_url
+                        );
+                    }
+                }
+            }
             let ttl_secs = std::env::var("KNOX_OIDC_JWKS_TTL_SECS")
                 .ok()
                 .and_then(|s| s.parse::<u64>().ok())

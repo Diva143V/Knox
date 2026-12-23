@@ -634,6 +634,37 @@ pub fn fetch_jwks_http(url: &str) -> Result<String, String> {
         .map_err(|e| format!("Failed reading JWKS response from {url}: {e}"))
 }
 
+/// Resolves `jwks_uri` from an OIDC issuer's `/.well-known/openid-configuration` document.
+pub fn discover_jwks_url(issuer: &str) -> Result<String, String> {
+    let url = format!(
+        "{}/.well-known/openid-configuration",
+        issuer.trim_end_matches('/')
+    );
+    let agent = ureq::AgentBuilder::new()
+        .timeout(Duration::from_secs(10))
+        .build();
+    let resp = agent
+        .get(&url)
+        .call()
+        .map_err(|e| format!("Failed fetching OIDC discovery from {url}: {e}"))?;
+    let body = resp
+        .into_string()
+        .map_err(|e| format!("Failed reading OIDC discovery response from {url}: {e}"))?;
+    parse_jwks_uri_from_discovery(&body)
+}
+
+/// Parses the `jwks_uri` field from an OIDC discovery JSON document.
+pub fn parse_jwks_uri_from_discovery(discovery_json: &str) -> Result<String, String> {
+    let doc: Value = serde_json::from_str(discovery_json)
+        .map_err(|e| format!("Invalid OIDC discovery JSON: {e}"))?;
+    doc.get("jwks_uri")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string)
+        .ok_or_else(|| "OIDC discovery document missing 'jwks_uri'".to_string())
+}
+
 impl TokenVerifier for JwksCache {
     fn verify(&self, auth_header: Option<&str>) -> Option<Principal> {
         let should_refresh_ttl = {
@@ -897,6 +928,41 @@ mod tests {
         cfg.jwks_url = format!("http://{addr}/.well-known/jwks.json");
         let cache = JwksCache::with_http_fetcher(cfg, Duration::from_secs(300)).unwrap();
         assert_eq!(cache.key_count(), 1);
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn test_discover_jwks_url_loopback_and_parse() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        assert!(parse_jwks_uri_from_discovery("not-json").is_err());
+        assert!(parse_jwks_uri_from_discovery(r#"{"issuer":"https://x"}"#).is_err());
+        assert_eq!(
+            parse_jwks_uri_from_discovery(r#"{"jwks_uri":"https://idp.example.com/custom-jwks"}"#)
+                .unwrap(),
+            "https://idp.example.com/custom-jwks"
+        );
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let body = json!({ "issuer": format!("http://{addr}"), "jwks_uri": format!("http://{addr}/keys.json") })
+            .to_string();
+        let body_clone = body.clone();
+        let handle = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 1024];
+            let _ = stream.read(&mut buf);
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body_clone.len(),
+                body_clone
+            );
+            let _ = stream.write_all(resp.as_bytes());
+        });
+
+        let discovered = discover_jwks_url(&format!("http://{addr}")).unwrap();
+        assert_eq!(discovered, format!("http://{addr}/keys.json"));
         handle.join().unwrap();
     }
 }
