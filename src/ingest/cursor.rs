@@ -23,15 +23,10 @@ impl TranscriptMapper for CursorMapper {
         };
 
         // Check for Cursor Composer signatures
-        if text.contains("\"composerData\"")
+        text.contains("\"composerData\"")
             || text.contains("\"bubbleId\"")
             || (text.contains("\"cursor\"") && text.contains("\"messages\""))
             || text.contains("\"codeBlocks\"")
-        {
-            return true;
-        }
-
-        false
     }
 
     fn map(&self, raw: &[u8]) -> KnoxResult<Vec<KnoxAction>> {
