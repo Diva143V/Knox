@@ -1,19 +1,45 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { MessageSquare, Send, Settings, X } from "lucide-react";
+import {
+  ChevronLeft,
+  ChevronRight,
+  History,
+  MessageSquare,
+  Plus,
+  Send,
+  Settings,
+  X,
+} from "lucide-react";
 import { useKnoxStore } from "@/store/useKnoxStore";
 import { KnoxAPI } from "@/services/api";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { Input } from "@/components/ui/Input";
 import { cn } from "@/lib/cn";
+import { renderGroundedAnswerText } from "@/lib/groundedAnswer";
 import {
+  activeChatSession,
   chatModelReady,
   citationsFromAsk,
+  cycleChatSession,
   historyTurnsForAsk,
-  loadChatHistory,
-  saveChatHistory,
+  loadChatArchive,
+  orderedSessions,
+  saveChatArchive,
+  selectChatSession,
+  startNewChat,
+  updateActiveSession,
+  type ChatArchive,
   type ChatMessage,
 } from "@/lib/chatHistory";
+
+function formatSessionTime(updatedAt: number): string {
+  return new Date(updatedAt).toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
 
 export const ChatPanel: React.FC = () => {
   const {
@@ -27,13 +53,18 @@ export const ChatPanel: React.FC = () => {
     openSettings,
   } = useKnoxStore();
 
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [archive, setArchive] = useState<ChatArchive>(() => loadChatArchive(null));
   const [prompt, setPrompt] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
   const skipNextSave = useRef(true);
   const ready = chatModelReady(config);
+  const activeSession = activeChatSession(archive);
+  const messages = activeSession.messages;
+  const sessions = useMemo(() => orderedSessions(archive), [archive]);
+  const canCycle = sessions.length > 1 && !busy;
 
   const actionById = useMemo(() => {
     const map = new Map(actions.map((a) => [a.id, a]));
@@ -46,8 +77,9 @@ export const ChatPanel: React.FC = () => {
       return;
     }
     skipNextSave.current = true;
-    setMessages(loadChatHistory(activeProjectScope));
+    setArchive(loadChatArchive(activeProjectScope));
     setError(null);
+    setHistoryOpen(false);
   }, [chatOpen, activeProjectScope]);
 
   useEffect(() => {
@@ -56,14 +88,42 @@ export const ChatPanel: React.FC = () => {
       skipNextSave.current = false;
       return;
     }
-    saveChatHistory(activeProjectScope, messages);
-  }, [chatOpen, activeProjectScope, messages]);
+    saveChatArchive(activeProjectScope, archive);
+  }, [chatOpen, activeProjectScope, archive]);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: "end" });
-  }, [messages, busy]);
+  }, [messages, busy, historyOpen]);
 
   if (!chatOpen) return null;
+
+  const replaceActiveMessages = (nextMessages: ChatMessage[]) => {
+    setArchive((current) => updateActiveSession(current, nextMessages));
+  };
+
+  const handleNewChat = () => {
+    if (busy) return;
+    setHistoryOpen(false);
+    setPrompt("");
+    setError(null);
+    setArchive((current) => startNewChat(current));
+  };
+
+  const handleSelectSession = (sessionId: string) => {
+    if (busy) return;
+    setHistoryOpen(false);
+    setPrompt("");
+    setError(null);
+    setArchive((current) => selectChatSession(current, sessionId));
+  };
+
+  const handleCycle = (direction: -1 | 1) => {
+    if (!canCycle) return;
+    setHistoryOpen(false);
+    setPrompt("");
+    setError(null);
+    setArchive((current) => cycleChatSession(current, direction));
+  };
 
   const submit = async () => {
     const question = prompt.trim();
@@ -76,7 +136,7 @@ export const ChatPanel: React.FC = () => {
       grounded: false,
     };
     const next = [...messages, userMsg];
-    setMessages(next);
+    replaceActiveMessages(next);
     setBusy(true);
     setError(null);
     try {
@@ -87,7 +147,7 @@ export const ChatPanel: React.FC = () => {
         historyTurnsForAsk(messages)
       );
       setPrompt("");
-      setMessages([
+      replaceActiveMessages([
         ...next,
         {
           id: `a-${Date.now()}`,
@@ -95,10 +155,11 @@ export const ChatPanel: React.FC = () => {
           content: res.answer,
           citations: citationsFromAsk(res.citations),
           grounded: Boolean(res.grounded),
+          model: res.model,
         },
       ]);
     } catch (err) {
-      setMessages(messages);
+      replaceActiveMessages(messages);
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
@@ -133,22 +194,98 @@ export const ChatPanel: React.FC = () => {
       )}
       aria-label="Knox chat"
     >
-      <div className="h-11 border-b border-border px-3 flex items-center justify-between shrink-0 gap-2">
-        <div className="flex items-center gap-2 min-w-0">
+      <div className="h-11 border-b border-border px-2 flex items-center justify-between shrink-0 gap-1">
+        <div className="flex items-center gap-1.5 min-w-0">
           <MessageSquare className="size-4 text-primary shrink-0" aria-hidden />
-          <span className="text-xs font-semibold text-foreground truncate">Knox Chat</span>
+          <div className="min-w-0">
+            <div className="text-xs font-semibold text-foreground truncate">Knox Chat</div>
+            <div className="text-3xs text-muted-foreground truncate">{activeSession.title}</div>
+          </div>
         </div>
-        <button
-          type="button"
-          onClick={() => setChatOpen(false)}
-          className="size-7 flex items-center justify-center rounded-sm text-muted-foreground hover:text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
-          aria-label="Close chat"
-        >
-          <X className="size-3.5" />
-        </button>
+        <div className="flex items-center shrink-0">
+          <button
+            type="button"
+            onClick={() => handleCycle(-1)}
+            disabled={!canCycle}
+            className="size-7 flex items-center justify-center rounded-sm text-muted-foreground hover:text-foreground hover:bg-muted disabled:opacity-40 disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
+            aria-label="Previous chat"
+          >
+            <ChevronLeft className="size-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => handleCycle(1)}
+            disabled={!canCycle}
+            className="size-7 flex items-center justify-center rounded-sm text-muted-foreground hover:text-foreground hover:bg-muted disabled:opacity-40 disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
+            aria-label="Next chat"
+          >
+            <ChevronRight className="size-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setHistoryOpen((open) => !open)}
+            className={cn(
+              "size-7 flex items-center justify-center rounded-sm text-muted-foreground hover:text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+              historyOpen && "text-foreground bg-muted"
+            )}
+            aria-label="Chat history"
+            aria-pressed={historyOpen}
+          >
+            <History className="size-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={handleNewChat}
+            disabled={busy}
+            className="size-7 flex items-center justify-center rounded-sm text-muted-foreground hover:text-foreground hover:bg-muted disabled:opacity-40 disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
+            aria-label="New chat"
+          >
+            <Plus className="size-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setChatOpen(false)}
+            className="size-7 flex items-center justify-center rounded-sm text-muted-foreground hover:text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
+            aria-label="Close chat"
+          >
+            <X className="size-3.5" />
+          </button>
+        </div>
       </div>
 
-      {!ready ? (
+      {historyOpen ? (
+        <div className="flex-1 overflow-y-auto p-3 space-y-2" aria-label="Saved chats">
+          <p className="text-2xs text-muted-foreground">
+            Switch between saved chats for this project. Use the arrows to step through history.
+          </p>
+          {sessions.map((session) => {
+            const isActive = session.id === archive.activeId;
+            return (
+              <button
+                key={session.id}
+                type="button"
+                onClick={() => handleSelectSession(session.id)}
+                disabled={busy}
+                className={cn(
+                  "w-full text-left rounded-md border px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+                  isActive
+                    ? "border-primary bg-card text-foreground"
+                    : "border-border bg-background text-foreground hover:border-primary"
+                )}
+                aria-current={isActive ? "true" : undefined}
+              >
+                <div className="text-xs font-medium truncate">{session.title}</div>
+                <div className="mt-1 flex items-center justify-between gap-2 text-3xs text-muted-foreground">
+                  <span>
+                    {session.messages.length} message{session.messages.length === 1 ? "" : "s"}
+                  </span>
+                  <span>{formatSessionTime(session.updatedAt)}</span>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      ) : !ready ? (
         <div className="flex-1 p-4 flex flex-col gap-3 justify-center">
           <p className="text-sm text-foreground">No chat model is configured.</p>
           <p className="text-xs text-muted-foreground leading-relaxed">
@@ -164,7 +301,8 @@ export const ChatPanel: React.FC = () => {
           <div className="flex-1 overflow-y-auto p-3 space-y-3">
             {messages.length === 0 && (
               <p className="text-xs text-muted-foreground">
-                Ask about recorded decisions. Answers stay grounded in Knox citations.
+                Ask about recorded decisions. Use New chat to start another conversation, or open
+                history to return to an earlier one.
               </p>
             )}
             {messages.map((msg) => (
@@ -177,10 +315,19 @@ export const ChatPanel: React.FC = () => {
                     : "border-border-subtle bg-background text-foreground"
                 )}
               >
-                <div className="text-2xs font-mono uppercase tracking-wide text-muted-foreground mb-1">
-                  {msg.role}
+                <div className="text-2xs font-mono uppercase tracking-wide text-muted-foreground mb-1 flex items-center justify-between gap-2">
+                  <span>{msg.role}</span>
+                  {msg.role === "assistant" && msg.model ? (
+                    <span className="normal-case tracking-normal truncate">{msg.model}</span>
+                  ) : null}
                 </div>
-                <div className="whitespace-pre-wrap">{msg.content}</div>
+                <div className="whitespace-pre-wrap">
+                  {msg.role === "assistant"
+                    ? renderGroundedAnswerText(msg.content, (actionId) => {
+                        void openCitation(actionId);
+                      })
+                    : msg.content}
+                </div>
                 {msg.citations.length > 0 && (
                   <div className="mt-2 space-y-1">
                     {msg.citations.map((cit) => (
