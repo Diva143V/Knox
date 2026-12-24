@@ -188,6 +188,26 @@ pub struct CallToolParams {
     pub arguments: Option<Value>,
 }
 
+/// Builds the single text representation shared by the MCP transports.
+pub fn tool_result(data: Value) -> Value {
+    let text = if data.get("session_id").is_some() {
+        data.to_string()
+    } else {
+        data.get("markdown")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .unwrap_or_else(|| data.to_string())
+    };
+    serde_json::json!({"content": [{"type": "text", "text": text}]})
+}
+
+pub fn tool_error(message: impl std::fmt::Display) -> Value {
+    serde_json::json!({
+        "content": [{"type": "text", "text": format!("Error: {message}")}],
+        "isError": true
+    })
+}
+
 /// Individual content block in an MCP tool call output.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type")]

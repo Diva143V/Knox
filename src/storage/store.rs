@@ -124,6 +124,15 @@ pub struct CodeDelta {
 pub struct CodeFileNode {
     pub path: String,
     pub subsystem: Option<String>,
+    #[serde(default)]
+    pub content_hash: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct IndexedCodeFile {
+    pub path: String,
+    pub content_hash: String,
+    pub revision: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -192,6 +201,35 @@ pub struct HandoffDigest {
     pub markdown: String,
     pub budget_used: usize,
     pub truncated: bool,
+}
+
+pub(crate) fn format_session_digest(
+    id: &SessionId,
+    budget: usize,
+    actions: Vec<KnoxAction>,
+) -> HandoffDigest {
+    let mut lines = Vec::new();
+    let mut budget_used = 0;
+    let mut truncated = false;
+    for action in actions
+        .into_iter()
+        .filter(|action| action.session_id.as_ref() == Some(id))
+    {
+        let line = format!("[{}] {}: {}", action.id, action.action_type, action.summary);
+        let cost = crate::core::budget::estimate_tokens(&line).max(1);
+        if budget_used + cost > budget {
+            truncated = true;
+            break;
+        }
+        budget_used += cost;
+        lines.push(line);
+    }
+    HandoffDigest {
+        session_id: id.clone(),
+        markdown: lines.join("\n"),
+        budget_used,
+        truncated,
+    }
 }
 
 /// Serialized Code Layer file node for desktop graph visualization.
@@ -263,6 +301,10 @@ pub trait KnoxStore: Send + Sync {
 
     fn active_code_keys(&self) -> KnoxResult<std::collections::HashSet<String>> {
         Ok(std::collections::HashSet::new())
+    }
+
+    fn indexed_code_files(&self, _project: &str) -> KnoxResult<Vec<IndexedCodeFile>> {
+        Ok(Vec::new())
     }
 
     /// Closes a session and returns a compact handoff digest.
@@ -342,6 +384,24 @@ pub trait KnoxStore: Send + Sync {
         Err(crate::core::error::KnoxError::InvalidInput(
             "list_sessions not implemented for this store".to_string(),
         ))
+    }
+
+    /// Retrieves a session by ID. Zero means all sessions where the backend supports listing.
+    fn get_session(&self, id: &SessionId) -> KnoxResult<Option<crate::core::types::Session>> {
+        Ok(self
+            .list_sessions(0)?
+            .into_iter()
+            .find(|session| &session.id == id))
+    }
+
+    /// Builds a handoff digest without changing Session state.
+    fn session_digest(&self, id: &SessionId, budget: usize) -> KnoxResult<HandoffDigest> {
+        let actions = self.query_actions(&crate::core::types::QueryFilter {
+            session_id: Some(id.clone()),
+            limit: budget.saturating_add(1),
+            ..Default::default()
+        })?;
+        Ok(format_session_digest(id, budget, actions))
     }
 
     /// Creates a directed causal link between two existing actions.

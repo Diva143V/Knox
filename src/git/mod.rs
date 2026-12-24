@@ -3,6 +3,7 @@
 pub mod diff;
 pub mod project;
 pub mod remote;
+pub mod review;
 
 pub use diff::{
     capture_untracked_file, capture_working_tree_diff, get_git_blame_commit, parse_unified_diff,

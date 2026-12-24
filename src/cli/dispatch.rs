@@ -37,8 +37,12 @@ fn open_cli_store(
 ) -> anyhow::Result<std::sync::Arc<dyn crate::storage::store::KnoxStore>> {
     let db_path = config.resolve_db_path();
     let profile_id = crate::core::profile::ProfileId::from_db_path(&db_path);
-    crate::storage::runtime::open_default_store(&profile_id, Some(&db_path))
-        .with_context(|| format!("Failed to open Knox store for profile '{}'", profile_id.as_str()))
+    crate::storage::runtime::open_default_store(&profile_id, Some(&db_path)).with_context(|| {
+        format!(
+            "Failed to open Knox store for profile '{}'",
+            profile_id.as_str()
+        )
+    })
 }
 
 /// Dispatches parsed CLI commands to their respective command implementations.
@@ -46,9 +50,7 @@ pub fn dispatch(cli: KnoxCli, config: &KnoxConfig) -> anyhow::Result<()> {
     match cli.command {
         Some(Commands::Gui) | None => print_welcome_guide(config),
         Some(Commands::Init(args)) => handle_init(args, config),
-        Some(Commands::Ingest(args)) => {
-            handle_ingest_store(args, open_cli_store(config)?.as_ref())
-        }
+        Some(Commands::Ingest(args)) => handle_ingest_store(args, open_cli_store(config)?.as_ref()),
         Some(Commands::Query(args)) => handle_query_store(args, open_cli_store(config)?.as_ref()),
         Some(Commands::Status(args)) => handle_status_store(args, open_cli_store(config)?.as_ref()),
         Some(Commands::Scan(args)) => handle_scan_store(args, open_cli_store(config)?.as_ref()),
@@ -78,9 +80,7 @@ pub fn dispatch(cli: KnoxCli, config: &KnoxConfig) -> anyhow::Result<()> {
                 handle_import(args, &open_db(config)?)
             }
         }
-        Some(Commands::Doctor(args)) => {
-            handle_doctor_store(args, open_cli_store(config)?.as_ref())
-        }
+        Some(Commands::Doctor(args)) => handle_doctor_store(args, open_cli_store(config)?.as_ref()),
         Some(Commands::Metrics(args)) => {
             handle_metrics_store(args, open_cli_store(config)?.as_ref())
         }
@@ -94,9 +94,7 @@ pub fn dispatch(cli: KnoxCli, config: &KnoxConfig) -> anyhow::Result<()> {
             handle_explain_store(args, open_cli_store(config)?.as_ref())
         }
         Some(Commands::Path(args)) => handle_path_store(args, open_cli_store(config)?.as_ref()),
-        Some(Commands::Update(args)) => {
-            handle_update_store(args, open_cli_store(config)?.as_ref())
-        }
+        Some(Commands::Update(args)) => handle_update_store(args, open_cli_store(config)?.as_ref()),
         Some(Commands::Broker(args)) => handle_broker(args),
         Some(Commands::People(args)) => handle_people(args),
         Some(Commands::Serve(_args)) => handle_serve(config),
@@ -145,15 +143,13 @@ pub fn handle_ingest_store(
     args: IngestArgs,
     store: &dyn crate::storage::store::KnoxStore,
 ) -> anyhow::Result<()> {
-    let report =
-        crate::commands::cmd_ingest_store(&args.transcript_path, store, args.explain).with_context(
-            || {
-                format!(
-                    "Failed to ingest transcript {}",
-                    args.transcript_path.display()
-                )
-            },
-        )?;
+    let report = crate::commands::cmd_ingest_store(&args.transcript_path, store, args.explain)
+        .with_context(|| {
+            format!(
+                "Failed to ingest transcript {}",
+                args.transcript_path.display()
+            )
+        })?;
     println!("{}", format_ingest_report(&report));
     Ok(())
 }
@@ -164,13 +160,12 @@ pub fn handle_scan_store(
     store: &dyn crate::storage::store::KnoxStore,
 ) -> anyhow::Result<()> {
     if args.code {
-        let project_name = args
-            .project
-            .canonicalize()
-            .ok()
-            .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
+        let root = args.project.canonicalize()?;
+        let project_name = root
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_else(|| "default".to_string());
-        let profile_id = crate::core::profile::ProfileId::from_repo(&args.project, None);
+        let profile_id = crate::core::profile::ProfileId::from_repo(&root, None);
         let paths = crate::core::profile::ProfilePaths::resolve(profile_id);
         paths.ensure_dirs()?;
         let lock_path = paths.telemetry_dir.join("code_scan.lock");
@@ -186,7 +181,7 @@ pub fn handle_scan_store(
         let prev = crate::storage::store::KnoxStore::active_code_keys(&broker_store)?;
         let receipt = crate::commands::import::scan_code_repo(
             &broker_store,
-            &args.project,
+            &root,
             &project_name,
             &prev,
             args.cluster,
@@ -310,7 +305,8 @@ pub fn handle_metrics_store(
     args: MetricsArgs,
     store: &dyn crate::storage::store::KnoxStore,
 ) -> anyhow::Result<()> {
-    let report = crate::commands::cmd_metrics_store(store, args.project.as_deref(), args.calibration)?;
+    let report =
+        crate::commands::cmd_metrics_store(store, args.project.as_deref(), args.calibration)?;
     if args.json {
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {
@@ -326,12 +322,9 @@ pub fn handle_export_store(
 ) -> anyhow::Result<()> {
     match args.output {
         Some(path) => {
-            let report = crate::commands::export_to_file_store(
-                store,
-                args.project.as_deref(),
-                &path,
-            )
-            .with_context(|| format!("Failed to export to {}", path.display()))?;
+            let report =
+                crate::commands::export_to_file_store(store, args.project.as_deref(), &path)
+                    .with_context(|| format!("Failed to export to {}", path.display()))?;
             println!(
                 "Exported {} projects, {} sessions, {} actions to {}",
                 report.projects,
@@ -409,6 +402,32 @@ pub fn handle_check_store(
     args: CheckArgs,
     store: &dyn crate::storage::store::KnoxStore,
 ) -> anyhow::Result<()> {
+    use crate::git::review::ReviewMode;
+    if args.staged || args.worktree {
+        let mode = if args.staged {
+            ReviewMode::Staged
+        } else {
+            ReviewMode::Worktree
+        };
+        let review = crate::commands::review::review_changes(
+            store,
+            &std::env::current_dir()?,
+            mode,
+            crate::storage::store::GuardrailCheck {
+                project: args.project,
+                intent: args.intent,
+                strict: args.strict,
+                ..Default::default()
+            },
+        )?;
+        if args.json {
+            println!("{}", serde_json::to_string_pretty(&review)?);
+        } else {
+            println!("{}", review.render());
+        }
+        anyhow::ensure!(!review.strict_failed, "Strict change review did not pass");
+        return Ok(());
+    }
     let params = crate::commands::CheckParams {
         files: args.files,
         intent: args.intent,
@@ -417,8 +436,8 @@ pub fn handle_check_store(
         project: args.project,
         ..Default::default()
     };
-    let res = crate::commands::cmd_check_store(store, &params)
-        .context("Failed to execute knox check")?;
+    let res =
+        crate::commands::cmd_check_store(store, &params).context("Failed to execute knox check")?;
     if args.json || res.violations.is_empty() && res.warnings.is_empty() {
         println!("{}", serde_json::to_string_pretty(&res)?);
     } else {
@@ -453,8 +472,8 @@ pub fn handle_trace_store(
         budget: Some(args.budget),
         ..Default::default()
     };
-    let res = crate::commands::cmd_trace_store(store, &params)
-        .context("Failed to execute knox trace")?;
+    let res =
+        crate::commands::cmd_trace_store(store, &params).context("Failed to execute knox trace")?;
     if args.json || res.markdown.is_empty() {
         println!("{}", serde_json::to_string_pretty(&res)?);
     } else {
@@ -476,8 +495,8 @@ pub fn handle_path_store(
         budget: Some(args.budget),
         ..Default::default()
     };
-    let res = crate::commands::cmd_trace_store(store, &params)
-        .context("Failed to execute knox path")?;
+    let res =
+        crate::commands::cmd_trace_store(store, &params).context("Failed to execute knox path")?;
     if args.json || res.markdown.is_empty() {
         println!("{}", serde_json::to_string_pretty(&res)?);
     } else {
@@ -937,10 +956,18 @@ pub fn handle_status_store(
 ) -> anyhow::Result<()> {
     let report =
         crate::commands::cmd_status_store(store).context("Failed to generate status report")?;
+    let readiness = std::env::current_dir()
+        .ok()
+        .and_then(|workspace| crate::commands::review::index_readiness(store, &workspace).ok());
     if args.json {
-        println!("{}", format_status_json(&report)?);
+        let mut json = serde_json::to_value(&report)?;
+        json["index_readiness"] = serde_json::to_value(&readiness)?;
+        println!("{}", serde_json::to_string_pretty(&json)?);
     } else {
         println!("{}", format_status_report(&report));
+        if let Some(readiness) = readiness {
+            println!("\n{}", readiness.render());
+        }
     }
     Ok(())
 }
@@ -1177,7 +1204,10 @@ pub fn print_welcome_guide(config: &KnoxConfig) -> anyhow::Result<()> {
     if let Ok(store) = open_cli_store(config)
         && let Ok(report) = crate::commands::cmd_status_store(store.as_ref())
     {
-        println!("Current Store Status ({}):", config.resolve_db_path().display());
+        println!(
+            "Current Store Status ({}):",
+            config.resolve_db_path().display()
+        );
         println!("  • Total Actions:    {}", report.total_actions);
         println!("  • Total Sessions:   {}", report.total_sessions);
         println!("  • Projects Tracked: {}", report.projects_tracked);

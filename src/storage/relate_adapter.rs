@@ -15,9 +15,9 @@ use super::relate_adapter_trace::{
     trace_code_target, trace_shortest_path,
 };
 use super::relate_cypher::{
-    dir_size_bytes, map_relate_err, matches_word_boundary, normalize_path,
-    params, provenance_str, query_code_keys, query_count, query_string_set, s_val,
-    sanitize_code_rel_type, sanitize_rel_type, val_as_i64, val_as_str, val_as_string_vec,
+    dir_size_bytes, map_relate_err, matches_word_boundary, normalize_path, params, provenance_str,
+    query_code_keys, query_count, query_string_set, s_val, sanitize_code_rel_type,
+    sanitize_rel_type, val_as_i64, val_as_str, val_as_string_vec,
 };
 use chrono::{DateTime, Utc};
 use relate::{
@@ -385,6 +385,20 @@ impl RelateAdapter {
         self.with_conn(|conn| {
             conn.begin().map_err(map_relate_err)?;
             let op = (|| -> KnoxResult<()> {
+                if let Some(id) = &session_default {
+                    let result = conn
+                        .query_with_params(
+                            "MATCH (s:Session {id: $id}) RETURN s.is_open",
+                            params(&[("id", s_val(id.as_str()))]),
+                        )
+                        .map_err(map_relate_err)?;
+                    if matches!(
+                        result.rows.first().and_then(|row| row.first()),
+                        Some(RelateValue::Bool(false))
+                    ) {
+                        return Err(KnoxError::SessionClosed(id.0.clone()));
+                    }
+                }
                 for (action, author, files, syms) in &to_write {
                     upsert_action_cypher(conn, action, author, files, syms)?;
                 }
@@ -716,8 +730,10 @@ impl KnoxStore for RelateAdapter {
                 let query_hit = !query_lower.is_empty()
                     && (ft_hit_ids.as_ref().is_some_and(|ids| ids.contains(&a.id.0))
                         || action_haystack(a).contains(&query_lower));
-                let file_hit = !norm_files.is_empty() && files.iter().any(|f| norm_files.contains(f));
-                let sym_hit = !scope.symbols.is_empty() && syms.iter().any(|s| scope.symbols.contains(s));
+                let file_hit =
+                    !norm_files.is_empty() && files.iter().any(|f| norm_files.contains(f));
+                let sym_hit =
+                    !scope.symbols.is_empty() && syms.iter().any(|s| scope.symbols.contains(s));
                 empty_scope || query_hit || file_hit || sym_hit
             })
             .map(|(a, _, _, _)| a)
@@ -783,8 +799,8 @@ impl KnoxStore for RelateAdapter {
             }
             let file_hit = !norm_files.is_empty() && files.iter().any(|f| norm_files.contains(f));
             let sym_hit = !req.symbols.is_empty() && syms.iter().any(|s| req.symbols.contains(s));
-            let intent_hit = !intent_lower.is_empty()
-                && a.summary.to_ascii_lowercase().contains(&intent_lower);
+            let intent_hit =
+                !intent_lower.is_empty() && a.summary.to_ascii_lowercase().contains(&intent_lower);
             if file_hit || sym_hit || intent_hit {
                 violations.push(json!({
                     "id": a.id.0,
@@ -829,6 +845,9 @@ impl KnoxStore for RelateAdapter {
                         ("path", s_val(&file.path)),
                         ("sub", s_val(&sub)),
                         ("vf", s_val(&now)),
+                        ("project", s_val(&delta.project)),
+                        ("content_hash", file.content_hash.as_deref().map(s_val).unwrap_or(RelateValue::Null)),
+                        ("revision", delta.source_cursor.as_deref().map(s_val).unwrap_or(RelateValue::Null)),
                     ]));
                     receipt.nodes_upserted += 1;
                 }
@@ -837,7 +856,8 @@ impl KnoxStore for RelateAdapter {
                     "UNWIND $rows AS r \
                      MERGE (f:CodeFile {path: r.path}) \
                      ON CREATE SET f.valid_from = r.vf \
-                     SET f.subsystem = r.sub, f.closed_at = null",
+                     SET f.subsystem = r.sub, f.closed_at = null, f.indexed_project = r.project, \
+                         f.content_hash = r.content_hash, f.indexed_revision = r.revision",
                     file_rows,
                 )?;
 
@@ -1028,38 +1048,35 @@ impl KnoxStore for RelateAdapter {
         self.with_conn_if_open(HashSet::new(), |conn| query_code_keys(conn, true))
     }
 
-    fn close_session(&self, session_id: &SessionId, budget: usize) -> KnoxResult<HandoffDigest> {
-        self.ensure_writable()?;
-        let now = Utc::now().to_rfc3339();
-        let actions = self.with_conn(|conn| {
-            conn.query_with_params(
-                "MERGE (s:Session {id: $id}) SET s.closed_at = $closed_at",
-                params(&[("id", s_val(&session_id.0)), ("closed_at", s_val(&now))]),
-            )
-            .map_err(map_relate_err)?;
-            load_actions_with_meta(conn)
-        })?;
-        let mut lines = Vec::new();
-        let mut used = 0usize;
-        let mut truncated = false;
-        for (a, _, _, _) in actions {
-            if a.session_id.as_ref() == Some(session_id) {
-                let line = format!("[{}] {}: {}", a.id.0, a.action_type, a.summary);
-                let cost = estimate_tokens(&line);
-                if used + cost > budget && !lines.is_empty() {
-                    truncated = true;
-                    break;
-                }
-                used += cost;
-                lines.push(line);
-            }
-        }
-        Ok(HandoffDigest {
-            session_id: session_id.clone(),
-            markdown: lines.join("\n"),
-            budget_used: used,
-            truncated,
+    fn indexed_code_files(
+        &self,
+        project: &str,
+    ) -> KnoxResult<Vec<crate::storage::store::IndexedCodeFile>> {
+        self.with_conn_if_open(Vec::new(), |conn| {
+            let result = conn
+                .query_with_params(
+                    "MATCH (f:CodeFile) WHERE f.closed_at IS NULL AND f.indexed_project = $project \
+                 RETURN f.path, f.content_hash, f.indexed_revision",
+                    params(&[("project", s_val(project))]),
+                )
+                .map_err(map_relate_err)?;
+            Ok(result
+                .rows
+                .into_iter()
+                .filter_map(|row| {
+                    Some(crate::storage::store::IndexedCodeFile {
+                        path: val_as_str(row.first()?)?.to_string(),
+                        content_hash: val_as_str(row.get(1)?)?.to_string(),
+                        revision: row.get(2).and_then(val_as_str).map(str::to_owned),
+                    })
+                })
+                .collect())
         })
+    }
+
+    fn close_session(&self, session_id: &SessionId, budget: usize) -> KnoxResult<HandoffDigest> {
+        self.end_session(session_id)?;
+        self.session_digest(session_id, budget)
     }
 
     fn get_action(&self, id: &ActionId) -> KnoxResult<Option<KnoxAction>> {
@@ -1067,7 +1084,10 @@ impl KnoxStore for RelateAdapter {
         Ok(combined.remove(&id.0).map(|(a, _, _, _)| a))
     }
 
-    fn query_actions(&self, filter: &crate::core::types::QueryFilter) -> KnoxResult<Vec<KnoxAction>> {
+    fn query_actions(
+        &self,
+        filter: &crate::core::types::QueryFilter,
+    ) -> KnoxResult<Vec<KnoxAction>> {
         let combined = self.load_combined_actions()?;
         let search_lower = filter.query.as_deref().unwrap_or("").to_ascii_lowercase();
         let file_filter = filter.file_path.as_deref().map(normalize_path);
@@ -1077,11 +1097,25 @@ impl KnoxStore for RelateAdapter {
         let mut out: Vec<KnoxAction> = combined
             .into_values()
             .filter(|(_, closed, _, _)| !filter.current_only || !*closed)
+            .filter(|(a, _, _, _)| {
+                filter
+                    .session_id
+                    .as_ref()
+                    .is_none_or(|id| a.session_id.as_ref() == Some(id))
+            })
             .filter(|(a, _, _, _)| matches_project(a, project_filter))
             .filter(|(a, _, _, _)| actor_filter.is_none_or(|x| a.actor.eq_ignore_ascii_case(x)))
-            .filter(|(a, _, _, _)| type_filter.is_none_or(|x| a.action_type.eq_ignore_ascii_case(x)))
-            .filter(|(_, _, files, _)| file_filter.as_ref().is_none_or(|fp| files.iter().any(|f| f == fp)))
-            .filter(|(a, _, _, _)| search_lower.is_empty() || action_haystack(a).contains(&search_lower))
+            .filter(|(a, _, _, _)| {
+                type_filter.is_none_or(|x| a.action_type.eq_ignore_ascii_case(x))
+            })
+            .filter(|(_, _, files, _)| {
+                file_filter
+                    .as_ref()
+                    .is_none_or(|fp| files.iter().any(|f| f == fp))
+            })
+            .filter(|(a, _, _, _)| {
+                search_lower.is_empty() || action_haystack(a).contains(&search_lower)
+            })
             .map(|(a, _, _, _)| a)
             .collect();
         out.sort_by_key(|a| std::cmp::Reverse(a.timestamp));
@@ -1194,7 +1228,10 @@ impl KnoxStore for RelateAdapter {
             }
             conn.query_with_params(
                 "MATCH (p:Project {id: $id}) SET p.egress = $egress",
-                params(&[("id", s_val(project_id)), ("egress", RelateValue::Bool(allowed))]),
+                params(&[
+                    ("id", s_val(project_id)),
+                    ("egress", RelateValue::Bool(allowed)),
+                ]),
             )
             .map_err(map_relate_err)?;
             Ok(())
@@ -1209,9 +1246,7 @@ impl KnoxStore for RelateAdapter {
     ) -> KnoxResult<()> {
         self.ensure_writable()?;
         let now = Utc::now().to_rfc3339();
-        let pid_val = project_id
-            .map(|p| s_val(&p.0))
-            .unwrap_or(RelateValue::Null);
+        let pid_val = project_id.map(|p| s_val(&p.0)).unwrap_or(RelateValue::Null);
         let session = crate::core::types::Session {
             id: session_id.clone(),
             actor: actor.to_string(),
@@ -1317,15 +1352,19 @@ impl KnoxStore for RelateAdapter {
                     params(&[("id", s_val(&action_id.0))]),
                 )
                 .map_err(map_relate_err)?;
-            let Some(raw) = res.rows.first().and_then(|r| r.first()).and_then(val_as_str) else {
+            let Some(raw) = res
+                .rows
+                .first()
+                .and_then(|r| r.first())
+                .and_then(val_as_str)
+            else {
                 return Ok(Vec::new());
             };
             if raw.trim().is_empty() {
                 return Ok(Vec::new());
             }
-            serde_json::from_str::<Vec<crate::core::types::ActionDelta>>(raw).map_err(|e| {
-                KnoxError::InvalidInput(format!("Corrupt Action deltas_json: {e}"))
-            })
+            serde_json::from_str::<Vec<crate::core::types::ActionDelta>>(raw)
+                .map_err(|e| KnoxError::InvalidInput(format!("Corrupt Action deltas_json: {e}")))
         })
     }
 
@@ -1340,7 +1379,11 @@ impl KnoxStore for RelateAdapter {
                     params(&[("id", s_val(&session_id.0))]),
                 )
                 .map_err(map_relate_err)?;
-            let Some(payload) = res.rows.first().and_then(|r| r.first()).and_then(val_as_str)
+            let Some(payload) = res
+                .rows
+                .first()
+                .and_then(|r| r.first())
+                .and_then(val_as_str)
             else {
                 return Err(KnoxError::InvalidInput(format!(
                     "Session not found: {}",
@@ -1351,6 +1394,9 @@ impl KnoxStore for RelateAdapter {
                 .map_err(|e| {
                     KnoxError::InvalidInput(format!("Corrupt Session payload_json: {e}"))
                 })?;
+            if !session.is_open {
+                return Ok(session);
+            }
             session.is_open = false;
             session.ended_at = Some(now);
             let payload_json = serde_json::to_string(&session)?;
@@ -2147,6 +2193,7 @@ mod tests {
             files.push(crate::storage::store::CodeFileNode {
                 path: path.clone(),
                 subsystem: Some("core".to_string()),
+                content_hash: None,
             });
             for j in 0..4 {
                 let name = format!("fn_{i}_{j}");

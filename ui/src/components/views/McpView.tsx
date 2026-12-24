@@ -70,7 +70,7 @@ export const McpView: React.FC = () => {
   // Snippets & documentation
   const [activeTarget, setActiveTarget] = useState<ConfigTarget>("cursor");
   const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>("All");
-  const [expandedTool, setExpandedTool] = useState<string | null>("knox_get_context");
+  const [expandedTool, setExpandedTool] = useState<string | null>("knox_context");
 
   // Setup live event listener for scan logs with cancellation teardown
   useEffect(() => {

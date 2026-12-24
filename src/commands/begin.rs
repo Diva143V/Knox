@@ -22,6 +22,8 @@ pub struct BeginParams {
     /// Project scope filter (defaults to current directory ".").
     #[serde(default = "default_workspace")]
     pub workspace: String,
+    pub project: Option<String>,
+    pub session_id: Option<String>,
     pub actor: String,
     pub task: Option<String>,
     pub budget: Option<usize>,
@@ -47,6 +49,8 @@ pub struct BeginResult {
     pub scope: BeginScope,
     pub context: ContextResult,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub previous_handoff: Option<ContextResult>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
 }
 
@@ -64,15 +68,34 @@ pub fn cmd_begin(db: &KnoxDb, input: BeginParams) -> KnoxResult<BeginResult> {
         ));
     }
 
-    let workspace_str = if input.workspace.trim().is_empty() {
+    let workspace = input.project.as_deref().unwrap_or(&input.workspace).trim();
+    let workspace_str = if workspace.is_empty() {
         ".".to_string()
     } else {
-        input.workspace.trim().to_string()
+        workspace.to_string()
     };
 
-    let existing = crate::storage::sessions::find_open_session(db, actor, Some(&workspace_str))?;
+    let existing = if let Some(id) = input.session_id.as_deref() {
+        let id = crate::core::ids::SessionId::from(id);
+        let project = crate::git::resolve_project_identifier(db, &workspace_str)?;
+        let session = crate::storage::sessions::get_session(db, &id)?
+            .filter(|session| {
+                session.actor == actor
+                    && project.as_deref() == session.project_id.as_ref().map(|pid| pid.as_str())
+            })
+            .ok_or_else(|| KnoxError::SessionNotFound(id.0.clone()))?;
+        if !session.is_open {
+            return Err(KnoxError::SessionClosed(id.0));
+        }
+        Some(session)
+    } else {
+        crate::storage::sessions::find_open_session(db, actor, Some(&workspace_str))?
+    };
     let (session, resumed, parent_session) = match existing {
-        Some(session) => (session, true, None),
+        Some(session) => {
+            let parent = crate::storage::sessions::parent_session_id(db, &session.id)?;
+            (session, true, parent)
+        }
         None => {
             let session = crate::storage::sessions::start_session(db, actor, Some(&workspace_str))?;
             // Link the new session to the most recent session for the same
@@ -179,13 +202,35 @@ pub fn cmd_begin(db: &KnoxDb, input: BeginParams) -> KnoxResult<BeginResult> {
         }
     }
 
+    let total_budget = input.budget.unwrap_or(DEFAULT_CONTEXT_BUDGET);
+    let previous_handoff = parent_session
+        .as_ref()
+        .filter(|_| total_budget > 1)
+        .map(|id| {
+            cmd_context(
+                db,
+                ContextParams {
+                    session_id: Some(id.to_string()),
+                    project: Some(workspace_str.clone()),
+                    current_only: Some(true),
+                    budget: Some(total_budget / 2),
+                    format: Some("compact".into()),
+                    ..Default::default()
+                },
+            )
+        })
+        .transpose()?;
     let context_params = ContextParams {
         session_id: Some(session.id.to_string()),
-        project: Some(input.workspace.clone()),
+        project: Some(workspace_str.clone()),
         actor: Some(actor.to_string()),
         query: input.task.clone(),
         current_only: Some(true),
-        budget: input.budget.or(Some(DEFAULT_CONTEXT_BUDGET)),
+        budget: Some(if previous_handoff.is_some() {
+            total_budget.div_ceil(2)
+        } else {
+            total_budget
+        }),
         format: Some("compact".to_string()),
         ..Default::default()
     };
@@ -223,6 +268,7 @@ pub fn cmd_begin(db: &KnoxDb, input: BeginParams) -> KnoxResult<BeginResult> {
             actions_captured,
         },
         context,
+        previous_handoff,
         reason,
     })
 }

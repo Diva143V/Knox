@@ -336,8 +336,16 @@ pub struct AskArgs {
 #[derive(Args, Clone, Debug, PartialEq, Eq)]
 pub struct CheckArgs {
     /// Target file paths to verify against active architectural constraints.
-    #[arg(required = true)]
+    #[arg(required_unless_present_any = ["staged", "worktree"])]
     pub files: Vec<String>,
+
+    /// Review the Git index before committing.
+    #[arg(long, conflicts_with_all = ["worktree", "files"])]
+    pub staged: bool,
+
+    /// Review staged, unstaged, and untracked worktree changes.
+    #[arg(long, conflicts_with = "files")]
+    pub worktree: bool,
 
     /// Proposed intention or action description to test against rejected alternatives.
     #[arg(short, long)]

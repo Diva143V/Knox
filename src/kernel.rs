@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use chrono::Utc;
@@ -13,7 +13,7 @@ use crate::core::ids::{ActionId, ProjectId, SessionId};
 use crate::core::ledger::{TokenEntry, TokenLedger};
 use crate::core::telemetry::{OtelSpan, SpanWriter};
 use crate::core::tools_catalog::{LISTED_TOOL_NAMES, TOOL_COUNT};
-use crate::core::types::{KnoxAction, UpdateReport};
+use crate::core::types::{KnoxAction, Session, UpdateReport};
 use crate::models::profile::ModelProfileKind;
 use crate::models::router::ModelRouter;
 use crate::models::traits::AskRequest;
@@ -25,6 +25,24 @@ use crate::storage::store::{
 const MAX_FILES_MEASURED: usize = 20;
 /// Maximum avoided raw file-read tokens attributed to a single tool invocation.
 pub const MAX_AVOIDED_TOKENS_PER_CALL: usize = 4_000;
+
+fn session_argument<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
+    args.get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+}
+
+fn session_budget(args: &Value, default: usize) -> KnoxResult<usize> {
+    match args.get("budget") {
+        None => Ok(default),
+        Some(budget) => budget
+            .as_u64()
+            .filter(|value| (1..=4000).contains(value))
+            .map(|value| value as usize)
+            .ok_or_else(|| KnoxError::InvalidInput("budget must be between 1 and 4000".into())),
+    }
+}
 
 fn resolve_safe_workspace_path(raw: &str, cwd: &Path) -> Option<PathBuf> {
     let candidate = Path::new(raw);
@@ -149,6 +167,7 @@ pub struct KnoxKernel {
     profile_id: String,
     egress_enabled: bool,
     schema_tax_per_call: usize,
+    session_operations: Arc<Mutex<()>>,
 }
 
 impl KnoxKernel {
@@ -167,6 +186,7 @@ impl KnoxKernel {
             profile_id: profile_id.into(),
             egress_enabled,
             schema_tax_per_call: 0,
+            session_operations: Arc::new(Mutex::new(())),
         }
     }
 
@@ -223,9 +243,153 @@ impl KnoxKernel {
         res
     }
 
-    /// Starts or resumes a scoped session and returns budgeted context.
+    /// Retrieves the project context used to start a task.
     pub fn begin(&self, scope: ContextScope, budget: usize) -> KnoxResult<ContextResult> {
         self.retrieve_context_and_emit("knox_begin", scope, budget)
+    }
+
+    /// Starts or resumes a session for a project and actor, with the preceding handoff when available.
+    pub fn begin_session(
+        &self,
+        args: &Value,
+        actor: &str,
+        default_project: &str,
+    ) -> KnoxResult<Value> {
+        let _guard = self
+            .session_operations
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        let project = session_argument(args, "project")
+            .or_else(|| session_argument(args, "workspace"))
+            .unwrap_or(default_project);
+        if actor.trim().is_empty() || project.trim().is_empty() {
+            return Err(KnoxError::NoScope(
+                "A project and actor are required".into(),
+            ));
+        }
+        let project_id = ProjectId::from(project);
+        let budget = session_budget(args, crate::core::budget::DEFAULT_CONTEXT_BUDGET)?;
+        let sessions = self.store.list_sessions(0)?;
+        let mut matching = sessions.iter().filter(|session| {
+            session.actor == actor && session.project_id.as_ref() == Some(&project_id)
+        });
+        let requested = session_argument(args, "session_id").map(SessionId::from);
+        let existing = if let Some(id) = requested.as_ref() {
+            let session = self.session_for(id, actor, Some(&project_id))?;
+            if !session.is_open {
+                return Err(KnoxError::SessionClosed(id.0.clone()));
+            }
+            Some(session)
+        } else {
+            matching.clone().find(|s| s.is_open).cloned()
+        };
+        let parent = matching.find(|s| {
+            !s.is_open
+                && existing
+                    .as_ref()
+                    .is_none_or(|current| s.started_at <= current.started_at)
+        });
+        let context = self.begin(
+            ContextScope {
+                project: Some(project.to_string()),
+                query: session_argument(args, "task")
+                    .or_else(|| session_argument(args, "query"))
+                    .map(str::to_owned),
+                ..ContextScope::default()
+            },
+            if parent.is_some() {
+                budget.div_ceil(2)
+            } else {
+                budget
+            },
+        )?;
+        let previous_handoff = parent
+            .filter(|_| budget > 1)
+            .map(|s| self.store.session_digest(&s.id, budget / 2))
+            .transpose()?;
+        let resumed = existing.is_some();
+        let session_id = if let Some(session) = existing {
+            session.id
+        } else {
+            let id = SessionId::from(format!("ses_{}", uuid::Uuid::new_v4().simple()));
+            self.store.start_session(&id, actor, Some(&project_id))?;
+            id
+        };
+        Ok(serde_json::json!({
+            "scope": {"session_id": session_id, "project": project, "actor": actor,
+                      "resumed": resumed, "parent_session_id": parent.map(|s| &s.id)},
+            "context": context,
+            "previous_handoff": previous_handoff,
+        }))
+    }
+
+    pub fn session_for(
+        &self,
+        id: &SessionId,
+        actor: &str,
+        project: Option<&ProjectId>,
+    ) -> KnoxResult<Session> {
+        self.store
+            .get_session(id)?
+            .filter(|s| {
+                s.actor == actor && project.is_none_or(|p| s.project_id.as_ref() == Some(p))
+            })
+            .ok_or_else(|| KnoxError::SessionNotFound(id.0.clone()))
+    }
+
+    /// Records MCP actions using the Session's existing scope and owner.
+    pub fn record_scoped(&self, mut batch: WriteBatch) -> KnoxResult<WriteReceipt> {
+        let _guard = self
+            .session_operations
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        if let Some(id) = &batch.session_id {
+            let session = self.session_for(id, &batch.actor, batch.project_id.as_ref())?;
+            if !session.is_open {
+                return Err(KnoxError::SessionClosed(id.0.clone()));
+            }
+            batch.project_id = session.project_id;
+            for action in &batch.actions {
+                if action.session_id.as_ref().is_some_and(|value| value != id)
+                    || action
+                        .project_id
+                        .as_ref()
+                        .is_some_and(|value| Some(value) != batch.project_id.as_ref())
+                {
+                    return Err(KnoxError::CrossProject(
+                        "An entry differs from the Session scope".into(),
+                    ));
+                }
+            }
+        } else if batch
+            .actions
+            .iter()
+            .any(|action| action.session_id.is_some())
+        {
+            return Err(KnoxError::InvalidInput(
+                "Specify session_id on the batch".into(),
+            ));
+        }
+        self.record(batch)
+    }
+
+    pub fn handoff_scoped(
+        &self,
+        args: &Value,
+        actor: &str,
+    ) -> KnoxResult<(Session, HandoffDigest)> {
+        let _guard = self
+            .session_operations
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        let id = session_argument(args, "session_id")
+            .map(SessionId::from)
+            .ok_or_else(|| KnoxError::InvalidInput("session_id is required".into()))?;
+        let project = session_argument(args, "project").map(ProjectId::from);
+        let session = self.session_for(&id, actor, project.as_ref())?;
+        let budget = session_budget(args, crate::core::budget::DEFAULT_HANDOFF_BUDGET)?;
+        let digest = self.handoff(&id, budget)?;
+        Ok((session, digest))
     }
 
     /// Retrieves budgeted context matching `scope`.
@@ -499,6 +663,11 @@ impl KnoxKernel {
 
     /// Dispatches one of the 8 canonical MCP tools through this kernel.
     pub fn dispatch_tool(&self, name: &str, args: &Value, actor: &str) -> KnoxResult<Value> {
+        if !args.is_null() && !args.is_object() {
+            return Err(KnoxError::InvalidInput(
+                "Tool arguments must be an object".into(),
+            ));
+        }
         let opt_str = |key: &str| {
             args.get(key)
                 .and_then(Value::as_str)
@@ -521,35 +690,80 @@ impl KnoxKernel {
         };
 
         match name {
-            "knox_context" | "knox_begin" => {
+            "knox_begin" => {
+                let mut scoped_args = args.clone();
+                if session_argument(args, "project").is_none() {
+                    let workspace = session_argument(args, "workspace").unwrap_or(".");
+                    if Path::new(workspace).is_dir()
+                        && let Ok(checkout) =
+                            crate::git::review::ReviewCheckout::discover(Path::new(workspace))
+                    {
+                        let project = crate::commands::review::local_project(
+                            self.store.as_ref(),
+                            &checkout,
+                            None,
+                        )?;
+                        scoped_args["project"] = Value::String(project);
+                    }
+                }
+                self.begin_session(
+                    &scoped_args,
+                    session_argument(args, "actor").unwrap_or(actor),
+                    ".",
+                )
+            }
+            "knox_context" => {
                 let budget = args
                     .get("budget")
                     .and_then(Value::as_u64)
                     .map(|n| n as usize)
                     .unwrap_or(1200);
+                let mut files = str_vec("files");
+                if let Some(path) = opt_str("file_path") {
+                    files.push(path);
+                }
                 let scope = ContextScope {
                     project: opt_str("project"),
-                    files: str_vec("files"),
+                    files,
                     symbols: str_vec("symbols"),
                     query: opt_str("query"),
                     cursor: opt_str("cursor"),
                 };
-                let res = if name == "knox_begin" {
-                    self.begin(scope, budget)?
-                } else {
-                    self.context(scope, budget)?
-                };
+                let res = self.context(scope, budget)?;
                 Ok(serde_json::to_value(res)?)
             }
             "knox_check" => {
-                let report = self.check(GuardrailCheck {
+                let check = GuardrailCheck {
                     project: opt_str("project"),
                     files: str_vec("files"),
                     symbols: str_vec("symbols"),
                     intent: opt_str("intent"),
                     strict: args.get("strict").and_then(Value::as_bool).unwrap_or(false),
-                })?;
-                Ok(serde_json::to_value(report)?)
+                };
+                use crate::git::review::ReviewMode;
+                let mode = match session_argument(args, "mode") {
+                    None | Some("files") => return Ok(serde_json::to_value(self.check(check)?)?),
+                    Some("staged") => ReviewMode::Staged,
+                    Some("worktree") => ReviewMode::Worktree,
+                    Some(mode) => {
+                        return Err(KnoxError::InvalidInput(format!(
+                            "Unknown review mode: {mode}"
+                        )));
+                    }
+                };
+                if !check.files.is_empty() || !check.symbols.is_empty() {
+                    return Err(KnoxError::InvalidInput(
+                        "Use Git review mode or explicit files and symbols".into(),
+                    ));
+                }
+                Ok(serde_json::to_value(
+                    crate::commands::review::review_changes(
+                        self.store.as_ref(),
+                        &std::env::current_dir()?,
+                        mode,
+                        check,
+                    )?,
+                )?)
             }
             "knox_trace" => {
                 let anchor = match (
@@ -657,10 +871,10 @@ impl KnoxKernel {
                 let batch = WriteBatch {
                     project_id,
                     session_id,
-                    actor: actor.to_string(),
+                    actor: session_argument(args, "actor").unwrap_or(actor).to_string(),
                     actions,
                 };
-                Ok(serde_json::to_value(self.record(batch)?)?)
+                Ok(serde_json::to_value(self.record_scoped(batch)?)?)
             }
             "knox_update" => {
                 let transcript_path = opt_str("transcript_path");
@@ -677,14 +891,16 @@ impl KnoxKernel {
                 )?)?)
             }
             "knox_handoff" => {
-                let sid =
-                    SessionId::from(opt_str("session_id").unwrap_or_else(|| "default".into()));
-                let budget = args
-                    .get("budget")
-                    .and_then(Value::as_u64)
-                    .map(|n| n as usize)
-                    .unwrap_or(800);
-                Ok(serde_json::to_value(self.handoff(&sid, budget)?)?)
+                let owner = session_argument(args, "session_id")
+                    .map(|id| self.store.get_session(&SessionId::from(id)))
+                    .transpose()?
+                    .flatten()
+                    .map(|session| session.actor);
+                let actor = session_argument(args, "actor")
+                    .or(owner.as_deref())
+                    .unwrap_or(actor);
+                let (_, digest) = self.handoff_scoped(args, actor)?;
+                Ok(serde_json::to_value(digest)?)
             }
             _ => Err(KnoxError::InvalidInput(format!(
                 "Unknown Knox tool: {name}"

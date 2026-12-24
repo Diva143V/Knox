@@ -47,452 +47,99 @@ export const CATEGORY_BADGE: Record<
   Lifecycle: "secondary",
 };
 
+function parameter(name: string, type: string, description: string, required = false) {
+  return { name, type, description, required };
+}
+
 export const MCP_TOOLS: McpTool[] = [
   {
-    name: "knox_get_context",
+    name: "knox_begin",
+    category: "Lifecycle",
+    description: "Starts or resumes a Session and returns scoped context and the previous handoff when available.",
+    parameters: [
+      parameter("actor", "string", "Coding agent or local author", true),
+      parameter("workspace", "string", "Project identifier"),
+      parameter("task", "string", "Task used to retrieve relevant context"),
+      parameter("session_id", "string", "Explicit open Session to resume"),
+    ],
+    schemaExample: { actor: "codex", workspace: "demo", task: "Review parser changes" },
+  },
+  {
+    name: "knox_context",
     category: "Read",
-    description:
-      "Returns active, non-superseded decisions, plans, and actions for a file or project in compact Markdown digest format.",
+    description: "Returns a compact brief for the project, files, symbols, or a query.",
     parameters: [
-      {
-        name: "file_path",
-        type: "string",
-        required: false,
-        description: "Specific repository file path to inspect",
-      },
-      {
-        name: "project",
-        type: "string",
-        required: false,
-        description: "Project name or root identifier",
-      },
-      {
-        name: "current_only",
-        type: "boolean",
-        required: false,
-        description: "Filter out superseded actions (default: true)",
-      },
-      {
-        name: "limit",
-        type: "number",
-        required: false,
-        description: "Max results to return (default: 50)",
-      },
-      {
-        name: "format",
-        type: "string",
-        required: false,
-        description: "Output format: 'markdown' (compact, default) or 'json'",
-      },
+      parameter("view", "string", "context, file, symbol, or query", true),
+      parameter("project", "string", "Project identifier"),
+      parameter("files", "string[]", "Files to retrieve context for"),
     ],
-    schemaExample: { file_path: "src/parser.rs", current_only: true, format: "markdown" },
+    schemaExample: { view: "file", project: "demo", file_path: "src/parser.rs" },
   },
   {
-    name: "knox_get_history",
-    category: "Read",
-    description:
-      "Returns a chronologically ordered causal trail of actions and edits for a file or directory.",
-    parameters: [
-      {
-        name: "file_path",
-        type: "string",
-        required: true,
-        description: "File or directory path to inspect causal history for",
-      },
-      {
-        name: "limit",
-        type: "number",
-        required: false,
-        description: "Maximum history entries (default: 50)",
-      },
-    ],
-    schemaExample: { file_path: "src/main.rs", limit: 25 },
-  },
-  {
-    name: "knox_record_action",
-    category: "Write",
-    description:
-      "Records an atomic agent action with touched files, code symbols, and semantic causal relations. Smart auto-session binds automatically if session_id is omitted.",
-    parameters: [
-      {
-        name: "session_id",
-        type: "string",
-        required: false,
-        description: "Enclosing session identifier. If omitted, Knox binds to the active session or creates one automatically.",
-      },
-      {
-        name: "actor",
-        type: "string",
-        required: true,
-        description: "Agent name (e.g. gemini, cursor, claude, antigravity)",
-      },
-      {
-        name: "action_type",
-        type: "string",
-        required: true,
-        description: "Action intent: write | debug | plan | review | refactor | decide",
-      },
-      {
-        name: "summary",
-        type: "string",
-        required: true,
-        description: "Concise summary of action or structural modification performed",
-      },
-      {
-        name: "files",
-        type: "string[]",
-        required: false,
-        description: "List of touched file paths",
-      },
-      {
-        name: "symbols",
-        type: "string[]",
-        required: false,
-        description: "Functions, classes, structs touched (e.g. ['useLivePhysics', 'McpServer'])",
-      },
-      {
-        name: "relations",
-        type: "object[]",
-        required: false,
-        description: "Causal relations: [{ target_id: string, relation_type: 'depends_on' | 'implements' | 'verifies' | 'relates_to' | 'reverts' }]",
-      },
-      {
-        name: "context_summary",
-        type: "string",
-        required: false,
-        description: "High-level goal or reason for the edit",
-      },
-      {
-        name: "tags",
-        type: "string[]",
-        required: false,
-        description: "Topic and domain tags",
-      },
-      {
-        name: "confidence",
-        type: "number",
-        required: false,
-        description: "Confidence score (0.0 to 1.0)",
-      },
-    ],
-    schemaExample: {
-      actor: "antigravity",
-      action_type: "write",
-      summary: "Implemented D3 Cosmos live physics Knowledge Graph",
-      files: ["ui/src/components/graph/KnoxGraphCanvas.tsx"],
-      symbols: ["useLivePhysics", "CircleNode"],
-      relations: [{ target_id: "act-042", relation_type: "implements" }],
-    },
-  },
-  {
-    name: "knox_record_decision",
-    category: "Write",
-    description:
-      "Records an architectural choice, ADR decision, or structural trade-off with rationale and rejected alternatives.",
-    parameters: [
-      {
-        name: "session_id",
-        type: "string",
-        required: false,
-        description: "Enclosing session identifier (auto-created if omitted)",
-      },
-      {
-        name: "actor",
-        type: "string",
-        required: true,
-        description: "Agent or engineer decision-maker",
-      },
-      {
-        name: "summary",
-        type: "string",
-        required: true,
-        description: "Decision summary or ADR title",
-      },
-      {
-        name: "rationale",
-        type: "string",
-        required: false,
-        description: "Reasoning and architectural context behind the decision",
-      },
-      {
-        name: "alternatives",
-        type: "string[]",
-        required: false,
-        description: "Design options considered but rejected and why",
-      },
-      {
-        name: "files",
-        type: "string[]",
-        required: false,
-        description: "Files impacted by this decision",
-      },
-      {
-        name: "confidence",
-        type: "number",
-        required: false,
-        description: "Confidence score (0.0 to 1.0)",
-      },
-    ],
-    schemaExample: {
-      actor: "cursor",
-      summary: "Use D3 force simulation for Cosmos knowledge graph",
-      rationale: "Natural element circle clustering and real-time motion physics",
-      alternatives: ["Static canvas", "Full canvas rerendering"],
-    },
-  },
-  {
-    name: "knox_record_batch",
-    category: "Write",
-    description:
-      "Atomically records multiple actions and their relations in a single transactional batch, minimizing round-trips.",
-    parameters: [
-      {
-        name: "session_id",
-        type: "string",
-        required: false,
-        description: "Enclosing session identifier (auto-created if omitted)",
-      },
-      {
-        name: "actor",
-        type: "string",
-        required: true,
-        description: "Agent performing the batch operations",
-      },
-      {
-        name: "actions",
-        type: "object[]",
-        required: true,
-        description: "Array of action objects (action_type, summary, files, symbols, relations)",
-      },
-    ],
-    schemaExample: {
-      actor: "gemini",
-      actions: [
-        { action_type: "write", summary: "Added CircleNode component", files: ["ui/src/components/graph/CircleNode.tsx"] },
-        { action_type: "write", summary: "Added useLivePhysics hook", files: ["ui/src/hooks/useLivePhysics.ts"] },
-      ],
-    },
-  },
-  {
-    name: "knox_get_lineage",
-    category: "Graph",
-    description:
-      "Recursively traces causal dependencies (depends_on, implements, reverts) upstream or downstream from an action or file.",
-    parameters: [
-      {
-        name: "action_id",
-        type: "string",
-        required: false,
-        description: "Starting action ID",
-      },
-      {
-        name: "file_path",
-        type: "string",
-        required: false,
-        description: "Starting file path to resolve lineage from",
-      },
-      {
-        name: "depth",
-        type: "number",
-        required: false,
-        description: "Maximum recursion depth (default: 5)",
-      },
-      {
-        name: "direction",
-        type: "string",
-        required: false,
-        description: "Traversal direction: 'upstream', 'downstream', or 'both' (default: 'both')",
-      },
-    ],
-    schemaExample: { action_id: "act-042", depth: 4, direction: "both" },
-  },
-  {
-    name: "knox_get_impact",
-    category: "Graph",
-    description:
-      "Computes the blast radius of modifying a file or action, uncovering all dependent files, actions, and active decisions.",
-    parameters: [
-      {
-        name: "file_path",
-        type: "string",
-        required: false,
-        description: "Target file path to evaluate blast radius for",
-      },
-      {
-        name: "action_id",
-        type: "string",
-        required: false,
-        description: "Target action ID to evaluate blast radius for",
-      },
-      {
-        name: "max_depth",
-        type: "number",
-        required: false,
-        description: "Traversal depth limit (default: 3)",
-      },
-    ],
-    schemaExample: { file_path: "src/mcp/format.rs", max_depth: 3 },
-  },
-  {
-    name: "knox_get_path",
-    category: "Graph",
-    description:
-      "Finds the causal or semantic path connecting two actions or files across the Knox knowledge graph.",
-    parameters: [
-      {
-        name: "from_action_id",
-        type: "string",
-        required: false,
-        description: "Starting action identifier",
-      },
-      {
-        name: "to_action_id",
-        type: "string",
-        required: false,
-        description: "Target action identifier",
-      },
-      {
-        name: "from_file",
-        type: "string",
-        required: false,
-        description: "Starting file path",
-      },
-      {
-        name: "to_file",
-        type: "string",
-        required: false,
-        description: "Target file path",
-      },
-      {
-        name: "max_depth",
-        type: "number",
-        required: false,
-        description: "Maximum path depth (default: 6)",
-      },
-    ],
-    schemaExample: { from_file: "ui/src/types/knox.ts", to_file: "ui/src/components/views/McpView.tsx" },
-  },
-  {
-    name: "knox_check_guardrails",
+    name: "knox_check",
     category: "Safety",
-    description:
-      "Validates a proposed modification against active ADRs and architectural constraints, returning warnings before code is modified.",
+    description: "Checks Guardrails for explicit files, or reviews staged or working-tree changes in local MCP.",
     parameters: [
-      {
-        name: "files",
-        type: "string[]",
-        required: false,
-        description: "File paths to check against recorded ADR constraints",
-      },
-      {
-        name: "proposed_action",
-        type: "string",
-        required: false,
-        description: "Summary or plan of the proposed modification",
-      },
-      {
-        name: "strict",
-        type: "boolean",
-        required: false,
-        description: "Treat warnings as blocking violations (default: false)",
-      },
+      parameter("mode", "string", "files, staged, or worktree. Git review modes use local MCP."),
+      parameter("files", "string[]", "Target files for explicit-file checks"),
+      parameter("intent", "string", "Proposed change"),
+      parameter("strict", "boolean", "Fail change review on confirmed violations or incomplete evidence"),
     ],
-    schemaExample: {
-      files: ["src/storage/mod.rs"],
-      proposed_action: "Replace SQLite with in-memory HashMap persistence",
-    },
+    schemaExample: { mode: "staged", project: "demo", strict: true },
   },
   {
-    name: "knox_search",
+    name: "knox_trace",
+    category: "Graph",
+    description: "Follows lineage or downstream impact from an Action or file.",
+    parameters: [
+      parameter("from", "string", "Action ID to trace from"),
+      parameter("file_path", "string", "File path to trace from"),
+      parameter("direction", "string", "ancestors, descendants, impact, or both"),
+    ],
+    schemaExample: { file_path: "src/parser.rs", direction: "impact" },
+  },
+  {
+    name: "knox_record",
+    category: "Write",
+    description: "Records a batch of engineering Actions and returns the committed IDs.",
+    parameters: [
+      parameter("actor", "string", "Coding agent or local author", true),
+      parameter("project", "string", "Project identifier", true),
+      parameter("session_id", "string", "Open Session that owns these Actions"),
+      parameter("entries", "object[]", "Structured engineering Actions", true),
+    ],
+    schemaExample: { actor: "codex", project: "demo", session_id: "<session id>", entries: [{ kind: "decision", summary: "Keep parser errors structured", files: ["src/parser.rs"] }] },
+  },
+  {
+    name: "knox_handoff",
+    category: "Lifecycle",
+    description: "Closes a Session and returns its handoff digest.",
+    parameters: [
+      parameter("session_id", "string", "Session ID returned by knox_begin", true),
+      parameter("budget", "number", "Maximum digest token budget"),
+    ],
+    schemaExample: { session_id: "<session id>", budget: 800 },
+  },
+  {
+    name: "knox_ask",
     category: "Query",
-    description:
-      "Full-text search (FTS5) across past actions, decisions, file paths, code symbols, and rationales.",
+    description: "Answers an architecture question using available project evidence.",
     parameters: [
-      {
-        name: "query",
-        type: "string",
-        required: true,
-        description: "Search keyword, file path, symbol, or FTS expression",
-      },
-      {
-        name: "limit",
-        type: "number",
-        required: false,
-        description: "Maximum number of results (default: 20)",
-      },
+      parameter("question", "string", "Question about the codebase", true),
+      parameter("project", "string", "Project identifier", true),
     ],
-    schemaExample: { query: "live physics simulation", limit: 10 },
+    schemaExample: { project: "demo", question: "Why are parser errors structured?" },
   },
   {
-    name: "knox_list_stale",
-    category: "Query",
-    description:
-      "Finds files whose code has evolved since an agent last recorded an action or assumption.",
-    parameters: [
-      {
-        name: "project",
-        type: "string",
-        required: false,
-        description: "Project identifier",
-      },
-      {
-        name: "threshold_days",
-        type: "number",
-        required: false,
-        description: "Days without updates to consider stale (default: 7)",
-      },
-    ],
-    schemaExample: { threshold_days: 14 },
-  },
-  {
-    name: "knox_scan_staged",
+    name: "knox_update",
     category: "Scanner",
-    description:
-      "Analyzes currently git-staged changes against Knox knowledge to detect architectural conflicts.",
+    description: "Incrementally ingests new lines from supported transcripts.",
     parameters: [
-      {
-        name: "repo_path",
-        type: "string",
-        required: false,
-        description: "Path to git repository (default: current working directory)",
-      },
+      parameter("project", "string", "Project identifier"),
+      parameter("transcript_path", "string", "Path visible to the Knox server"),
+      parameter("discover", "boolean", "Discover supported transcripts"),
     ],
-    schemaExample: { repo_path: "." },
-  },
-  {
-    name: "knox_start_session",
-    category: "Lifecycle",
-    description:
-      "Explicitly initiates an agent interaction session with optional topic tags and metadata.",
-    parameters: [
-      {
-        name: "actor",
-        type: "string",
-        required: true,
-        description: "Agent or tool initiating the session",
-      },
-      {
-        name: "topic",
-        type: "string",
-        required: false,
-        description: "High-level goal or task description",
-      },
-    ],
-    schemaExample: { actor: "gemini", topic: "Implement MCP tool provider" },
-  },
-  {
-    name: "knox_end_session",
-    category: "Lifecycle",
-    description: "Closes an active agent session and calculates duration metrics.",
-    parameters: [
-      {
-        name: "session_id",
-        type: "string",
-        required: true,
-        description: "Session identifier to finalize",
-      },
-    ],
-    schemaExample: { session_id: "s-001" },
+    schemaExample: { project: "demo", discover: true },
   },
 ];
 

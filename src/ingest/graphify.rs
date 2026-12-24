@@ -73,6 +73,7 @@ impl DeltaBuilder {
         self.files.push(CodeFileNode {
             path,
             subsystem: subsystem.map(ToString::to_string),
+            content_hash: None,
         });
     }
 

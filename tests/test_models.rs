@@ -58,6 +58,9 @@ fn test_h1_clean_machine_promise_off_by_default() {
         project: None,
         strict_citations: true,
         history: Vec::new(),
+        edges: Vec::new(),
+        enable_thinking: None,
+        attachments: Vec::new(),
     };
     let answered = router
         .answer(&ask_req, std::slice::from_ref(&candidate))
@@ -160,6 +163,9 @@ fn test_h1_five_model_traits_mock_implementation() {
         project: None,
         strict_citations: true,
         history: Vec::new(),
+        edges: Vec::new(),
+        enable_thinking: None,
+        attachments: Vec::new(),
     };
     let resp = mock
         .answer(&ask_req, std::slice::from_ref(&action_sqlite))
