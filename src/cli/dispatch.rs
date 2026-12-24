@@ -1001,6 +1001,7 @@ pub fn handle_update_store(
         args.path.as_deref(),
         args.project.as_deref(),
         args.discover,
+        None,
     )?;
 
     if args.json {

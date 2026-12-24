@@ -147,6 +147,100 @@ fn test_update_mcp_handler_execution() {
 }
 
 #[test]
+fn test_kernel_knox_update_ingests_transcript_incrementally() {
+    use knox::core::ledger::InMemoryLedger;
+    use knox::kernel::KnoxKernel;
+    use knox::storage::relate_adapter::{OpenMode, RelateAdapter, RelateConfig};
+    use std::sync::Arc;
+
+    let store_dir = tempfile::tempdir().unwrap();
+    let transcript_dir = tempfile::tempdir().unwrap();
+    let transcript_path = transcript_dir.path().join("session.jsonl");
+    fs::write(&transcript_path, sample_transcript_content()).unwrap();
+
+    let store = Arc::new(
+        RelateAdapter::open(RelateConfig::new(store_dir.path(), OpenMode::ReadWrite)).unwrap(),
+    );
+    let kernel = KnoxKernel::new(
+        store.clone(),
+        Arc::new(InMemoryLedger::new()),
+        "repo-update",
+        false,
+    );
+
+    let args = json!({
+        "transcript_path": transcript_path.display().to_string(),
+        "project": "demo",
+        "discover": false
+    });
+
+    let first = kernel
+        .dispatch_tool("knox_update", &args, "tester")
+        .unwrap();
+    assert!(
+        first["actions_imported"].as_u64().unwrap_or(0) > 0,
+        "RelateDB knox_update must ingest transcript actions, got {first}"
+    );
+    assert!(first.get("committed_ids").is_none());
+    assert!(
+        first["markdown"]
+            .as_str()
+            .unwrap_or("")
+            .contains("Actions Imported")
+    );
+
+    use knox::storage::store::{ContextScope, KnoxStore};
+    let projects = store.list_projects().unwrap();
+    assert!(
+        projects.iter().any(|p| p.id.as_str() == "demo"),
+        "knox_update must create the requested project, got {projects:?}"
+    );
+    let ctx = kernel
+        .context(
+            ContextScope {
+                project: Some("demo".to_string()),
+                ..Default::default()
+            },
+            2048,
+        )
+        .unwrap();
+    assert!(
+        !ctx.actions.is_empty(),
+        "imported transcript actions must be scoped to the requested project"
+    );
+    assert!(
+        ctx.actions
+            .iter()
+            .all(|a| a.project_id.as_ref().map(|p| p.as_str()) == Some("demo")),
+        "all imported actions must carry project_id=demo"
+    );
+
+    let second = kernel
+        .dispatch_tool("knox_update", &args, "tester")
+        .unwrap();
+    assert_eq!(
+        second["actions_imported"].as_u64().unwrap_or(u64::MAX),
+        0,
+        "second knox_update call must import 0 new lines, got {second}"
+    );
+
+    let recorded = kernel
+        .dispatch_tool(
+            "knox_record",
+            &json!({
+                "project": "demo",
+                "entries": [{
+                    "kind": "decision",
+                    "summary": "Keep explicit recording for decisions"
+                }]
+            }),
+            "tester",
+        )
+        .unwrap();
+    assert_eq!(recorded["committed_ids"].as_array().unwrap().len(), 1);
+}
+
+#[test]
 fn test_begin_discovery_fallback_soft_fail() {
     let db = KnoxDb::open_memory().unwrap();
     let temp = tempfile::tempdir().unwrap();

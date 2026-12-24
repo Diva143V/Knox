@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use knox::core::ledger::JsonlLedgerAdapter;
@@ -33,6 +34,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     if let Ok(auth_server) = std::env::var("KNOX_AUTH_SERVER") {
         config = config.with_authorization_server(auth_server);
+    }
+    if let Ok(transcript_root) = std::env::var("KNOX_GATEWAY_TRANSCRIPT_ROOT") {
+        let trimmed = transcript_root.trim();
+        if !trimmed.is_empty() {
+            config = config.with_transcript_root(PathBuf::from(trimmed));
+        }
     }
 
     let allowed_teams: Vec<String> = std::env::var("KNOX_ALLOWED_TEAMS")
@@ -184,7 +191,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     eprintln!(
-        "knox-gateway config: bind={bind}, profile={profile_id}, egress={egress}, origins={}, public_url={}, auth_server={}, allowed_teams={}",
+        "knox-gateway config: bind={bind}, profile={profile_id}, egress={egress}, origins={}, public_url={}, auth_server={}, allowed_teams={}, transcript_root={}",
         if config.allowed_origins.is_empty() {
             "<none>".to_string()
         } else {
@@ -196,7 +203,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "<any>".to_string()
         } else {
             allowed_teams.join(",")
-        }
+        },
+        config
+            .transcript_root
+            .as_deref()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|| "<unset>".to_string())
     );
 
     let has_static = !static_auth.is_empty();
