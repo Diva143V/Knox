@@ -121,6 +121,10 @@ server {
 
 ## MCP `2026-07-28` Client Connection Example
 
+`knox_begin`, `knox_record`, and `knox_handoff` require write scope. Session calls use the authenticated principal and organization. Use the Session ID from `knox_begin` to record work and hand off. Successful tool calls return MCP content blocks, and tool execution failures set `isError`.
+
+Remote `knox_check` accepts explicit files or symbols. Use local Knox for staged or working-tree review.
+
 ### Client Config (JSON)
 
 ```json

@@ -260,6 +260,7 @@ fn seed_task_relate(fixture: &TaskFixture) -> (tempfile::TempDir, RelateAdapter)
         .map(|path| CodeFileNode {
             path: path.clone(),
             subsystem: Some(fixture.category.clone()),
+            content_hash: None,
         })
         .collect();
     relate

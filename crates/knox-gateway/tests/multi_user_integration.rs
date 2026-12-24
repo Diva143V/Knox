@@ -59,6 +59,97 @@ fn req(method: &str, path: &str, token: &str, body: &str) -> HttpRequest {
 }
 
 #[test]
+fn mcp_sessions_follow_authenticated_actor_and_project() {
+    let (gateway, _) = make_gateway();
+    let gateway = gateway.with_org_kernel(
+        "acme",
+        Arc::new(knox::kernel::KnoxKernel::new(
+            Arc::new(knox::storage::fake_store::FakeStore::new()),
+            Arc::new(knox::core::ledger::InMemoryLedger::new()),
+            "acme",
+            false,
+        )),
+    );
+    let call = |token, name, arguments| {
+        let response = gateway.handle(&req(
+            "POST",
+            "/mcp",
+            token,
+            &json!({
+                "jsonrpc":"2.0", "id":1, "method":"tools/call",
+                "params":{"name":name,"arguments":arguments}
+            })
+            .to_string(),
+        ));
+        assert_eq!(response.status, 200);
+        let wire: Value = serde_json::from_str(&response.body).unwrap();
+        let result = &wire["result"];
+        assert_eq!(result["content"][0]["type"], "text", "{wire}");
+        result.clone()
+    };
+    let data = |result: Value| -> Value {
+        assert_ne!(result["isError"], true, "{result}");
+        serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap()
+    };
+    let began = data(call(
+        "tok-admin",
+        "knox_begin",
+        json!({"project":"demo", "actor":"bob"}),
+    ));
+    assert_eq!(began["scope"]["actor"], "alice");
+    let session = began["scope"]["session_id"].as_str().unwrap();
+    let record = json!({"project":"demo","session_id":session,
+        "entries":[{"action_type":"decision","summary":"Use a scoped parser context"}]});
+    assert_eq!(
+        call("tok-member", "knox_record", record.clone())["isError"],
+        true
+    );
+    assert_eq!(
+        call("tok-member", "knox_handoff", json!({"session_id":session}))["isError"],
+        true
+    );
+    assert_eq!(
+        call("tok-admin", "knox_handoff", json!({"session_id":"unknown"}))["isError"],
+        true
+    );
+    assert_eq!(
+        call(
+            "tok-admin",
+            "knox_handoff",
+            json!({"session_id":session,"project":"other"})
+        )["isError"],
+        true
+    );
+    assert!(
+        !data(call("tok-admin", "knox_record", record.clone()))["committed_ids"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    let closed = data(call(
+        "tok-admin",
+        "knox_handoff",
+        json!({"session_id":session}),
+    ));
+    assert!(
+        closed["markdown"]
+            .as_str()
+            .unwrap()
+            .contains("scoped parser context")
+    );
+    assert_eq!(call("tok-admin", "knox_record", record)["isError"], true);
+    let next = data(call("tok-admin", "knox_begin", json!({"project":"demo"})));
+    assert_ne!(next["scope"]["session_id"], session);
+    assert_eq!(next["scope"]["parent_session_id"], session);
+    assert!(
+        next["previous_handoff"]["markdown"]
+            .as_str()
+            .unwrap()
+            .contains("scoped parser context")
+    );
+}
+
+#[test]
 fn admin_endpoints_enforce_scope_and_manage_members_and_tokens() {
     let (gw, _store) = make_gateway();
 
@@ -606,7 +697,9 @@ fn knox_check_includes_synced_teammate_decisions_from_same_org() {
     ));
     assert_eq!(bob_check.status, 200);
     let body: Value = serde_json::from_str(&bob_check.body).unwrap();
-    let remote = body["result"]["remote_teammate_decisions"]
+    let result: Value =
+        serde_json::from_str(body["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    let remote = result["remote_teammate_decisions"]
         .as_array()
         .expect("remote_teammate_decisions array");
     assert_eq!(remote.len(), 1);
@@ -633,8 +726,10 @@ fn knox_check_includes_synced_teammate_decisions_from_same_org() {
         .to_string(),
     ));
     let alice_body: Value = serde_json::from_str(&alice_check.body).unwrap();
+    let alice_result: Value =
+        serde_json::from_str(alice_body["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
     assert_eq!(
-        alice_body["result"]["remote_teammate_decisions"]
+        alice_result["remote_teammate_decisions"]
             .as_array()
             .unwrap()
             .len(),

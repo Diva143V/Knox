@@ -234,6 +234,8 @@ fn test_command_ask_and_check_cli_dispatch() {
 
     // 1. Test check command dispatch with violation
     let check_args = CheckArgs {
+        staged: false,
+        worktree: false,
         files: vec!["src/db.rs".to_string()],
         intent: Some("Spin up PostgreSQL daemon in background for persistence".to_string()),
         project: Some("cli-test".to_string()),
@@ -246,6 +248,8 @@ fn test_command_ask_and_check_cli_dispatch() {
 
     // 2. Test check command dispatch with passing intent
     let check_pass_args = CheckArgs {
+        staged: false,
+        worktree: false,
         files: vec!["src/db.rs".to_string()],
         intent: Some("Configure rusqlite connection pooling".to_string()),
         project: Some("cli-test".to_string()),

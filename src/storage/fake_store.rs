@@ -36,6 +36,7 @@ struct FakeState {
     action_files: HashMap<String, Vec<String>>,
     action_symbols: HashMap<String, Vec<String>>,
     closed_sessions: HashSet<String>,
+    sessions: HashMap<SessionId, crate::core::types::Session>,
     author_by_action: HashMap<String, String>,
 }
 
@@ -348,8 +349,8 @@ impl KnoxStore for FakeStore {
                     .get(&a.id.0)
                     .map(|ss| ss.iter().any(|s| req.symbols.contains(s)))
                     .unwrap_or(false);
-            let intent_hit = !intent_lower.is_empty()
-                && a.summary.to_ascii_lowercase().contains(&intent_lower);
+            let intent_hit =
+                !intent_lower.is_empty() && a.summary.to_ascii_lowercase().contains(&intent_lower);
             if file_hit || sym_hit || intent_hit {
                 violations.push(json!({
                     "id": a.id.0,
@@ -472,30 +473,61 @@ impl KnoxStore for FakeStore {
         Ok(keys)
     }
 
-    fn close_session(&self, session_id: &SessionId, budget: usize) -> KnoxResult<HandoffDigest> {
-        let mut g = self.inner.lock().unwrap_or_else(|p| p.into_inner());
-        g.closed_sessions.insert(session_id.0.clone());
-        let mut lines = Vec::new();
-        let mut used = 0usize;
-        let mut truncated = false;
-        for a in g.actions.values() {
-            if a.session_id.as_ref() == Some(session_id) {
-                let line = format!("[{}] {}: {}", a.id.0, a.action_type, a.summary);
-                let cost = estimate_tokens(&line);
-                if used + cost > budget && !lines.is_empty() {
-                    truncated = true;
-                    break;
-                }
-                used += cost;
-                lines.push(line);
-            }
+    fn start_session(
+        &self,
+        id: &SessionId,
+        actor: &str,
+        project: Option<&crate::core::ids::ProjectId>,
+    ) -> KnoxResult<()> {
+        let mut state = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        state.sessions.insert(
+            id.clone(),
+            crate::core::types::Session {
+                id: id.clone(),
+                actor: actor.into(),
+                project_id: project.cloned(),
+                project: project.map(ToString::to_string),
+                started_at: Utc::now(),
+                ended_at: None,
+                is_open: true,
+            },
+        );
+        Ok(())
+    }
+
+    fn list_sessions(&self, limit: usize) -> KnoxResult<Vec<crate::core::types::Session>> {
+        let state = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        let mut sessions: Vec<_> = state.sessions.values().cloned().collect();
+        sessions.sort_by_key(|s| std::cmp::Reverse(s.started_at));
+        if limit > 0 {
+            sessions.truncate(limit);
         }
-        Ok(HandoffDigest {
-            session_id: session_id.clone(),
-            markdown: lines.join("\n"),
-            budget_used: used,
-            truncated,
-        })
+        Ok(sessions)
+    }
+
+    fn session_digest(&self, id: &SessionId, budget: usize) -> KnoxResult<HandoffDigest> {
+        let state = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        let mut actions: Vec<_> = state
+            .actions
+            .values()
+            .filter(|a| a.session_id.as_ref() == Some(id))
+            .cloned()
+            .collect();
+        actions.sort_by_key(|a| std::cmp::Reverse(a.timestamp));
+        Ok(crate::storage::store::format_session_digest(
+            id, budget, actions,
+        ))
+    }
+
+    fn close_session(&self, session_id: &SessionId, budget: usize) -> KnoxResult<HandoffDigest> {
+        let digest = self.session_digest(session_id, budget)?;
+        let mut g = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(session) = g.sessions.get_mut(session_id) {
+            session.is_open = false;
+            session.ended_at.get_or_insert_with(Utc::now);
+        }
+        g.closed_sessions.insert(session_id.0.clone());
+        Ok(digest)
     }
 
     fn expand_neighborhood(
@@ -517,9 +549,20 @@ impl KnoxStore for FakeStore {
             dir_lc.as_str(),
             "out" | "outgoing" | "descendants" | "impact" | "down" | "both"
         );
-        let allow_in = matches!(dir_lc.as_str(), "in" | "incoming" | "ancestors" | "up" | "both");
-        let allow_out = if !allow_out && !allow_in { true } else { allow_out };
-        let allow_in = if !allow_out && !allow_in { true } else { allow_in };
+        let allow_in = matches!(
+            dir_lc.as_str(),
+            "in" | "incoming" | "ancestors" | "up" | "both"
+        );
+        let allow_out = if !allow_out && !allow_in {
+            true
+        } else {
+            allow_out
+        };
+        let allow_in = if !allow_out && !allow_in {
+            true
+        } else {
+            allow_in
+        };
 
         let g = self.inner.lock().unwrap_or_else(|p| p.into_inner());
         let mut adj: HashMap<String, Vec<(String, String, String, String, Option<String>)>> =

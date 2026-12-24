@@ -186,6 +186,10 @@ Or in your Claude Code config:
 }
 ```
 
+### Codex
+
+Register Knox from a checkout with `codex mcp add knox -- knox serve --stdio`. Start Codex from the checkout you want to review. If the binary is outside your PATH, use its full path in the registration command.
+
 ### Antigravity / Gemini CLI
 Add to your workspace `.gemini/settings.json` or configure via `knox.md`:
 ```json
@@ -379,8 +383,8 @@ When running `knox serve`, Knox exposes 8 tools (`TOOL_COUNT = 8`) over the Mode
 
 ### 1. `knox_begin`
 Resumes or starts a scoped turn session, returning active task context and handoff digests from previous sessions.
-- **Inputs:** `workspace` (string, required), `actor` (string, required), `task` (string, optional), `budget` (integer, optional).
-- **Output:** `{ "scope": { "session_id": "...", "project": "...", "actor": "..." }, "context": { ... } }`.
+- **Inputs:** `actor` (string), optional `workspace` or `project`, `task`, `session_id`, and `budget`.
+- **Output:** Session ID, project, and actor under `scope`, with `context` and the previous handoff when present. Pass the returned Session ID to `knox_record` and `knox_handoff`.
 
 ### 2. `knox_context`
 Returns compact, token-budgeted engineering context with grouped markdown digests, active decisions, and conflict warnings.
@@ -391,6 +395,10 @@ Returns compact, token-budgeted engineering context with grouped markdown digest
 Pre-flight guardrail check against active architectural constraints and prohibited patterns before editing code.
 - **Inputs:** `files` (array of strings, required), `intent` (string, optional), `symbols` (array, optional), `project` (string, optional).
 - **Output:** `{ "pass": true/false, "violations_count": N, "violation_details": [...], "markdown": "..." }`.
+
+For a local Git review, run `knox check --staged` for the index or `knox check --worktree` for staged, unstaged, and untracked changes. In local MCP, pass `{"mode":"staged"}` or `{"mode":"worktree"}` to `knox_check`. The report shows cited Guardrail findings and whether the Code Layer covers each reviewed path. Review does not stage files or record Actions.
+
+Confirmed violations are advisory by default. `--strict` exits unsuccessfully on a confirmed violation or incomplete coverage. Use `--json` to distinguish these results in scripts. `knox status` shows index readiness, and `knox scan --code` refreshes the index for the current working tree. For staged review, indexed content must match the staged version. Remote MCP continues to support explicit-file checks.
 
 ### 4. `knox_trace`
 Traces causal ancestry or downstream impact using the bounded knowledge graph.

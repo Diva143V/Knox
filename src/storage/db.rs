@@ -218,7 +218,10 @@ impl KnoxDb {
 
     /// Path to the SQLite database file on disk, if not an in-memory database.
     pub fn path(&self) -> Option<&Path> {
-        self.conn.path().map(Path::new)
+        self.conn
+            .path()
+            .filter(|path| !path.is_empty())
+            .map(Path::new)
     }
 
     /// Retrieves the current schema version integer from `knox_meta`.
@@ -312,6 +315,7 @@ mod tests {
     #[test]
     fn test_open_memory_creates_and_migrates() {
         let db = KnoxDb::open_memory().unwrap();
+        assert!(db.path().is_none());
         let mut stmt = db
             .conn()
             .prepare("SELECT key, value FROM knox_meta")

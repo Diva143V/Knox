@@ -179,6 +179,14 @@ fn resolve_session(
             let sid = crate::core::ids::SessionId::from(trimmed);
             let session = crate::storage::sessions::get_session(db, &sid)?
                 .ok_or_else(|| KnoxError::SessionNotFound(sid.to_string()))?;
+            if let Some(project) = project
+                && crate::git::resolve_project_identifier(db, project)?.as_deref()
+                    != session.project_id.as_ref().map(|id| id.as_str())
+            {
+                return Err(KnoxError::CrossProject(
+                    "The Session belongs to another project".into(),
+                ));
+            }
             if !session.is_open {
                 return Err(KnoxError::SessionClosed(sid.to_string()));
             }
@@ -752,6 +760,14 @@ pub fn commit_record_batch(
     let router = crate::models::router::ModelRouter::for_project(&config, Some(db), project_id);
 
     db.with_tx(|conn| {
+        let open: bool = conn.query_row(
+            "SELECT is_open FROM sessions WHERE id = ?1",
+            [batch.session_id.as_str()],
+            |row| row.get(0),
+        )?;
+        if !open {
+            return Err(KnoxError::SessionClosed(batch.session_id.to_string()));
+        }
         let mut warnings = batch.warnings.clone();
         let mut recorded = Vec::with_capacity(batch.prepared.len());
         // A local ref that dedupes into an existing action must be remapped so

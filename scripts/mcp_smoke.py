@@ -75,20 +75,34 @@ def run_smoke(exe_path: str, store: str, mode: str) -> None:
     assert Path(exe).exists(), f"knox binary not found: {exe}"
     clients = validate_client_mcp_configs(exe)
 
-    with tempfile.TemporaryDirectory() as tmpdir:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
         db_path = os.path.join(tmpdir, "smoke.db")
-        init_proc = subprocess.run([exe, "init", tmpdir], capture_output=True, text=True)
+        profiles = Path(tmpdir, "profiles")
+        env = os.environ.copy()
+        env.update(KNOX_PATH=db_path, KNOX_DB_PATH=db_path, KNOX_STORE=store,
+                   KNOX_LOG="warn", KNOX_PROFILES_DIR=str(profiles), HOME=tmpdir, USERPROFILE=tmpdir)
+
+        def run_cli(*args):
+            return subprocess.run([exe, *args], cwd=tmpdir, env=env,
+                                  capture_output=True, text=True, encoding="utf-8", timeout=60)
+
+        init_proc = run_cli("init", tmpdir)
         assert init_proc.returncode == 0, f"knox init failed: {init_proc.stderr}"
 
-        env = os.environ.copy()
-        env["KNOX_KG_PATH"] = db_path
-        env["KNOX_LOG"] = "warn"
-        if store == "relate":
-            env["KNOX_STORE"] = "relate"
-            env["HOME"] = tmpdir
-            env["USERPROFILE"] = tmpdir
-        else:
-            env.pop("KNOX_STORE", None)
+        if mode == "roundtrip":
+            subprocess.run(["git", "init", "-q"], cwd=tmpdir, env=env, check=True)
+            source = Path(tmpdir, "src", "smoke.rs")
+            source.parent.mkdir()
+            source.write_text("pub fn smoke() {}\n", encoding="utf-8")
+            subprocess.run(["git", "add", "src/smoke.rs"], cwd=tmpdir, env=env, check=True)
+            incomplete = run_cli("check", "--staged", "--strict", "--json")
+            assert incomplete.returncode != 0
+            assert json.loads(incomplete.stdout)["status"] == "incomplete"
+            scan = run_cli("scan", "--code")
+            assert scan.returncode == 0, scan.stderr
+            covered = run_cli("check", "--staged", "--strict", "--json")
+            assert covered.returncode == 0, covered.stderr
+            assert json.loads(covered.stdout)["status"] == "clear"
 
         proc = subprocess.Popen(
             [exe, "serve", "--stdio"],
@@ -100,6 +114,7 @@ def run_smoke(exe_path: str, store: str, mode: str) -> None:
             errors="replace",
             bufsize=1,
             env=env,
+            cwd=tmpdir,
         )
 
         try:
@@ -141,51 +156,48 @@ def run_smoke(exe_path: str, store: str, mode: str) -> None:
                 assert isinstance(tool.get("inputSchema"), dict), f"missing inputSchema: {tool!r}"
 
             if mode == "roundtrip":
-                rec = send_rpc(
-                    proc,
-                    {
-                        "jsonrpc": "2.0",
-                        "id": 3,
-                        "method": "tools/call",
-                        "params": {
-                            "name": "knox_record",
-                            "arguments": {
-                                "project": "smoke",
-                                "actor": "ci-smoke",
-                                "entries": [
-                                    {
-                                        "action_type": "decision",
-                                        "summary": "Smoke test decision for MCP roundtrip",
-                                        "files": ["src/smoke.rs"],
-                                    }
-                                ],
-                            },
-                        },
-                    },
-                    label="knox_record",
-                )
-                assert rec.get("id") == 3
+                next_id = 3
 
-                for idx, (name, args) in enumerate(
-                    [
-                        ("knox_context", {"project": "smoke", "query": "Smoke test decision"}),
-                        ("knox_check", {"project": "smoke", "files": ["src/smoke.rs"]}),
-                        ("knox_trace", {"project": "smoke", "file_path": "src/smoke.rs"}),
-                        ("knox_handoff", {"session_id": "smoke-session", "budget": 400}),
-                    ],
-                    start=4,
-                ):
-                    resp = send_rpc(
-                        proc,
-                        {
-                            "jsonrpc": "2.0",
-                            "id": idx,
-                            "method": "tools/call",
-                            "params": {"name": name, "arguments": args},
-                        },
-                        label=name,
-                    )
-                    assert resp.get("id") == idx
+                def call(name, arguments, *, expect_error=False):
+                    nonlocal next_id
+                    response = send_rpc(proc, {
+                        "jsonrpc": "2.0", "id": next_id, "method": "tools/call",
+                        "params": {"name": name, "arguments": arguments},
+                    }, label=name)
+                    assert response["id"] == next_id
+                    next_id += 1
+                    result = response["result"]
+                    assert result.get("isError", False) == expect_error, result
+                    assert result["content"][0]["type"] == "text", result
+                    return result["content"][0]["text"]
+
+                begin = {"actor": "ci-smoke", "workspace": "smoke"}
+                review = json.loads(call("knox_check", {"mode": "staged", "strict": True}))
+                assert review["status"] == "clear", review
+                assert review["files"][0]["path"] == "src/smoke.rs", review
+                first = json.loads(call("knox_begin", begin))
+                session = first["scope"]["session_id"]
+                assert session
+                resumed = json.loads(call("knox_begin", begin))
+                assert resumed["scope"]["session_id"] == session
+                assert resumed["scope"]["resumed"] is True
+
+                summary = "Smoke test decision for MCP roundtrip"
+                record = {
+                    "actor": "ci-smoke", "project": "smoke", "session_id": session,
+                    "entries": [{"action_type": "decision", "summary": summary,
+                                 "files": ["src/smoke.rs"]}],
+                }
+                assert json.loads(call("knox_record", record))["committed_ids"]
+                assert summary in call("knox_context", {"view": "query", "project": "smoke", "query": "Smoke test decision"})
+                call("knox_check", {"project": "smoke", "files": ["src/smoke.rs"]})
+                call("knox_trace", {"project": "smoke", "file_path": "src/smoke.rs"})
+                assert summary in call("knox_handoff", {"session_id": session, "budget": 400})
+                call("knox_record", record, expect_error=True)
+                after = json.loads(call("knox_begin", begin))
+                assert after["scope"]["session_id"] != session
+                assert after["scope"]["parent_session_id"] == session
+                assert summary in after["previous_handoff"]["markdown"]
 
             proc.stdin.close()
             return_code = proc.wait(timeout=10.0)
@@ -201,9 +213,12 @@ def run_smoke(exe_path: str, store: str, mode: str) -> None:
                 f"MCP smoke OK (store={store}, mode={mode}, clients={','.join(clients)}): "
                 f"{len(tools)} tools ({', '.join(names)})"
             )
-        except Exception:
-            proc.kill()
-            raise
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=10)
+            for state in profiles.glob("*/broker.json"):
+                run_cli("broker", "stop", "--profile", state.parent.name)
 
 
 def main() -> int:
