@@ -328,9 +328,22 @@ export const WorkspaceView: React.FC = () => {
                   <span className="text-xs text-muted-foreground font-medium">
                     Connected workspace
                   </span>
-                  <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-3xs font-medium bg-success/10 text-success border border-success/30">
-                    <span className="size-1.5 rounded-full bg-success" aria-hidden />
-                    Active
+                  <span
+                    className={cn(
+                      "inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-3xs font-medium border",
+                      currentProject
+                        ? "bg-success/10 text-success border-success/30"
+                        : "bg-muted text-muted-foreground border-border"
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        "size-1.5 rounded-full",
+                        currentProject ? "bg-success" : "bg-muted-foreground"
+                      )}
+                      aria-hidden
+                    />
+                    {currentProject ? "Active" : "Not connected"}
                   </span>
                 </div>
                 <h2 className="text-base sm:text-lg font-bold text-foreground truncate mt-0.5 tracking-tight" title={displayName}>

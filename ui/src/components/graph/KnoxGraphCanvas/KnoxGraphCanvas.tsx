@@ -217,6 +217,7 @@ export const KnoxGraphCanvas: React.FC = () => {
   const handleToggleSubsystem = useCallback((name: string) => {
     setExpandedSubsystems((prev) => ({ ...prev, [name]: !(prev[name] ?? false) }));
   }, []);
+  const [buildError, setBuildError] = useState<string | null>(null);
   const [liveCodeLayer, setLiveCodeLayer] = useState<CodeLayerSnapshot | null>(null);
   useEffect(() => {
     let cancelled = false;
@@ -493,7 +494,7 @@ export const KnoxGraphCanvas: React.FC = () => {
     if (actorFilter !== "all") n++;
     if (typeFilter !== "all") n++;
     if (searchHighlight.trim()) n++;
-    if (currentOnly) n++;
+    if (!currentOnly) n++;
     if (!showFileNodes) n++;
     return n;
   }, [actorFilter, typeFilter, searchHighlight, currentOnly, showFileNodes]);
@@ -528,6 +529,16 @@ export const KnoxGraphCanvas: React.FC = () => {
       const rawNodes: Node[] = [];
       const rawEdges: Edge[] = [];
 
+      // Keep the canvas clear behind the "Empty knowledge graph" state when no actions exist.
+      if (actions.length === 0) {
+        if (!isCancelled) {
+          setNodes([]);
+          setEdges([]);
+          lastBuildSigRef.current = buildSig;
+        }
+        return;
+      }
+
       const isActionFaded = (a: KnoxAction): boolean => {
         const ts = Date.parse(a.timestamp);
         const afterAsOf = Number.isFinite(ts) && ts > asOfTimestamp;
@@ -555,11 +566,22 @@ export const KnoxGraphCanvas: React.FC = () => {
       const globalDbPath = config?.kg_path || "~/.knox/knox.db";
       const globalNodeId = "root-global-db";
 
-      const activeProjects: Project[] = scopedProjectsForGraph(
+      const rawProjects: Project[] = scopedProjectsForGraph(
         projects ?? [],
         recentProjects ?? [],
         activeProjectScope
       );
+      const activeProjects: Project[] =
+        rawProjects.length > 0
+          ? rawProjects
+          : [
+              {
+                id: "global-unscoped",
+                name: "Global Knowledge Graph",
+                path: globalDbPath,
+                created_at: new Date().toISOString(),
+              },
+            ];
 
       // 2. Add Global Knowledge Graph Top Anchor Node
       const allFileSet = new Set<string>();
@@ -833,7 +855,16 @@ export const KnoxGraphCanvas: React.FC = () => {
       }
     };
 
-    buildAndLayoutGraph();
+    buildAndLayoutGraph()
+      .then(() => {
+        if (!isCancelled) setBuildError(null);
+      })
+      .catch((err) => {
+        console.error("[KnoxGraphCanvas] Failed to build graph:", err);
+        if (!isCancelled) {
+          setBuildError(err instanceof Error ? err.message : String(err));
+        }
+      });
 
     return () => {
       isCancelled = true;
@@ -916,6 +947,20 @@ export const KnoxGraphCanvas: React.FC = () => {
   const actionNodeCount = nodes.filter((n) => n.type === "actionNode").length;
   const fileNodeCount = nodes.filter((n) => n.type === "fileNode" || n.type === "codeNode").length;
 
+  const hopIndexByNode = useMemo(() => {
+    const map = new Map<string, number>();
+    if (chatTraceRequest && chatTraceRequest.steps.length > 0) {
+      for (const step of chatTraceRequest.steps) {
+        for (const nid of step.nodes_added) {
+          if (!map.has(nid)) map.set(nid, step.hop);
+        }
+      }
+    } else if (traceHighlight.isActive) {
+      traceHighlight.nodeIds.forEach((nid, idx) => map.set(nid, idx));
+    }
+    return map;
+  }, [chatTraceRequest, traceHighlight]);
+
   const displayNodes = useMemo(() => {
     if (!traceHighlight.isActive && traceHighlight.nodeIds.length === 0) {
       return nodes;
@@ -929,30 +974,45 @@ export const KnoxGraphCanvas: React.FC = () => {
           ? "knox-trace-dim"
           : "";
       const nextClass = [node.className, cls].filter(Boolean).join(" ").trim();
-      return nextClass === node.className ? node : { ...node, className: nextClass };
+      const hopIndex = isHighlighted ? hopIndexByNode.get(node.id) : undefined;
+      const nextData =
+        node.type === "actionNode" && hopIndex !== undefined
+          ? { ...node.data, hopIndex }
+          : node.type === "actionNode" && "hopIndex" in (node.data ?? {})
+            ? { ...node.data, hopIndex: undefined }
+            : node.data;
+      if (nextClass === node.className && nextData === node.data) {
+        return node;
+      }
+      return { ...node, className: nextClass, data: nextData };
     });
-  }, [nodes, traceHighlight]);
+  }, [nodes, traceHighlight, hopIndexByNode]);
 
   const displayEdges = useMemo(() => {
     if (!traceHighlight.isActive && traceHighlight.edges.length === 0) {
       return edges;
     }
-    const pairProvenance = new Map<string, string | null | undefined>();
+    const pairMeta = new Map<
+      string,
+      { provenance?: string | null; category?: string | null }
+    >();
     for (const pair of traceHighlight.edges) {
-      pairProvenance.set(`${pair.source}->${pair.target}`, pair.provenance);
-      pairProvenance.set(`${pair.target}->${pair.source}`, pair.provenance);
+      const meta = { provenance: pair.provenance, category: pair.category };
+      pairMeta.set(`${pair.source}->${pair.target}`, meta);
+      pairMeta.set(`${pair.target}->${pair.source}`, meta);
     }
     return edges.map((edge) => {
       const key = `${edge.source}->${edge.target}`;
-      const isHighlighted = pairProvenance.has(key);
-      const provenance = pairProvenance.get(key);
+      const meta = pairMeta.get(key);
+      const isHighlighted = Boolean(meta);
       return {
         ...edge,
         data: {
           ...edge.data,
           highlighted: isHighlighted,
           dimmed: traceHighlight.isActive && !isHighlighted,
-          ...(provenance ? { provenance } : {}),
+          ...(meta?.provenance ? { provenance: meta.provenance } : {}),
+          ...(meta?.category ? { category: meta.category } : {}),
         },
       };
     });
@@ -1055,8 +1115,30 @@ export const KnoxGraphCanvas: React.FC = () => {
         </div>
       )}
 
+      {/* Graph build error banner */}
+      {buildError && (
+        <div className="absolute top-16 left-1/2 -translate-x-1/2 z-20">
+          <div className="flex items-center gap-3 px-3 py-2 rounded-md bg-card border border-danger/50 text-xs shadow-sm">
+            <span className="text-danger">Failed to build graph: {buildError}</span>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setBuildError(null);
+                lastBuildSigRef.current = "";
+                void refreshData();
+              }}
+            >
+              <RefreshCw className="size-3" />
+              Retry
+            </Button>
+          </div>
+        </div>
+      )}
+
       {/* Empty: filters hide everything */}
-      {actions.length > 0 && nodes.length === 0 && !isLayouting && (
+      {!buildError && actions.length > 0 && nodes.length === 0 && !isLayouting && (
         <div className="absolute top-16 left-1/2 -translate-x-1/2 z-10">
           <div className="flex items-center gap-3 px-3 py-2 rounded-md bg-card border border-warning/40 text-xs shadow-sm">
             <span className="text-foreground">
@@ -1128,6 +1210,7 @@ export const KnoxGraphCanvas: React.FC = () => {
             onChange={setAsOfTimestamp}
             layer={layerMode}
             onLayerChange={setLayerMode}
+            disabled={actions.length === 0}
           />
         </div>
         <LiveTraceOverlay

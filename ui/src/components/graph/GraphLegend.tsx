@@ -64,27 +64,33 @@ export const GraphLegend: React.FC<GraphLegendProps> = ({
       </div>
       <div className="pt-1 border-t border-border-subtle space-y-1">
         <div className="flex items-center gap-2">
-          <span className="w-4 h-px bg-primary shrink-0" />
-          <span className="text-muted-foreground">follows</span>
+          <span className="w-4 h-px bg-success shrink-0" />
+          <span className="text-muted-foreground">causal (caused by / implements)</span>
         </div>
         <div className="flex items-center gap-2">
           <span
-            className="w-4 h-px shrink-0 border-t border-dashed border-warning"
+            className="w-4 h-px shrink-0 border-t border-dashed border-danger"
             aria-hidden
           />
-          <span className="text-muted-foreground">supersedes</span>
+          <span className="text-muted-foreground">contradicts / reverts</span>
         </div>
         <div className="flex items-center gap-2">
-          <span className="w-4 h-px bg-plan shrink-0" />
-          <span className="text-muted-foreground">targets file</span>
+          <span
+            className="w-4 h-px shrink-0 border-t border-dotted border-primary"
+            aria-hidden
+          />
+          <span className="text-muted-foreground">bridge (decided on / affects)</span>
         </div>
         <div className="flex items-center gap-2">
-          <span className="w-4 h-px bg-[var(--info,#38bdf8)] shrink-0" />
-          <span className="text-muted-foreground">project branch</span>
+          <span className="w-4 h-px bg-warning shrink-0" />
+          <span className="text-muted-foreground">code (calls / imports)</span>
         </div>
         <div className="flex items-center gap-2">
-          <span className="w-4 h-px bg-primary shrink-0" />
-          <span className="text-muted-foreground">branch origin</span>
+          <span
+            className="w-4 h-px shrink-0 border-t border-dashed border-muted-foreground"
+            aria-hidden
+          />
+          <span className="text-muted-foreground">associative (relates to)</span>
         </div>
       </div>
     </div>

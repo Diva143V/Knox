@@ -48,6 +48,8 @@ export const ChatPanel: React.FC = () => {
   const {
     chatOpen,
     setChatOpen,
+    pendingChatPrompt,
+    clearPendingChatPrompt,
     config,
     activeProjectScope,
     actions,
@@ -86,7 +88,11 @@ export const ChatPanel: React.FC = () => {
     setArchive(loadChatArchive(activeProjectScope));
     setError(null);
     setHistoryOpen(false);
-  }, [chatOpen, activeProjectScope]);
+    if (pendingChatPrompt) {
+      setPrompt(pendingChatPrompt);
+      clearPendingChatPrompt();
+    }
+  }, [chatOpen, activeProjectScope, pendingChatPrompt, clearPendingChatPrompt]);
 
   useEffect(() => {
     if (!chatOpen) return;

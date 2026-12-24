@@ -32,8 +32,49 @@ impl LocalAdapter {
             endpoint: clean_endpoint,
             embedding_model: embedding_model.to_string(),
             chat_model: chat_model.to_string(),
-            timeout: Duration::from_secs(15),
+            timeout: Duration::from_secs(120),
         }
+    }
+
+    fn post_chat(&self, messages: Vec<Value>, temperature: f64, json_mode: bool) -> KnoxResult<String> {
+        let mut ollama_body = json!({
+            "model": self.chat_model,
+            "messages": messages,
+            "stream": false,
+            "options": { "temperature": temperature },
+        });
+        if json_mode {
+            ollama_body["format"] = json!("json");
+        }
+        match self.post_json("/api/chat", ollama_body) {
+            Ok(res) => {
+                if let Some(content) = res.pointer("/message/content").and_then(|v| v.as_str()) {
+                    return Ok(content.to_string());
+                }
+            }
+            Err(err) => {
+                let msg = err.to_string().to_ascii_lowercase();
+                if msg.contains("10060") || msg.contains("timed out") || msg.contains("timeout") {
+                    return Err(err);
+                }
+            }
+        }
+
+        // OpenAI-compatible fallback (LM Studio, llama.cpp --jinja, vLLM)
+        let mut oai_body = json!({
+            "model": self.chat_model,
+            "messages": messages,
+            "temperature": temperature,
+        });
+        if json_mode {
+            oai_body["response_format"] = json!({ "type": "json_object" });
+        }
+        let res = self.post_json("/v1/chat/completions", oai_body)?;
+        Ok(res
+            .pointer("/choices/0/message/content")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string())
     }
 
     fn post_json(&self, path: &str, body: Value) -> KnoxResult<Value> {
@@ -143,43 +184,36 @@ impl AnsweringModel for LocalAdapter {
                 file: action.files.first().cloned(),
             });
         }
-
         context_summary.push_str(&format_edge_context(&request.edges, 40));
 
-        let mut history_block = String::new();
-        if !request.history.is_empty() {
-            history_block.push_str("Prior conversation:\n");
-            for turn in &request.history {
-                history_block.push_str(&format!("{}: {}\n", turn.role, turn.content));
-            }
-            history_block.push('\n');
-        }
-
-        let prompt = format!(
-            "You are an expert software architect with access to project memory.\n\
-             Answer the user's current question using ONLY the provided Knox knowledge graph actions and relationships.\n\
-             Do NOT confuse associative, contradiction, bridge, or code edges with causal edges.\n\
-             Write a short readable reply. Do not recap earlier conversation turns.\n\
-             Cite every claim using the format [ref:ACTION_ID].\n\n\
-             {history_block}\
-             Context:\n{context_summary}\n\
-             Question: {}\n\nAnswer:",
-            request.question
+        let sys_ctx = crate::models::prompt_template::KnoxSystemContext::for_grounded_answer(
+            request.project.as_deref(),
+            request.strict_citations,
         );
+        let mut messages = vec![json!({
+            "role": "system",
+            "content": crate::models::prompt_template::build_knox_system_prompt(&sys_ctx),
+        })];
+        for turn in &request.history {
+            let role = if turn.role.eq_ignore_ascii_case("assistant") {
+                "assistant"
+            } else {
+                "user"
+            };
+            messages.push(json!({ "role": role, "content": turn.content }));
+        }
+        messages.push(json!({
+            "role": "user",
+            "content": format!("Context:\n{context_summary}\nQuestion: {}", request.question),
+        }));
 
-        let payload = json!({
-            "model": self.chat_model,
-            "prompt": prompt,
-            "stream": false,
-        });
-
-        let res = self.post_json("/api/generate", payload)?;
-        let answer = res
-            .get("response")
-            .and_then(|v| v.as_str())
-            .unwrap_or("No response generated.")
-            .to_string();
-
+        let raw_answer = self.post_chat(messages, 0.2, false)?;
+        let parsed = crate::models::prompt_template::split_thinking_block(&raw_answer);
+        let answer = if parsed.content.is_empty() {
+            "No response generated.".to_string()
+        } else {
+            parsed.content
+        };
         let citations = filter_cited_citations(&answer, candidate_citations, request.strict_citations);
 
         Ok(AskResponse {
@@ -199,22 +233,13 @@ impl AnsweringModel for LocalAdapter {
         history: &[ReasoningStepDto],
         hop: usize,
     ) -> KnoxResult<PlannedStep> {
-        let prompt = format!(
-            "{}\n\n{}\n\nJSON:",
-            planner_system_prompt(),
-            format_planner_user_prompt(question, evidence, edges, history, hop)
-        );
-
-        let payload = json!({
-            "model": self.chat_model,
-            "prompt": prompt,
-            "stream": false,
-            "format": "json",
-        });
-
-        let res = self.post_json("/api/generate", payload)?;
-        let content = res.get("response").and_then(|v| v.as_str()).unwrap_or("");
-        Ok(parse_planned_step(content))
+        let messages = vec![
+            json!({ "role": "system", "content": planner_system_prompt() }),
+            json!({ "role": "user", "content": format_planner_user_prompt(question, evidence, edges, history, hop) }),
+        ];
+        // Low temperature for reliable structured tool calls; never prefill <think>.
+        let content = self.post_chat(messages, 0.1, true)?;
+        Ok(parse_planned_step(&content))
     }
 
     fn model_name(&self) -> &str {

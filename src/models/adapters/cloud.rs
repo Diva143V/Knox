@@ -180,11 +180,11 @@ impl AnsweringModel for CloudAdapter {
 
         context_summary.push_str(&format_edge_context(&request.edges, 40));
 
-        let system_prompt = "You are an expert software architect with access to project memory.\n\
-             Answer the user's current question using ONLY the provided Knox knowledge graph actions and relationships.\n\
-             Do NOT confuse associative, contradiction, bridge, or code edges with causal edges.\n\
-             Write a short readable reply. Do not recap earlier conversation turns.\n\
-             Cite every claim using the format [ref:ACTION_ID].";
+        let sys_ctx = crate::models::prompt_template::KnoxSystemContext::for_grounded_answer(
+            request.project.as_deref(),
+            request.strict_citations,
+        );
+        let system_prompt = crate::models::prompt_template::build_knox_system_prompt(&sys_ctx);
 
         let user_prompt = format!(
             "Context:\n{context_summary}\n\nQuestion: {}",
@@ -209,11 +209,16 @@ impl AnsweringModel for CloudAdapter {
         });
 
         let res = self.post_json("/chat/completions", payload)?;
-        let answer = res
+        let raw_answer = res
             .pointer("/choices/0/message/content")
             .and_then(|v| v.as_str())
-            .unwrap_or("No response generated.")
-            .to_string();
+            .unwrap_or("No response generated.");
+        let parsed = crate::models::prompt_template::split_thinking_block(raw_answer);
+        let answer = if parsed.content.is_empty() {
+            "No response generated.".to_string()
+        } else {
+            parsed.content
+        };
 
         let citations = filter_cited_citations(&answer, candidate_citations, request.strict_citations);
 

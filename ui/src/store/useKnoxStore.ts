@@ -165,6 +165,9 @@ export interface KnoxStore {
   isTourOpen: boolean;
   isSettingsOpen: boolean;
   chatOpen: boolean;
+  pendingChatPrompt: string | null;
+  openChatWithPrompt: (prompt: string) => void;
+  clearPendingChatPrompt: () => void;
   activeSettingsTab: SettingsTabId;
   isEditNodeOpen: boolean;
   editingAction: KnoxAction | null;
@@ -242,6 +245,10 @@ export const useKnoxStore = create<KnoxStore>((set, get) => ({
   isTourOpen: false,
   isSettingsOpen: false,
   chatOpen: false,
+  pendingChatPrompt: null,
+  openChatWithPrompt: (pendingChatPrompt) =>
+    set({ chatOpen: true, pendingChatPrompt, selectedAction: null, selectedProject: null }),
+  clearPendingChatPrompt: () => set({ pendingChatPrompt: null }),
   activeSettingsTab: "general",
   isEditNodeOpen: false,
   editingAction: null,
@@ -487,8 +494,13 @@ export const useKnoxStore = create<KnoxStore>((set, get) => ({
         selectedAction: updatedSelected,
       });
     } catch (err) {
+      const message = `Background refresh failed: ${String(err)}`;
       console.warn("Quiet refresh failed:", err);
-      get().showToast(`Background refresh failed: ${String(err)}`, true);
+      const currentToast = get().toast;
+      // Deduplicate identical background failure toasts to avoid spam.
+      if (!currentToast || currentToast.message !== message) {
+        get().showToast(message, true);
+      }
     }
   },
 

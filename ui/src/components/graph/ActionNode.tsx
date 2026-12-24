@@ -3,7 +3,18 @@ import { Handle, Position } from "@xyflow/react";
 import { ActionBadge } from "@/components/ui/ActionBadge";
 import { ActorBadge } from "@/components/ui/ActorBadge";
 import type { KnoxAction } from "@/types/knox";
-import { FileCode, Zap, Compass, Scale, Bug } from "lucide-react";
+import {
+  FileCode,
+  FileText,
+  Zap,
+  Compass,
+  Scale,
+  Bug,
+  ShieldAlert,
+  HelpCircle,
+  CheckCircle2,
+  MessageSquare,
+} from "lucide-react";
 import { useKnoxStore } from "@/store/useKnoxStore";
 import { cn } from "@/lib/cn";
 
@@ -11,11 +22,36 @@ export interface ActionNodeData {
   action: KnoxAction;
   isHighlighted?: boolean;
   isDimmed?: boolean;
+  hopIndex?: number;
   [key: string]: unknown;
 }
 
 function typeAccent(type: string) {
   const norm = (type || "").toLowerCase();
+  if (norm.includes("guardrail")) {
+    return {
+      border: "border-danger/50",
+      hover: "hover:border-danger/80",
+      ring: "ring-danger",
+      Icon: ShieldAlert,
+    };
+  }
+  if (norm.includes("doubt") || norm.includes("question")) {
+    return {
+      border: "border-warning/50",
+      hover: "hover:border-warning/80",
+      ring: "ring-warning",
+      Icon: HelpCircle,
+    };
+  }
+  if (norm.includes("resolve")) {
+    return {
+      border: "border-success/50",
+      hover: "hover:border-success/80",
+      ring: "ring-success",
+      Icon: CheckCircle2,
+    };
+  }
   if (norm.includes("write")) {
     return {
       border: "border-success/40",
@@ -32,7 +68,7 @@ function typeAccent(type: string) {
       Icon: Compass,
     };
   }
-  if (norm.includes("decide")) {
+  if (norm.includes("decide") || norm.includes("decision")) {
     return {
       border: "border-warning/40",
       hover: "hover:border-warning/70",
@@ -46,6 +82,14 @@ function typeAccent(type: string) {
       hover: "hover:border-danger/70",
       ring: "ring-danger",
       Icon: Bug,
+    };
+  }
+  if (norm.includes("note") || norm.includes("review")) {
+    return {
+      border: "border-border",
+      hover: "hover:border-primary/50",
+      ring: "ring-primary",
+      Icon: FileText,
     };
   }
   return {
@@ -65,8 +109,9 @@ function globeDelayFor(id: string): string {
 
 export const ActionNode = memo(({ data }: { data: ActionNodeData }) => {
   const setSelectedAction = useKnoxStore((s) => s.setSelectedAction);
+  const openChatWithPrompt = useKnoxStore((s) => s.openChatWithPrompt);
   const selectedId = useKnoxStore((s) => s.selectedAction?.id);
-  const { action, isHighlighted } = data;
+  const { action, isHighlighted, hopIndex } = data;
   const selected = selectedId === action.id;
   const accent = typeAccent(action.action_type);
   const TypeIcon = accent.Icon;
@@ -118,6 +163,14 @@ export const ActionNode = memo(({ data }: { data: ActionNodeData }) => {
         )}
       >
         <span className="obsidian-sheen" aria-hidden />
+        {typeof hopIndex === "number" && (
+          <span
+            className="absolute -top-2.5 -right-2 z-10 px-1.5 py-0.5 rounded-full bg-success text-background font-mono text-3xs font-bold shadow-sm border border-background"
+            title={`Reasoning hop ${hopIndex}`}
+          >
+            H{hopIndex}
+          </span>
+        )}
 
         <Handle
           type="target"
@@ -176,6 +229,22 @@ export const ActionNode = memo(({ data }: { data: ActionNodeData }) => {
         <div className="flex items-center justify-between text-xs font-mono text-muted-foreground/80">
           <span>{dateStr}</span>
           <div className="flex items-center gap-1">
+            {selected && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  openChatWithPrompt(
+                    `Explain decision ${action.id} ("${action.summary.slice(0, 80)}") and what led to it.`
+                  );
+                }}
+                className="inline-flex items-center gap-0.5 px-1 py-0.5 rounded-sm bg-primary/10 text-primary hover:bg-primary/20 text-3xs font-mono"
+                title="Ask Knox about this node"
+              >
+                <MessageSquare className="size-2.5" aria-hidden />
+                Ask
+              </button>
+            )}
             {!action.is_current && (
               <span className="text-2xs text-warning">stale</span>
             )}

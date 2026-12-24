@@ -80,22 +80,123 @@ pub(super) fn format_planner_user_prompt(
     )
 }
 
-/// Parses a planner JSON response, stripping optional markdown code fences and
-/// falling back safely to `Finish` on malformed output.
+/// Parses a planner response from any model (Knox JSON, raw tool JSON, or XML `<tool_call>`),
+/// separating optional `<think>...</think>` into `thought` and falling back safely to `Finish`.
 pub(super) fn parse_planned_step(raw: &str) -> PlannedStep {
-    let trimmed = raw
+    let parsed = crate::models::prompt_template::split_thinking_block(raw);
+    let trimmed = parsed
+        .content
         .trim()
         .trim_start_matches("```json")
         .trim_start_matches("```")
         .trim_end_matches("```")
         .trim();
-    if let Ok(step) = serde_json::from_str::<PlannedStep>(trimmed) {
+
+    if let Ok(mut step) = serde_json::from_str::<PlannedStep>(trimmed) {
+        if step.thought.trim().is_empty()
+            && let Some(t) = parsed.thought
+        {
+            step.thought = t;
+        }
         return step;
     }
+
+    if let Ok(tool) = serde_json::from_str::<ReasoningAction>(trimmed) {
+        return PlannedStep {
+            thought: parsed.thought.unwrap_or_default(),
+            tool,
+        };
+    }
+
+    if let Some(tool) = parse_xml_tool_call(trimmed) {
+        return PlannedStep {
+            thought: parsed.thought.unwrap_or_default(),
+            tool,
+        };
+    }
+
     PlannedStep {
-        thought: "Could not parse planner JSON; proceeding to grounded synthesis.".to_string(),
+        thought: parsed
+            .thought
+            .unwrap_or_else(|| "Could not parse planner output; proceeding to synthesis.".to_string()),
         tool: ReasoningAction::Finish {
             rationale: "Fallback finish on unparseable planner output.".to_string(),
         },
+    }
+}
+
+/// Parses ChatML/LFM-style XML tool calls:
+/// `<tool_call><function=NAME><parameter=KEY>VAL</parameter></function></tool_call>`.
+fn parse_xml_tool_call(text: &str) -> Option<ReasoningAction> {
+    let fn_start = text.find("<function=")?;
+    let rest = &text[fn_start + 10..];
+    let name_end = rest.find('>')?;
+    let fn_name = rest[..name_end].trim();
+    let body_end = rest.find("</function>").unwrap_or(rest.len());
+    let body = &rest[name_end + 1..body_end];
+
+    let mut params = serde_json::Map::new();
+    let mut cursor = body;
+    while let Some(p_idx) = cursor.find("<parameter=") {
+        let p_rest = &cursor[p_idx + 11..];
+        let Some(k_end) = p_rest.find('>') else {
+            break;
+        };
+        let key = p_rest[..k_end].trim();
+        let val_rest = &p_rest[k_end + 1..];
+        let Some(v_end) = val_rest.find("</parameter>") else {
+            break;
+        };
+        let raw_val = val_rest[..v_end].trim();
+        let json_val = serde_json::from_str::<serde_json::Value>(raw_val)
+            .unwrap_or_else(|_| serde_json::Value::String(raw_val.to_string()));
+        params.insert(key.to_string(), json_val);
+        cursor = &val_rest[v_end + 12..];
+    }
+
+    params.insert(
+        "action".to_string(),
+        serde_json::Value::String(fn_name.to_string()),
+    );
+    serde_json::from_value::<ReasoningAction>(serde_json::Value::Object(params)).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_lfm_xml_tool_call_with_think_block() {
+        let raw = r#"<think>Need to expand from seed a1.</think>
+<tool_call>
+<function=expand_neighbors>
+<parameter=action_ids>["a1", "a2"]</parameter>
+<parameter=direction>both</parameter>
+<parameter=depth>2</parameter>
+</function>
+</tool_call>"#;
+        let step = parse_planned_step(raw);
+        assert_eq!(step.thought, "Need to expand from seed a1.");
+        match step.tool {
+            ReasoningAction::ExpandNeighbors {
+                action_ids,
+                direction,
+                depth,
+            } => {
+                assert_eq!(action_ids, vec!["a1", "a2"]);
+                assert_eq!(direction, "both");
+                assert_eq!(depth, 2);
+            }
+            other => panic!("unexpected tool: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parses_knox_json_and_preserves_think_fallback() {
+        let raw = r#"<think>Ready to answer.</think>
+{"thought": "", "tool": {"action": "finish", "rationale": "done"}}"#;
+        let step = parse_planned_step(raw);
+        assert_eq!(step.thought, "Ready to answer.");
+        assert!(matches!(step.tool, ReasoningAction::Finish { .. }));
     }
 }

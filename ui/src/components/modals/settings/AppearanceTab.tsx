@@ -761,10 +761,11 @@ export const AppearanceTab: React.FC = () => {
                   <option value="dashboard">Dashboard</option>
                   <option value="graph">Knowledge Graph</option>
                   <option value="query">Query Console</option>
-                  <option value="stats">Metrics &amp; Stats</option>
+                  <option value="agent">Agent Copilot</option>
+                  <option value="stats">Metrics &amp; Statistics</option>
                   <option value="ingest">Ingest Transcripts</option>
-                  <option value="scanner">Git Edit Scanner</option>
-                  <option value="mcp">MCP Studio</option>
+                  <option value="scanner">Human Edit Scan</option>
+                  <option value="mcp">MCP Configuration</option>
                   <option value="workspace">Workspace</option>
                 </select>
               </div>

@@ -12,6 +12,7 @@
 pub mod adapters;
 pub mod mock;
 pub mod profile;
+pub mod prompt_template;
 pub mod router;
 pub mod traits;
 

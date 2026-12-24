@@ -9,6 +9,7 @@ export interface TemporalSliderProps {
   onChange: (next: number) => void;
   layer: GraphLayerMode;
   onLayerChange: (next: GraphLayerMode) => void;
+  disabled?: boolean;
 }
 
 export const TemporalSlider: React.FC<TemporalSliderProps> = ({
@@ -18,6 +19,7 @@ export const TemporalSlider: React.FC<TemporalSliderProps> = ({
   onChange,
   layer,
   onLayerChange,
+  disabled = false,
 }) => {
   const formatted = new Date(value).toISOString().slice(0, 10);
   const layers: { id: GraphLayerMode; label: string }[] = [
@@ -44,15 +46,22 @@ export const TemporalSlider: React.FC<TemporalSliderProps> = ({
           </button>
         ))}
       </div>
-      <div className="flex items-center gap-2 flex-1 min-w-[200px]">
-        <span className="text-[11px] text-muted-foreground">As of</span>
+      <div
+        className={`flex items-center gap-2 flex-1 min-w-[200px] ${disabled ? "opacity-50" : ""}`}
+        title={disabled ? "No timeline data yet" : undefined}
+      >
+        <label htmlFor="knox-temporal-slider" className="text-[11px] text-muted-foreground">
+          As of
+        </label>
         <input
+          id="knox-temporal-slider"
           type="range"
+          disabled={disabled}
           min={minTimestamp}
           max={Math.max(minTimestamp + 1, maxTimestamp)}
           value={value}
           onChange={(e) => onChange(Number(e.target.value))}
-          className="flex-1 accent-primary"
+          className="flex-1 accent-primary disabled:cursor-not-allowed"
         />
         <span className="font-mono text-[11px] text-primary tabular-nums">{formatted}</span>
       </div>

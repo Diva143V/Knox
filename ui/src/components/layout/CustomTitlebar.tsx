@@ -408,33 +408,37 @@ export const CustomTitlebar: React.FC = () => {
         <div className="shrink-0 mr-1">
           <ThemeSwitcher />
         </div>
-        <button
-          type="button"
-          onClick={handleMinimize}
-          className="w-10 h-7 shrink-0 flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted rounded-sm transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
-          title="Minimize"
-          aria-label="Minimize window"
-        >
-          <Minus className="size-3.5" />
-        </button>
-        <button
-          type="button"
-          onClick={handleToggleMaximize}
-          className="w-10 h-7 shrink-0 flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted rounded-sm transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
-          title={isMaximized ? "Restore" : "Maximize"}
-          aria-label={isMaximized ? "Restore window" : "Maximize window"}
-        >
-          <Square className="size-3" aria-hidden />
-        </button>
-        <button
-          type="button"
-          onClick={handleClose}
-          className="w-10 h-7 shrink-0 flex items-center justify-center text-muted-foreground hover:text-[var(--close-fg-hover)] hover:bg-danger rounded-sm transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
-          title="Hide to Tray"
-          aria-label="Close window (hide to tray)"
-        >
-          <X className="size-3.5" />
-        </button>
+        {isTauri && (
+          <>
+            <button
+              type="button"
+              onClick={handleMinimize}
+              className="w-10 h-7 shrink-0 flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted rounded-sm transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
+              title="Minimize"
+              aria-label="Minimize window"
+            >
+              <Minus className="size-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={handleToggleMaximize}
+              className="w-10 h-7 shrink-0 flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted rounded-sm transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
+              title={isMaximized ? "Restore" : "Maximize"}
+              aria-label={isMaximized ? "Restore window" : "Maximize window"}
+            >
+              <Square className="size-3" aria-hidden />
+            </button>
+            <button
+              type="button"
+              onClick={handleClose}
+              className="w-10 h-7 shrink-0 flex items-center justify-center text-muted-foreground hover:text-[var(--close-fg-hover)] hover:bg-danger rounded-sm transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
+              title="Hide to Tray"
+              aria-label="Close window (hide to tray)"
+            >
+              <X className="size-3.5" />
+            </button>
+          </>
+        )}
       </div>
     </div>
   );

@@ -84,16 +84,18 @@ const WeekActivity: React.FC<{ actions: KnoxAction[] }> = ({ actions }) => {
     return buckets;
   }, [actions]);
 
-  const peak = Math.max(...days.map((day) => day.count), 1);
+  const rawPeak = Math.max(...days.map((day) => day.count), 0);
+  const peak = Math.max(rawPeak, 1);
   const total = days.reduce((sum, day) => sum + day.count, 0);
   const mid = Math.round(peak / 2);
+  const yTicks = Array.from(new Set([rawPeak === 0 ? 0 : peak, rawPeak === 0 ? 0 : mid, 0]));
 
   return (
     <div className="flex gap-3">
       <div className="flex w-6 shrink-0 flex-col justify-between pb-9 text-right font-mono text-3xs tabular-nums text-muted-foreground">
-        <span>{peak}</span>
-        <span>{mid}</span>
-        <span>0</span>
+        {yTicks.map((tick) => (
+          <span key={tick}>{tick}</span>
+        ))}
       </div>
 
       <div className="min-w-0 flex-1">
@@ -113,7 +115,11 @@ const WeekActivity: React.FC<{ actions: KnoxAction[] }> = ({ actions }) => {
           <div
             className="absolute inset-0 flex items-end gap-2"
             role="img"
-            aria-label={`Daily activity for the last 7 days, total ${total} actions, busiest day ${peak}.`}
+            aria-label={
+              total === 0
+                ? "Daily activity for the last 7 days, no activity recorded."
+                : `Daily activity for the last 7 days, total ${total} actions, busiest day ${rawPeak}.`
+            }
           >
             {days.map((day) => {
               const height =

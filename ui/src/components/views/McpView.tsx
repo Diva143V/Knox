@@ -80,13 +80,17 @@ export const McpView: React.FC = () => {
       if (isMounted) {
         setLogs((prev) => [...prev, log]);
       }
-    }).then((fn) => {
-      if (isMounted) {
-        unlisten = fn;
-      } else {
-        fn();
-      }
-    });
+    })
+      .then((fn) => {
+        if (isMounted) {
+          unlisten = fn;
+        } else {
+          fn();
+        }
+      })
+      .catch((err) => {
+        console.warn("[Knox] MCP scan log listener unavailable:", err);
+      });
     return () => {
       isMounted = false;
       if (unlisten) unlisten();
