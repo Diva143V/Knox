@@ -5,8 +5,14 @@ use std::time::Duration;
 
 use super::super::traits::{
     AnsweringModel, AskRequest, AskResponse, Citation, ContradictionEvaluation, ContradictionModel,
-    EmbeddingModel, ExtractedActionProposal, ExtractionModel, RerankModel, ScoredAction,
+    EmbeddingModel, ExtractedActionProposal, ExtractionModel, PlannedStep, ReasoningStepDto,
+    RerankModel, ScoredAction,
 };
+use super::{
+    filter_cited_citations, format_planner_user_prompt, parse_planned_step, planner_system_prompt,
+};
+use crate::retrieval::pack::format_edge_context;
+use crate::storage::store::HopEdge;
 use crate::core::error::{KnoxError, KnoxResult};
 use crate::core::types::KnoxAction;
 
@@ -158,22 +164,25 @@ impl RerankModel for CloudAdapter {
 impl AnsweringModel for CloudAdapter {
     fn answer(&self, request: &AskRequest, context: &[KnoxAction]) -> KnoxResult<AskResponse> {
         let mut context_summary = String::new();
-        let mut citations = Vec::new();
+        let mut candidate_citations = Vec::new();
 
         for action in context {
             context_summary.push_str(&format!(
                 "- Action ID: {}\n  Actor: {}\n  Type: {}\n  Summary: {}\n  Rationale: {:?}\n\n",
                 action.id, action.actor, action.action_type, action.summary, action.rationale
             ));
-            citations.push(Citation {
+            candidate_citations.push(Citation {
                 action_id: action.id.clone(),
                 summary: action.summary.clone(),
                 file: action.files.first().cloned(),
             });
         }
 
+        context_summary.push_str(&format_edge_context(&request.edges, 40));
+
         let system_prompt = "You are an expert software architect with access to project memory.\n\
-             Answer the user's current question using ONLY the provided Knox knowledge graph actions.\n\
+             Answer the user's current question using ONLY the provided Knox knowledge graph actions and relationships.\n\
+             Do NOT confuse associative, contradiction, bridge, or code edges with causal edges.\n\
              Write a short readable reply. Do not recap earlier conversation turns.\n\
              Cite every claim using the format [ref:ACTION_ID].";
 
@@ -206,6 +215,8 @@ impl AnsweringModel for CloudAdapter {
             .unwrap_or("No response generated.")
             .to_string();
 
+        let citations = filter_cited_citations(&answer, candidate_citations, request.strict_citations);
+
         Ok(AskResponse {
             answer,
             citations,
@@ -213,6 +224,32 @@ impl AnsweringModel for CloudAdapter {
             grounded: true,
             model: self.chat_model.clone(),
         })
+    }
+
+    fn plan_hop(
+        &self,
+        question: &str,
+        evidence: &[KnoxAction],
+        edges: &[HopEdge],
+        history: &[ReasoningStepDto],
+        hop: usize,
+    ) -> KnoxResult<PlannedStep> {
+        let payload = json!({
+            "model": self.chat_model,
+            "messages": [
+                { "role": "system", "content": planner_system_prompt() },
+                { "role": "user", "content": format_planner_user_prompt(question, evidence, edges, history, hop) }
+            ],
+            "temperature": 0.1,
+            "response_format": { "type": "json_object" }
+        });
+
+        let res = self.post_json("/chat/completions", payload)?;
+        let content = res
+            .pointer("/choices/0/message/content")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        Ok(parse_planned_step(content))
     }
 
     fn model_name(&self) -> &str {

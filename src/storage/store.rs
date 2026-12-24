@@ -142,6 +142,39 @@ pub struct CodeEdge {
     pub provenance: Provenance,
 }
 
+/// Categorized graph edge returned during multi-hop reasoning and UI trace rendering.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HopEdge {
+    pub from_id: String,
+    pub to_id: String,
+    pub edge_type: String,
+    /// Semantic layer/category: `"causal" | "associative" | "contradiction" | "bridge" | "code"`.
+    pub category: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provenance: Option<String>,
+}
+
+/// Maps an edge type string to its semantic category for reasoning and UI tagging.
+pub fn classify_edge_category(edge_type: &str) -> &'static str {
+    match edge_type.to_ascii_lowercase().as_str() {
+        "caused_by" | "parent" | "supersedes" | "implements" | "depends_on" | "verifies"
+        | "reverts" | "resolves" => "causal",
+        "contradicts" => "contradiction",
+        "decided_on" | "affects_symbol" => "bridge",
+        "calls" | "imports" | "in_subsystem" => "code",
+        _ => "associative",
+    }
+}
+
+/// Result of expanding a graph neighborhood from one or more seed action IDs.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct NeighborhoodResult {
+    pub actions: Vec<KnoxAction>,
+    pub edges: Vec<HopEdge>,
+    pub distances: std::collections::HashMap<String, usize>,
+    pub truncated: bool,
+}
+
 /// Summary returned after importing a [`CodeDelta`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ImportReceipt {
@@ -378,6 +411,23 @@ pub trait KnoxStore: Send + Sync {
         Err(crate::core::error::KnoxError::InvalidInput(
             "vector_search not implemented for this store".to_string(),
         ))
+    }
+
+    /// Expands a graph neighborhood from `seeds` across up to `max_hops` hops.
+    ///
+    /// When `include_all_edges` is `true`, traverses decision (causal + associative +
+    /// contradiction), bridge (`DECIDED_ON`, `AFFECTS_SYMBOL`), and code (`CALLS`, `IMPORTS`,
+    /// `IN_SUBSYSTEM`) edges, tagging each returned edge with its semantic `category` and
+    /// `provenance`.
+    fn expand_neighborhood(
+        &self,
+        _seeds: &[ActionId],
+        _max_hops: usize,
+        _max_nodes: usize,
+        _direction: &str,
+        _include_all_edges: bool,
+    ) -> KnoxResult<NeighborhoodResult> {
+        Ok(NeighborhoodResult::default())
     }
 
     /// Returns storage health and size metrics.

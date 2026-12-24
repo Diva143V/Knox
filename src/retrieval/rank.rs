@@ -13,26 +13,56 @@ use crate::storage::embeddings::{cosine_similarity, get_embeddings_batch};
 ///
 /// When `router` is None or models are Off, guarantees 100% byte-identical output to `rank_actions`.
 pub fn rank_actions_hybrid(
-    mut actions: Vec<KnoxAction>,
+    actions: Vec<KnoxAction>,
     file_path: Option<&str>,
     symbols: &[String],
     query: Option<&str>,
     router: Option<&ModelRouter>,
     db: Option<&KnoxDb>,
 ) -> Vec<KnoxAction> {
+    rank_actions_hybrid_with_distances(actions, file_path, symbols, query, router, db, None)
+}
+
+/// Hybrid ranking combining lexical/graph signals, multi-hop decaying graph distance boosts,
+/// and semantic embedding similarity.
+pub fn rank_actions_hybrid_with_distances(
+    mut actions: Vec<KnoxAction>,
+    file_path: Option<&str>,
+    symbols: &[String],
+    query: Option<&str>,
+    router: Option<&ModelRouter>,
+    db: Option<&KnoxDb>,
+    distances: Option<&HashMap<String, usize>>,
+) -> Vec<KnoxAction> {
     let query_str = match query {
         Some(q) if !q.trim().is_empty() => q.trim(),
-        _ => return rank_actions(actions, file_path, symbols, query),
+        _ => return rank_actions_with_distances(actions, file_path, symbols, query, distances),
     };
 
     let router = match router {
         Some(r) if r.is_enabled() => r,
-        _ => return rank_actions(actions, file_path, symbols, Some(query_str)),
+        _ => {
+            return rank_actions_with_distances(
+                actions,
+                file_path,
+                symbols,
+                Some(query_str),
+                distances,
+            );
+        }
     };
 
     let query_vector = match router.embed(query_str) {
         Ok(v) => v,
-        Err(_) => return rank_actions(actions, file_path, symbols, Some(query_str)),
+        Err(_) => {
+            return rank_actions_with_distances(
+                actions,
+                file_path,
+                symbols,
+                Some(query_str),
+                distances,
+            );
+        }
     };
 
     let query_terms = query_str
@@ -135,8 +165,17 @@ pub fn rank_actions_hybrid(
             .map(|ev| cosine_similarity(&query_vector, ev) as f64)
             .unwrap_or(0.0);
 
-        let left_total = left_base + (left_sim * 0.4);
-        let right_total = right_base + (right_sim * 0.4);
+        let left_dist = distances
+            .and_then(|d| d.get(left.id.as_str()).copied())
+            .map(hop_distance_boost)
+            .unwrap_or(0.0);
+        let right_dist = distances
+            .and_then(|d| d.get(right.id.as_str()).copied())
+            .map(hop_distance_boost)
+            .unwrap_or(0.0);
+
+        let left_total = left_base + left_dist + (left_sim * 0.4);
+        let right_total = right_base + right_dist + (right_sim * 0.4);
 
         right_total
             .total_cmp(&left_total)
@@ -145,6 +184,87 @@ pub fn rank_actions_hybrid(
     });
 
     actions
+}
+
+/// Ranks actions using multi-hop decaying graph distance boosts alongside lexical/scope signals.
+pub fn rank_actions_with_distances(
+    mut actions: Vec<KnoxAction>,
+    file_path: Option<&str>,
+    symbols: &[String],
+    query: Option<&str>,
+    distances: Option<&HashMap<String, usize>>,
+) -> Vec<KnoxAction> {
+    let query_terms = query
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+        .split_whitespace()
+        .map(str::to_string)
+        .collect::<Vec<_>>();
+    let anchor_ids = actions
+        .iter()
+        .filter(|action| {
+            file_path.is_some_and(|file| {
+                action
+                    .files
+                    .iter()
+                    .any(|candidate| candidate == file || candidate.starts_with(file))
+            }) || symbols
+                .iter()
+                .any(|symbol| action.symbols.iter().any(|candidate| candidate == symbol))
+                || (!query_terms.is_empty()
+                    && query_terms.iter().any(|term| {
+                        action
+                            .summary
+                            .to_ascii_lowercase()
+                            .split_whitespace()
+                            .any(|word| word.contains(term))
+                    }))
+        })
+        .map(|action| action.id.clone())
+        .collect::<HashSet<_>>();
+
+    let ranking_actions = actions.clone();
+    actions.sort_by(|left, right| {
+        let left_dist = distances
+            .and_then(|d| d.get(left.id.as_str()).copied())
+            .map(hop_distance_boost)
+            .unwrap_or(0.0);
+        let right_dist = distances
+            .and_then(|d| d.get(right.id.as_str()).copied())
+            .map(hop_distance_boost)
+            .unwrap_or(0.0);
+        let left_score = score(
+            left,
+            file_path,
+            symbols,
+            &query_terms,
+            &anchor_ids,
+            &ranking_actions,
+        ) + left_dist;
+        let right_score = score(
+            right,
+            file_path,
+            symbols,
+            &query_terms,
+            &anchor_ids,
+            &ranking_actions,
+        ) + right_dist;
+        right_score
+            .total_cmp(&left_score)
+            .then_with(|| right.timestamp.cmp(&left.timestamp))
+            .then_with(|| right.id.cmp(&left.id))
+    });
+    actions
+}
+
+/// Decaying relevance boost based on shortest hop distance from seed anchors.
+pub fn hop_distance_boost(distance: usize) -> f64 {
+    match distance {
+        0 => 0.30,
+        1 => 0.25,
+        2 => 0.125,
+        d => 0.25 / (d as f64),
+    }
 }
 
 /// Ranks actions for a context request using stable, explainable signals.
@@ -356,5 +476,30 @@ mod tests {
 
         assert_eq!(ranked[1].id, causal.id);
         assert_ne!(ranked[0].id, related.id);
+    }
+
+    #[test]
+    fn hop_distance_decay_orders_closer_nodes_first() {
+        let d0 = action("seed", "src/a.rs", "write");
+        let d1 = action("hop1", "src/b.rs", "write");
+        let d2 = action("hop2", "src/c.rs", "write");
+        let d3 = action("hop3", "src/d.rs", "write");
+        let disc = action("disconnected", "src/e.rs", "write");
+
+        let mut distances = HashMap::new();
+        distances.insert(d0.id.as_str().to_string(), 0);
+        distances.insert(d1.id.as_str().to_string(), 1);
+        distances.insert(d2.id.as_str().to_string(), 2);
+        distances.insert(d3.id.as_str().to_string(), 3);
+
+        let ranked = rank_actions_with_distances(
+            vec![disc.clone(), d3.clone(), d1.clone(), d2.clone(), d0.clone()],
+            None,
+            &[],
+            None,
+            Some(&distances),
+        );
+        let ids: Vec<_> = ranked.iter().map(|a| a.id.clone()).collect();
+        assert_eq!(ids, vec![d0.id, d1.id, d2.id, d3.id, disc.id]);
     }
 }

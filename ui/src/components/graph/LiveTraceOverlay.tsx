@@ -15,6 +15,7 @@ import {
 import { Button } from "@/components/ui/Button";
 import { cn } from "@/lib/cn";
 import { KnoxAPI } from "@/services/api";
+import { useKnoxStore } from "@/store/useKnoxStore";
 import type {
   ExplainResult,
   KnoxAction,
@@ -203,9 +204,117 @@ export const LiveTraceOverlay: React.FC<LiveTraceOverlayProps> = ({
     onHighlightChange(EMPTY_HIGHLIGHT);
   };
 
+  const { chatTraceRequest, clearChatTraceRequest, setTraceHighlight, clearTraceHighlight } =
+    useKnoxStore();
+  const [chatStepIdx, setChatStepIdx] = useState(0);
+  const [chatPlaying, setChatPlaying] = useState(false);
+
+  const applyChatStep = useCallback(
+    (idx: number) => {
+      if (!chatTraceRequest || chatTraceRequest.steps.length === 0) return;
+      const clamped = Math.min(Math.max(0, idx), chatTraceRequest.steps.length - 1);
+      const slice = chatTraceRequest.steps.slice(0, clamped + 1);
+      const nodeIds = Array.from(new Set(slice.flatMap((s) => s.nodes_added)));
+      const stepEdges = slice.flatMap((s) => s.edges_added);
+      const edgeSource = stepEdges.length > 0 ? stepEdges : chatTraceRequest.edges;
+      setTraceHighlight({
+        nodeIds,
+        headNodeId: nodeIds[nodeIds.length - 1] ?? null,
+        edges: edgeSource.map((e) => ({
+          source: e.from_id,
+          target: e.to_id,
+          provenance: e.provenance ?? undefined,
+          edgeType: e.edge_type,
+          category: e.category,
+        })),
+        isActive: true,
+      });
+      setChatStepIdx(clamped);
+    },
+    [chatTraceRequest, setTraceHighlight]
+  );
+
+  useEffect(() => {
+    if (!chatTraceRequest || chatTraceRequest.steps.length === 0) {
+      setChatPlaying(false);
+      return;
+    }
+    setChatStepIdx(chatTraceRequest.autoPlay ? 0 : chatTraceRequest.steps.length - 1);
+    setChatPlaying(chatTraceRequest.autoPlay && chatTraceRequest.steps.length > 1);
+  }, [chatTraceRequest]);
+
+  useEffect(() => {
+    if (!chatPlaying || !chatTraceRequest) return;
+    if (chatStepIdx >= chatTraceRequest.steps.length - 1) {
+      setChatPlaying(false);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      applyChatStep(chatStepIdx + 1);
+    }, 850);
+    return () => window.clearTimeout(timer);
+  }, [chatPlaying, chatStepIdx, chatTraceRequest, applyChatStep]);
+
   if (!open) {
     return (
       <div className="absolute bottom-16 right-3 z-30 flex items-center gap-2">
+        {chatTraceRequest && chatTraceRequest.steps.length > 0 && (
+          <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-card/95 border border-success/50 text-2xs font-mono shadow-md backdrop-blur-sm">
+            <Route className="size-3 text-success shrink-0" />
+            <span className="text-foreground">
+              Chat Trace {chatStepIdx + 1}/{chatTraceRequest.steps.length}
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setChatPlaying(false);
+                applyChatStep(chatStepIdx - 1);
+              }}
+              className="p-0.5 rounded hover:bg-muted"
+              aria-label="Previous chat trace hop"
+            >
+              <ChevronLeft className="size-3" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (chatStepIdx >= chatTraceRequest.steps.length - 1) {
+                  applyChatStep(0);
+                  setChatPlaying(true);
+                } else {
+                  setChatPlaying((p) => !p);
+                }
+              }}
+              className="p-0.5 rounded hover:bg-muted"
+              aria-label={chatPlaying ? "Pause chat trace" : "Play chat trace"}
+            >
+              {chatPlaying ? <Pause className="size-3" /> : <Play className="size-3" />}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setChatPlaying(false);
+                applyChatStep(chatStepIdx + 1);
+              }}
+              className="p-0.5 rounded hover:bg-muted"
+              aria-label="Next chat trace hop"
+            >
+              <ChevronRight className="size-3" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setChatPlaying(false);
+                clearChatTraceRequest();
+                clearTraceHighlight();
+              }}
+              className="p-0.5 rounded hover:bg-muted text-muted-foreground hover:text-foreground"
+              aria-label="Clear chat trace"
+            >
+              <X className="size-3" />
+            </button>
+          </div>
+        )}
         {liveEvent && (
           <button
             type="button"

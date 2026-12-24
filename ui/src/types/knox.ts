@@ -289,6 +289,24 @@ export interface AskCitationDto {
   file?: string | null;
 }
 
+export interface HopEdge {
+  from_id: string;
+  to_id: string;
+  edge_type: string;
+  category: string;
+  provenance?: string | null;
+}
+
+export interface ReasoningStepDto {
+  hop: number;
+  thought: string;
+  tool: string;
+  summary: string;
+  nodes_added: string[];
+  edges_added: HopEdge[];
+  latency_ms: number;
+}
+
 export interface AskResultDto {
   question: string;
   answer: string;
@@ -299,6 +317,11 @@ export interface AskResultDto {
   candidates_evaluated: number;
   grounded: boolean;
   confidence: number;
+  reasoning_trace?: ReasoningStepDto[];
+  hops_executed?: number;
+  graph_edges?: HopEdge[];
+  strategy?: string;
+  stopped_reason?: string;
 }
 
 export interface DoctorReport {

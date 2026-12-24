@@ -159,6 +159,121 @@ pub fn ancestors(graph: &KnoxGraph, action_id: &ActionId) -> Vec<KnoxAction> {
     result
 }
 
+/// Result of expanding a neighborhood around seed nodes in an in-memory `KnoxGraph`.
+#[derive(Debug, Clone, Default)]
+pub struct GraphNeighborhood {
+    pub actions: Vec<KnoxAction>,
+    pub edges: Vec<crate::storage::store::HopEdge>,
+    pub distances: HashMap<ActionId, usize>,
+    pub truncated: bool,
+}
+
+/// Input parameters for [`expand_hop_neighborhood`].
+#[derive(Debug, Clone, Copy)]
+pub struct ExpandNeighborhoodParams<'a> {
+    pub seeds: &'a [ActionId],
+    pub max_hops: usize,
+    pub max_nodes: usize,
+    pub direction: Direction,
+    pub bidirectional: bool,
+    pub include_all_edges: bool,
+}
+
+/// Expands a BFS neighborhood around `params.seeds` up to `max_hops` and `max_nodes`.
+/// When `include_all_edges` is `true`, traverses causal, associative, and contradiction edges
+/// alike while tagging each returned edge with its semantic category.
+pub fn expand_hop_neighborhood(
+    graph: &KnoxGraph,
+    params: ExpandNeighborhoodParams<'_>,
+) -> GraphNeighborhood {
+    let ExpandNeighborhoodParams {
+        seeds,
+        max_hops,
+        max_nodes,
+        direction,
+        bidirectional,
+        include_all_edges,
+    } = params;
+    let node_index = build_node_index(graph);
+    let mut distances: HashMap<ActionId, usize> = HashMap::new();
+    let mut visited_nodes: HashSet<petgraph::graph::NodeIndex> = HashSet::new();
+    let mut seen_edges: HashSet<(String, String, String)> = HashSet::new();
+    let mut queue: VecDeque<(petgraph::graph::NodeIndex, usize)> = VecDeque::new();
+    let mut actions = Vec::new();
+    let mut edges = Vec::new();
+    let mut truncated = false;
+
+    for seed in seeds {
+        if let Some(&idx) = node_index.get(seed)
+            && visited_nodes.insert(idx)
+        {
+            distances.insert(seed.clone(), 0);
+            actions.push(graph[idx].clone());
+            queue.push_back((idx, 0));
+        }
+    }
+
+    let dirs: Vec<Direction> = if bidirectional {
+        vec![Direction::Outgoing, Direction::Incoming]
+    } else {
+        vec![direction]
+    };
+
+    while let Some((curr, depth)) = queue.pop_front() {
+        if depth >= max_hops {
+            continue;
+        }
+        for &dir in &dirs {
+            for edge in graph.edges_directed(curr, dir) {
+                let etype = edge.weight().edge_type.as_str();
+                if !include_all_edges && !is_causal_edge(etype) {
+                    continue;
+                }
+                let src = edge.source();
+                let tgt = edge.target();
+                let next_idx = if dir == Direction::Outgoing { tgt } else { src };
+
+                let from_id = graph[src].id.0.clone();
+                let to_id = graph[tgt].id.0.clone();
+                let edge_key = (from_id.clone(), to_id.clone(), etype.to_string());
+                if seen_edges.insert(edge_key) {
+                    edges.push(crate::storage::store::HopEdge {
+                        from_id,
+                        to_id,
+                        edge_type: etype.to_string(),
+                        category: crate::storage::store::classify_edge_category(etype).to_string(),
+                        provenance: edge.weight().tool_source.clone(),
+                    });
+                }
+
+                if visited_nodes.insert(next_idx) {
+                    if actions.len() >= max_nodes {
+                        truncated = true;
+                        break;
+                    }
+                    let next_action = graph[next_idx].clone();
+                    distances.insert(next_action.id.clone(), depth + 1);
+                    actions.push(next_action);
+                    queue.push_back((next_idx, depth + 1));
+                }
+            }
+            if truncated {
+                break;
+            }
+        }
+        if truncated {
+            break;
+        }
+    }
+
+    GraphNeighborhood {
+        actions,
+        edges,
+        distances,
+        truncated,
+    }
+}
+
 /// Finds the shortest directed causal path between two actions in the graph.
 /// Returns `Some([from, ..., to])` if connected via causal edges, or `None` if unreachable.
 /// Non-causal relations such as `relates_to` and `contradicts` are deliberately excluded.
@@ -498,5 +613,71 @@ mod tests {
             p_reverse.is_none(),
             "path_between must follow directed causality, not reverse"
         );
+    }
+
+    #[test]
+    fn test_expand_hop_neighborhood_respects_causal_filter_and_distances() {
+        let mut graph = KnoxGraph::new();
+        let a = mock_action("human", "plan", "Plan", None);
+        let b = mock_action("agent", "decide", "Decide", None);
+        let c = mock_action("agent", "note", "Associative note", None);
+
+        let ia = graph.add_node(a.clone());
+        let ib = graph.add_node(b.clone());
+        let ic = graph.add_node(c.clone());
+
+        graph.add_edge(
+            ia,
+            ib,
+            KnoxEdge {
+                edge_type: "implements".to_string(),
+                timestamp: Utc::now(),
+                session_id: None,
+                tool_source: Some("EXTRACTED".to_string()),
+            },
+        );
+        graph.add_edge(
+            ib,
+            ic,
+            KnoxEdge {
+                edge_type: "relates_to".to_string(),
+                timestamp: Utc::now(),
+                session_id: None,
+                tool_source: None,
+            },
+        );
+
+        let causal_only = expand_hop_neighborhood(
+            &graph,
+            ExpandNeighborhoodParams {
+                seeds: std::slice::from_ref(&a.id),
+                max_hops: 3,
+                max_nodes: 10,
+                direction: Direction::Outgoing,
+                bidirectional: false,
+                include_all_edges: false,
+            },
+        );
+        assert_eq!(causal_only.distances.get(&a.id), Some(&0));
+        assert_eq!(causal_only.distances.get(&b.id), Some(&1));
+        assert!(!causal_only.distances.contains_key(&c.id));
+        assert_eq!(causal_only.edges.len(), 1);
+        assert_eq!(causal_only.edges[0].provenance.as_deref(), Some("EXTRACTED"));
+
+        let all_edges = expand_hop_neighborhood(
+            &graph,
+            ExpandNeighborhoodParams {
+                seeds: std::slice::from_ref(&a.id),
+                max_hops: 3,
+                max_nodes: 10,
+                direction: Direction::Outgoing,
+                bidirectional: false,
+                include_all_edges: true,
+            },
+        );
+        assert_eq!(all_edges.distances.get(&c.id), Some(&2));
+        assert_eq!(all_edges.edges.len(), 2);
+        assert_eq!(all_edges.edges[1].category, "associative");
+        assert_eq!(all_edges.edges[1].provenance, None);
     }
 }

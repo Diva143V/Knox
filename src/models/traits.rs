@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::core::error::KnoxResult;
 use crate::core::ids::ActionId;
 use crate::core::types::KnoxAction;
+use crate::storage::store::HopEdge;
 
 /// Output of a candidate reranker.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -28,6 +29,75 @@ pub struct AskTurn {
     pub content: String,
 }
 
+/// Structured tool action chosen by the agentic multi-hop planner for one reasoning step.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum ReasoningAction {
+    SearchActions {
+        query: String,
+        #[serde(default)]
+        file_path: Option<String>,
+    },
+    ExpandNeighbors {
+        action_ids: Vec<String>,
+        #[serde(default = "default_direction_both")]
+        direction: String,
+        #[serde(default = "default_expand_depth")]
+        depth: usize,
+    },
+    TracePath {
+        from_id: String,
+        to_id: String,
+    },
+    GetAction {
+        action_id: String,
+    },
+    CodeImpact {
+        target_key: String,
+        #[serde(default = "default_code_kind")]
+        kind: String,
+    },
+    Finish {
+        #[serde(default)]
+        rationale: String,
+    },
+}
+
+fn default_direction_both() -> String {
+    "both".to_string()
+}
+
+fn default_expand_depth() -> usize {
+    2
+}
+
+fn default_code_kind() -> String {
+    "file".to_string()
+}
+
+/// Output of one agentic planning call before tool execution.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PlannedStep {
+    #[serde(default)]
+    pub thought: String,
+    pub tool: ReasoningAction,
+}
+
+/// Serializable record of one completed reasoning hop returned to CLI, MCP, and UI.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReasoningStepDto {
+    pub hop: usize,
+    pub thought: String,
+    pub tool: String,
+    pub summary: String,
+    #[serde(default)]
+    pub nodes_added: Vec<String>,
+    #[serde(default)]
+    pub edges_added: Vec<HopEdge>,
+    #[serde(default)]
+    pub latency_ms: u64,
+}
+
 /// Request parameters for grounded answering (`knox_ask`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AskRequest {
@@ -38,6 +108,9 @@ pub struct AskRequest {
     /// Recent conversation turns, oldest first. Empty for single-turn callers.
     #[serde(default)]
     pub history: Vec<AskTurn>,
+    /// Optional categorized graph edges discovered during multi-hop reasoning.
+    #[serde(default)]
+    pub edges: Vec<HopEdge>,
 }
 
 /// A verified citation within an answer.
@@ -108,6 +181,26 @@ pub trait RerankModel: Send + Sync {
 pub trait AnsweringModel: Send + Sync {
     /// Generates a grounded response to a query using retrieved KnoxActions as evidence.
     fn answer(&self, request: &AskRequest, context: &[KnoxAction]) -> KnoxResult<AskResponse>;
+
+    /// Plans the next reasoning hop for agentic multi-hop retrieval.
+    ///
+    /// Returns `Finish` by default so adapters that don't implement tool planning
+    /// gracefully synthesize from the collected evidence.
+    fn plan_hop(
+        &self,
+        _question: &str,
+        _evidence: &[KnoxAction],
+        _edges: &[HopEdge],
+        _history: &[ReasoningStepDto],
+        _hop: usize,
+    ) -> KnoxResult<PlannedStep> {
+        Ok(PlannedStep {
+            thought: "Synthesizing from gathered evidence.".to_string(),
+            tool: ReasoningAction::Finish {
+                rationale: "Planner not implemented for this adapter.".to_string(),
+            },
+        })
+    }
 
     /// Identifier of the active answering model.
     fn model_name(&self) -> &str;

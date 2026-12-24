@@ -11,7 +11,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use super::relate_adapter_trace::{
-    empty_trace_result, trace_action_lineage, trace_code_target, trace_shortest_path,
+    CypherExpandRequest, empty_trace_result, expand_neighborhood_cypher, trace_action_lineage,
+    trace_code_target, trace_shortest_path,
 };
 use super::relate_cypher::{
     dir_size_bytes, map_relate_err, matches_word_boundary, normalize_path,
@@ -1491,6 +1492,31 @@ impl KnoxStore for RelateAdapter {
             scored.truncate(limit);
             Ok(scored)
         })
+    }
+
+    fn expand_neighborhood(
+        &self,
+        seeds: &[ActionId],
+        max_hops: usize,
+        max_nodes: usize,
+        direction: &str,
+        include_all_edges: bool,
+    ) -> KnoxResult<crate::storage::store::NeighborhoodResult> {
+        self.with_conn_if_open(
+            crate::storage::store::NeighborhoodResult::default(),
+            |conn| {
+                expand_neighborhood_cypher(
+                    conn,
+                    CypherExpandRequest {
+                        seeds,
+                        max_hops,
+                        max_nodes,
+                        direction,
+                        include_all_edges,
+                    },
+                )
+            },
+        )
     }
 
     fn health(&self) -> KnoxResult<StorageStats> {

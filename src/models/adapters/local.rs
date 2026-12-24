@@ -5,8 +5,14 @@ use std::time::Duration;
 
 use super::super::traits::{
     AnsweringModel, AskRequest, AskResponse, Citation, ContradictionEvaluation, ContradictionModel,
-    EmbeddingModel, ExtractedActionProposal, ExtractionModel, RerankModel, ScoredAction,
+    EmbeddingModel, ExtractedActionProposal, ExtractionModel, PlannedStep, ReasoningStepDto,
+    RerankModel, ScoredAction,
 };
+use super::{
+    filter_cited_citations, format_planner_user_prompt, parse_planned_step, planner_system_prompt,
+};
+use crate::retrieval::pack::format_edge_context;
+use crate::storage::store::HopEdge;
 use crate::core::error::{KnoxError, KnoxResult};
 use crate::core::types::KnoxAction;
 
@@ -124,19 +130,21 @@ impl RerankModel for LocalAdapter {
 impl AnsweringModel for LocalAdapter {
     fn answer(&self, request: &AskRequest, context: &[KnoxAction]) -> KnoxResult<AskResponse> {
         let mut context_summary = String::new();
-        let mut citations = Vec::new();
+        let mut candidate_citations = Vec::new();
 
         for action in context {
             context_summary.push_str(&format!(
                 "- Action ID: {}\n  Actor: {}\n  Type: {}\n  Summary: {}\n  Files: {:?}\n\n",
                 action.id, action.actor, action.action_type, action.summary, action.files
             ));
-            citations.push(Citation {
+            candidate_citations.push(Citation {
                 action_id: action.id.clone(),
                 summary: action.summary.clone(),
                 file: action.files.first().cloned(),
             });
         }
+
+        context_summary.push_str(&format_edge_context(&request.edges, 40));
 
         let mut history_block = String::new();
         if !request.history.is_empty() {
@@ -149,7 +157,8 @@ impl AnsweringModel for LocalAdapter {
 
         let prompt = format!(
             "You are an expert software architect with access to project memory.\n\
-             Answer the user's current question using ONLY the provided Knox knowledge graph actions.\n\
+             Answer the user's current question using ONLY the provided Knox knowledge graph actions and relationships.\n\
+             Do NOT confuse associative, contradiction, bridge, or code edges with causal edges.\n\
              Write a short readable reply. Do not recap earlier conversation turns.\n\
              Cite every claim using the format [ref:ACTION_ID].\n\n\
              {history_block}\
@@ -171,6 +180,8 @@ impl AnsweringModel for LocalAdapter {
             .unwrap_or("No response generated.")
             .to_string();
 
+        let citations = filter_cited_citations(&answer, candidate_citations, request.strict_citations);
+
         Ok(AskResponse {
             answer,
             citations,
@@ -178,6 +189,32 @@ impl AnsweringModel for LocalAdapter {
             grounded: true,
             model: self.chat_model.clone(),
         })
+    }
+
+    fn plan_hop(
+        &self,
+        question: &str,
+        evidence: &[KnoxAction],
+        edges: &[HopEdge],
+        history: &[ReasoningStepDto],
+        hop: usize,
+    ) -> KnoxResult<PlannedStep> {
+        let prompt = format!(
+            "{}\n\n{}\n\nJSON:",
+            planner_system_prompt(),
+            format_planner_user_prompt(question, evidence, edges, history, hop)
+        );
+
+        let payload = json!({
+            "model": self.chat_model,
+            "prompt": prompt,
+            "stream": false,
+            "format": "json",
+        });
+
+        let res = self.post_json("/api/generate", payload)?;
+        let content = res.get("response").and_then(|v| v.as_str()).unwrap_or("");
+        Ok(parse_planned_step(content))
     }
 
     fn model_name(&self) -> &str {

@@ -498,6 +498,141 @@ impl KnoxStore for FakeStore {
         })
     }
 
+    fn expand_neighborhood(
+        &self,
+        seeds: &[ActionId],
+        max_hops: usize,
+        max_nodes: usize,
+        direction: &str,
+        include_all_edges: bool,
+    ) -> KnoxResult<crate::storage::store::NeighborhoodResult> {
+        use crate::storage::store::{HopEdge, NeighborhoodResult, classify_edge_category};
+
+        if seeds.is_empty() || max_nodes == 0 {
+            return Ok(NeighborhoodResult::default());
+        }
+
+        let dir_lc = direction.to_ascii_lowercase();
+        let allow_out = matches!(
+            dir_lc.as_str(),
+            "out" | "outgoing" | "descendants" | "impact" | "down" | "both"
+        );
+        let allow_in = matches!(dir_lc.as_str(), "in" | "incoming" | "ancestors" | "up" | "both");
+        let allow_out = if !allow_out && !allow_in { true } else { allow_out };
+        let allow_in = if !allow_out && !allow_in { true } else { allow_in };
+
+        let g = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        let mut adj: HashMap<String, Vec<(String, String, String, String, Option<String>)>> =
+            HashMap::new();
+
+        for a in g.actions.values() {
+            if let Some(ref p) = a.parent_action_id {
+                if allow_out {
+                    adj.entry(a.id.0.clone()).or_default().push((
+                        p.0.clone(),
+                        a.id.0.clone(),
+                        p.0.clone(),
+                        "caused_by".to_string(),
+                        None,
+                    ));
+                }
+                if allow_in {
+                    adj.entry(p.0.clone()).or_default().push((
+                        a.id.0.clone(),
+                        a.id.0.clone(),
+                        p.0.clone(),
+                        "caused_by".to_string(),
+                        None,
+                    ));
+                }
+            }
+            for rel in &a.relations {
+                let etype = format!("{:?}", rel.relation_type).to_ascii_lowercase();
+                let cat = classify_edge_category(&etype);
+                if !include_all_edges && cat != "causal" {
+                    continue;
+                }
+                if allow_out {
+                    adj.entry(a.id.0.clone()).or_default().push((
+                        rel.target_id.0.clone(),
+                        a.id.0.clone(),
+                        rel.target_id.0.clone(),
+                        etype.clone(),
+                        None,
+                    ));
+                }
+                if allow_in {
+                    adj.entry(rel.target_id.0.clone()).or_default().push((
+                        a.id.0.clone(),
+                        a.id.0.clone(),
+                        rel.target_id.0.clone(),
+                        etype,
+                        None,
+                    ));
+                }
+            }
+        }
+
+        let mut visited: HashSet<String> = HashSet::new();
+        let mut distances: HashMap<String, usize> = HashMap::new();
+        let mut seen_edges: HashSet<(String, String, String)> = HashSet::new();
+        let mut edges = Vec::new();
+        let mut actions = Vec::new();
+        let mut queue: VecDeque<(String, usize)> = VecDeque::new();
+        let mut truncated = false;
+
+        for seed in seeds {
+            if visited.insert(seed.0.clone()) {
+                distances.insert(seed.0.clone(), 0);
+                if let Some(a) = g.actions.get(&seed.0) {
+                    actions.push(a.clone());
+                }
+                queue.push_back((seed.0.clone(), 0));
+            }
+        }
+
+        while let Some((curr, depth)) = queue.pop_front() {
+            if depth >= max_hops {
+                continue;
+            }
+            if let Some(neighbors) = adj.get(&curr) {
+                for (next_id, from_id, to_id, etype, prov) in neighbors {
+                    let ekey = (from_id.clone(), to_id.clone(), etype.clone());
+                    if seen_edges.insert(ekey) {
+                        edges.push(HopEdge {
+                            from_id: from_id.clone(),
+                            to_id: to_id.clone(),
+                            category: classify_edge_category(etype).to_string(),
+                            edge_type: etype.clone(),
+                            provenance: prov.clone(),
+                        });
+                    }
+                    if visited.insert(next_id.clone()) {
+                        if actions.len() >= max_nodes {
+                            truncated = true;
+                            break;
+                        }
+                        distances.insert(next_id.clone(), depth + 1);
+                        if let Some(a) = g.actions.get(next_id) {
+                            actions.push(a.clone());
+                        }
+                        queue.push_back((next_id.clone(), depth + 1));
+                    }
+                }
+            }
+            if truncated {
+                break;
+            }
+        }
+
+        Ok(NeighborhoodResult {
+            actions,
+            edges,
+            distances,
+            truncated,
+        })
+    }
+
     fn health(&self) -> KnoxResult<StorageStats> {
         let g = self.inner.lock().unwrap_or_else(|p| p.into_inner());
         Ok(StorageStats {

@@ -449,7 +449,9 @@ export const DemoAPI = {
     question: string,
     _project?: string | null,
     _filePath?: string | null,
-    _history?: AskTurn[] | null
+    _history?: AskTurn[] | null,
+    _maxHops?: number | null,
+    _reasoningMode?: string | null
   ): Promise<AskResultDto> {
     const qLower = question.toLowerCase();
     let answer =
@@ -499,7 +501,60 @@ export const DemoAPI = {
       candidates_evaluated: mockActions.length,
       grounded: true,
       confidence: 0.94,
+      hops_executed: 1,
+      strategy: "deterministic",
+      stopped_reason: "agent_finished",
+      graph_edges: citations.length >= 2
+        ? [
+            {
+              from_id: citations[0].action_id,
+              to_id: citations[1].action_id,
+              edge_type: "implements",
+              category: "causal",
+              provenance: "EXTRACTED",
+            },
+          ]
+        : [],
+      reasoning_trace: [
+        {
+          hop: 0,
+          thought: "Retrieved initial seed decisions matching the question.",
+          tool: "seed_retrieval",
+          summary: `Seeded ${citations.length} node(s).`,
+          nodes_added: citations.slice(0, 1).map((c) => c.action_id),
+          edges_added: [],
+          latency_ms: 12,
+        },
+        {
+          hop: 1,
+          thought: "Expanding connected causal and code graph neighbors.",
+          tool: "expand_neighbors",
+          summary: `Expanded 1 seed(s): +${Math.max(0, citations.length - 1)} node(s).`,
+          nodes_added: citations.slice(1).map((c) => c.action_id),
+          edges_added:
+            citations.length >= 2
+              ? [
+                  {
+                    from_id: citations[0].action_id,
+                    to_id: citations[1].action_id,
+                    edge_type: "implements",
+                    category: "causal",
+                    provenance: "EXTRACTED",
+                  },
+                ]
+              : [],
+          latency_ms: 24,
+        },
+      ],
     };
+  },
+
+  async cancelAskKnox(): Promise<void> {},
+
+  async subscribeAskHops(
+    _onHop: (step: import("@/types/knox").ReasoningStepDto) => void
+  ): Promise<() => void> {
+    return () => {};
   },
 
   async getDbStats(): Promise<DbStats> {

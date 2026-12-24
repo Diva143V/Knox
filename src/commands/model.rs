@@ -94,6 +94,7 @@ pub fn cmd_model_test(config: &KnoxConfig, test_query: &str) -> KnoxResult<()> {
         project: None,
         strict_citations: true,
         history: Vec::new(),
+        edges: Vec::new(),
     };
 
     match router.answer(&req, &[]) {
@@ -275,6 +276,7 @@ pub fn test_model_connection(
         project: None,
         strict_citations: false,
         history: Vec::new(),
+        edges: Vec::new(),
     };
 
     match router.answer(&req, &[]) {

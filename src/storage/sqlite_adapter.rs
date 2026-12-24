@@ -310,6 +310,111 @@ impl KnoxStore for SqliteAdapter {
         crate::storage::embeddings::find_similar_actions(&guard, None, vector, limit, 0.0)
     }
 
+    /// Expands a neighborhood across SQLite `edges` rows.
+    ///
+    /// Note: per ADR-0001, SQLite stores `Action` records only (Code Layer node payloads live in
+    /// Relate). When `include_all_edges` is `true`, all edge rows including bridge/code edge types
+    /// are still returned with their `category` and `provenance` tags.
+    fn expand_neighborhood(
+        &self,
+        seeds: &[ActionId],
+        max_hops: usize,
+        max_nodes: usize,
+        direction: &str,
+        include_all_edges: bool,
+    ) -> KnoxResult<crate::storage::store::NeighborhoodResult> {
+        use crate::storage::store::{HopEdge, NeighborhoodResult, classify_edge_category};
+        use std::collections::{HashMap, HashSet, VecDeque};
+
+        if seeds.is_empty() || max_nodes == 0 {
+            return Ok(NeighborhoodResult::default());
+        }
+
+        let guard = self.db.lock().unwrap_or_else(|p| p.into_inner());
+        let conn = guard.conn();
+        let dir_lc = direction.to_ascii_lowercase();
+        let allow_in = matches!(dir_lc.as_str(), "in" | "incoming" | "ancestors" | "up" | "both");
+        let allow_out = matches!(
+            dir_lc.as_str(),
+            "out" | "outgoing" | "descendants" | "impact" | "down" | "both"
+        );
+        let allow_in = if !allow_in && !allow_out { true } else { allow_in };
+        let allow_out = if !allow_in && !allow_out { true } else { allow_out };
+
+        let mut visited: HashSet<String> = HashSet::new();
+        let mut distances: HashMap<String, usize> = HashMap::new();
+        let mut seen_edges: HashSet<(String, String, String)> = HashSet::new();
+        let mut edges: Vec<HopEdge> = Vec::new();
+        let mut queue: VecDeque<(String, usize)> = VecDeque::new();
+        let mut truncated = false;
+
+        for seed in seeds {
+            if visited.insert(seed.0.clone()) {
+                distances.insert(seed.0.clone(), 0);
+                queue.push_back((seed.0.clone(), 0));
+            }
+        }
+
+        let sql_all = "SELECT from_action_id, to_id, edge_type, provenance FROM edges WHERE from_action_id = ?1 OR to_id = ?1";
+        let sql_causal = "SELECT from_action_id, to_id, edge_type, provenance FROM edges WHERE (from_action_id = ?1 OR to_id = ?1) AND edge_type IN ('caused_by', 'supersedes', 'implements', 'depends_on', 'verifies', 'reverts', 'resolves')";
+        let mut stmt = conn.prepare(if include_all_edges {
+            sql_all
+        } else {
+            sql_causal
+        })?;
+
+        while let Some((curr_id, depth)) = queue.pop_front() {
+            if depth >= max_hops {
+                continue;
+            }
+            let rows: Vec<(String, String, String, Option<String>)> = stmt
+                .query_map([curr_id.as_str()], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+                })?
+                .filter_map(Result::ok)
+                .collect();
+
+            for (from_id, to_id, edge_type, provenance) in rows {
+                let is_out = from_id == curr_id;
+                if (is_out && !allow_out) || (!is_out && !allow_in) {
+                    continue;
+                }
+                let next_id = if is_out { to_id.clone() } else { from_id.clone() };
+                let ekey = (from_id.clone(), to_id.clone(), edge_type.clone());
+                if seen_edges.insert(ekey) {
+                    edges.push(HopEdge {
+                        from_id,
+                        to_id,
+                        category: classify_edge_category(&edge_type).to_string(),
+                        edge_type,
+                        provenance,
+                    });
+                }
+                if visited.insert(next_id.clone()) {
+                    if visited.len() > max_nodes {
+                        truncated = true;
+                        break;
+                    }
+                    distances.insert(next_id.clone(), depth + 1);
+                    queue.push_back((next_id, depth + 1));
+                }
+            }
+            if truncated {
+                break;
+            }
+        }
+
+        let ids: Vec<ActionId> = visited.into_iter().map(ActionId::from).collect();
+        let actions = crate::storage::queries::get_actions_by_ids(&guard, &ids)?;
+
+        Ok(NeighborhoodResult {
+            actions,
+            edges,
+            distances,
+            truncated,
+        })
+    }
+
     fn health(&self) -> KnoxResult<StorageStats> {
         let guard = self.db.lock().unwrap_or_else(|p| p.into_inner());
         guard.get_storage_stats(guard.path())

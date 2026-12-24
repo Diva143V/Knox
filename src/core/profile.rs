@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::core::config::{DEFAULT_KNOX_DIR, expand_tilde};
+use crate::core::config::{default_global_knox_dir, expand_tilde};
 use crate::core::error::KnoxResult;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -100,7 +100,7 @@ fn canonicalize_best_effort(path: &Path) -> PathBuf {
 }
 
 fn is_global_home_dir(dir: &Path) -> bool {
-    let global_dir = expand_tilde(DEFAULT_KNOX_DIR);
+    let global_dir = default_global_knox_dir();
     if let Some(parent) = global_dir.parent()
         && !parent.as_os_str().is_empty()
         && canonicalize_best_effort(parent) == dir
@@ -241,7 +241,7 @@ impl PeopleRegistry {
         {
             return expand_tilde(override_path.trim());
         }
-        expand_tilde(DEFAULT_KNOX_DIR).join("people.json")
+        default_global_knox_dir().join("people.json")
     }
 
     pub fn load_from(path: &Path) -> KnoxResult<Self> {
@@ -529,7 +529,7 @@ pub fn profiles_base_dir() -> PathBuf {
     {
         return expand_tilde(override_dir.trim());
     }
-    expand_tilde(DEFAULT_KNOX_DIR).join("profiles")
+    default_global_knox_dir().join("profiles")
 }
 
 pub fn shared_decisions_path(repo_root: &Path) -> PathBuf {

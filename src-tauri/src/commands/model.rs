@@ -1,12 +1,15 @@
 //! IPC adapters for model connectivity tests and local daemon probing.
 
-use knox::commands::ask::{AskResultDto, execute_ask_store_with_history};
+use std::sync::atomic::Ordering;
+
+use knox::commands::ask::{AskResultDto, execute_ask_store_multihop};
 use knox::commands::{
     LocalDaemonProbeConfig, probe_local_daemons, test_model_connection as run_model_connection_test,
 };
 pub use knox::commands::{LocalDaemonStatus, ModelSettingsDto, ModelTestResultDto};
-use knox::models::traits::AskTurn;
-use tauri::State;
+use knox::models::traits::{AskTurn, ReasoningStepDto};
+use knox::retrieval::multihop::MultiHopOptions;
+use tauri::{AppHandle, Emitter, State};
 
 use crate::AppState;
 
@@ -35,23 +38,40 @@ pub async fn check_local_daemons() -> Result<Vec<LocalDaemonStatus>, String> {
         .map_err(|e| e.to_string())?
 }
 
-/// Executes grounded decision intelligence queries against project memory using the active model engine.
+/// Executes grounded multi-hop decision intelligence queries against project memory,
+/// streaming each reasoning hop via the `knox://ask-hop` event while also returning the
+/// full trace in `AskResultDto`.
 #[tauri::command]
 pub async fn ask_knox(
+    app: AppHandle,
     state: State<'_, AppState>,
     question: String,
     project: Option<String>,
     file_path: Option<String>,
     history: Option<Vec<AskTurn>>,
+    max_hops: Option<usize>,
+    reasoning_mode: Option<String>,
 ) -> Result<AskResultDto, String> {
     let store = state.store.clone();
     let cfg_arc = state.config.clone();
+    let cancel_flag = state.ask_cancel.clone();
+    cancel_flag.store(false, Ordering::Relaxed);
 
     tokio::task::spawn_blocking(move || {
         let cfg = cfg_arc.blocking_lock();
         let turns = history.unwrap_or_default();
+        let hop_opts = MultiHopOptions {
+            max_hops,
+            reasoning_mode: reasoning_mode.unwrap_or_else(|| "auto".to_string()),
+            ..MultiHopOptions::default()
+        };
+        let on_hop = move |step: &ReasoningStepDto| {
+            if let Err(err) = app.emit("knox://ask-hop", step) {
+                eprintln!("[knox] Failed to emit knox://ask-hop event: {err}");
+            }
+        };
 
-        execute_ask_store_with_history(
+        execute_ask_store_multihop(
             store.as_ref(),
             &cfg,
             &question,
@@ -59,9 +79,19 @@ pub async fn ask_knox(
             file_path.as_deref(),
             true,
             &turns,
+            &hop_opts,
+            Some(&on_hop),
+            Some(&cancel_flag),
         )
         .map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// Signals any in-flight `ask_knox` multi-hop reasoning loop to stop and synthesize immediately.
+#[tauri::command]
+pub async fn cancel_ask_knox(state: State<'_, AppState>) -> Result<(), String> {
+    state.ask_cancel.store(true, Ordering::Relaxed);
+    Ok(())
 }

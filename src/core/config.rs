@@ -243,22 +243,23 @@ impl Default for KnoxConfig {
     }
 }
 
+/// Computes the default global Knox directory (`~/.knox`).
+pub fn default_global_knox_dir() -> PathBuf {
+    if let Some(home) = home_dir() {
+        home.join(DEFAULT_KNOX_DIR)
+    } else {
+        PathBuf::from(DEFAULT_KNOX_DIR)
+    }
+}
+
 /// Computes the default global SQLite database path (`~/.knox/knox.db`).
 pub fn default_global_db_path() -> PathBuf {
-    if let Some(home) = home_dir() {
-        home.join(DEFAULT_KNOX_DIR).join(DEFAULT_DB_FILENAME)
-    } else {
-        PathBuf::from(DEFAULT_KNOX_DIR).join(DEFAULT_DB_FILENAME)
-    }
+    default_global_knox_dir().join(DEFAULT_DB_FILENAME)
 }
 
 /// Computes the default configuration file path (`~/.knox/config.json`).
 pub fn default_config_file_path() -> PathBuf {
-    if let Some(home) = home_dir() {
-        home.join(DEFAULT_KNOX_DIR).join(DEFAULT_CONFIG_FILENAME)
-    } else {
-        PathBuf::from(DEFAULT_KNOX_DIR).join(DEFAULT_CONFIG_FILENAME)
-    }
+    default_global_knox_dir().join(DEFAULT_CONFIG_FILENAME)
 }
 
 /// Expands a leading `~` or `~/` in a path string to the user's home directory.

@@ -153,7 +153,9 @@ fn tool_ask() -> ToolDescription {
                 "project": { "type": "string" },
                 "file_path": { "type": "string" },
                 "strict_citations": { "type": "boolean" },
-                "require_remote": { "type": "boolean" }
+                "require_remote": { "type": "boolean" },
+                "max_hops": { "type": "integer", "minimum": 0 },
+                "reasoning_mode": { "type": "string", "enum": ["auto", "agentic", "deterministic", "single_pass"] }
             },
             "required": ["question", "project"]
         }),

@@ -3,6 +3,25 @@
 use crate::core::budget::estimate_tokens;
 use crate::core::format::format_compact_digest;
 use crate::core::types::KnoxAction;
+use crate::storage::store::HopEdge;
+
+/// Formats categorized graph edges for synthesis prompts without fabricating
+/// `EXTRACTED` when provenance is missing.
+pub fn format_edge_context(edges: &[HopEdge], limit: usize) -> String {
+    if edges.is_empty() || limit == 0 {
+        return String::new();
+    }
+    let mut out = String::from("Graph Relationships (with layer category & provenance):\n");
+    for e in edges.iter().take(limit) {
+        let prov = e.provenance.as_deref().unwrap_or("untagged");
+        out.push_str(&format!(
+            "- {} --{} [{} | {}]--> {}\n",
+            e.from_id, e.edge_type, e.category, prov, e.to_id
+        ));
+    }
+    out.push('\n');
+    out
+}
 
 /// Selects the highest-value actions that fit in a compact context budget.
 ///

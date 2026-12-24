@@ -7,6 +7,7 @@ import {
   Plus,
   Send,
   Settings,
+  Square,
   X,
 } from "lucide-react";
 import { useKnoxStore } from "@/store/useKnoxStore";
@@ -14,8 +15,10 @@ import { KnoxAPI } from "@/services/api";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { Input } from "@/components/ui/Input";
+import { HopTraceView } from "@/components/chat/HopTraceView";
 import { cn } from "@/lib/cn";
 import { renderGroundedAnswerText } from "@/lib/groundedAnswer";
+import type { HopEdge, ReasoningStepDto } from "@/types/knox";
 import {
   activeChatSession,
   chatModelReady,
@@ -51,11 +54,14 @@ export const ChatPanel: React.FC = () => {
     setSelectedAction,
     setActiveTab,
     openSettings,
+    requestChatTrace,
   } = useKnoxStore();
 
   const [archive, setArchive] = useState<ChatArchive>(() => loadChatArchive(null));
   const [prompt, setPrompt] = useState("");
   const [busy, setBusy] = useState(false);
+  const [liveHops, setLiveHops] = useState<ReasoningStepDto[]>([]);
+  const [hopDepth, setHopDepth] = useState<string>("auto");
   const [error, setError] = useState<string | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
@@ -93,7 +99,33 @@ export const ChatPanel: React.FC = () => {
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: "end" });
-  }, [messages, busy, historyOpen]);
+  }, [messages, busy, liveHops, historyOpen]);
+
+  useEffect(() => {
+    if (!chatOpen || !busy) return;
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void KnoxAPI.subscribeAskHops((step) => {
+      if (disposed) return;
+      setLiveHops((prev) => [...prev, step]);
+    })
+      .then((fn) => {
+        if (disposed) {
+          fn();
+        } else {
+          unlisten = fn;
+        }
+      })
+      .catch((err) => {
+        if (!disposed) {
+          setError(err instanceof Error ? err.message : String(err));
+        }
+      });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [chatOpen, busy]);
 
   if (!chatOpen) return null;
 
@@ -136,13 +168,17 @@ export const ChatPanel: React.FC = () => {
     const next = [...messages, userMsg];
     replaceActiveMessages(next);
     setBusy(true);
+    setLiveHops([]);
     setError(null);
     try {
+      const parsedMaxHops = hopDepth === "auto" ? null : Number(hopDepth);
       const res = await KnoxAPI.askKnox(
         question,
         activeProjectScope ?? null,
         null,
-        historyTurnsForAsk(messages)
+        historyTurnsForAsk(messages),
+        Number.isFinite(parsedMaxHops) ? parsedMaxHops : null,
+        "auto"
       );
       setPrompt("");
       replaceActiveMessages([
@@ -154,6 +190,11 @@ export const ChatPanel: React.FC = () => {
           citations: citationsFromAsk(res.citations),
           grounded: Boolean(res.grounded),
           model: res.model,
+          reasoningTrace: res.reasoning_trace ?? [],
+          graphEdges: res.graph_edges ?? [],
+          hopsExecuted: res.hops_executed ?? 0,
+          strategy: res.strategy,
+          stoppedReason: res.stopped_reason,
         },
       ]);
     } catch (err) {
@@ -161,7 +202,22 @@ export const ChatPanel: React.FC = () => {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
+      setLiveHops([]);
     }
+  };
+
+  const handleStopReasoning = () => {
+    void KnoxAPI.cancelAskKnox().catch((err) => {
+      setError(err instanceof Error ? err.message : String(err));
+    });
+  };
+
+  const handleShowTraceOnGraph = (
+    steps: ReasoningStepDto[],
+    edges: HopEdge[],
+    autoPlay: boolean
+  ) => {
+    requestChatTrace(steps, edges, autoPlay);
   };
 
   const openCitation = async (actionId: string) => {
@@ -333,6 +389,19 @@ export const ChatPanel: React.FC = () => {
                       })
                     : msg.content}
                 </div>
+                {msg.role === "assistant" &&
+                  msg.reasoningTrace &&
+                  msg.reasoningTrace.length > 0 && (
+                    <HopTraceView
+                      steps={msg.reasoningTrace}
+                      edges={msg.graphEdges ?? []}
+                      hopsExecuted={msg.hopsExecuted}
+                      strategy={msg.strategy}
+                      stoppedReason={msg.stoppedReason}
+                      onShowOnGraph={handleShowTraceOnGraph}
+                      onNodeClick={(id) => void openCitation(id)}
+                    />
+                  )}
                 {msg.citations.length > 0 && (
                   <div className="mt-2 space-y-1">
                     {msg.citations.map((cit) => (
@@ -354,7 +423,32 @@ export const ChatPanel: React.FC = () => {
                 )}
               </div>
             ))}
-            {busy && <p className="text-xs text-muted-foreground">Thinking…</p>}
+            {busy && (
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs text-muted-foreground">Reasoning across graph…</p>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={handleStopReasoning}
+                    className="h-6 px-2 text-3xs gap-1"
+                    aria-label="Stop reasoning"
+                  >
+                    <Square className="size-2.5 fill-current" aria-hidden />
+                    Stop
+                  </Button>
+                </div>
+                {liveHops.length > 0 && (
+                  <HopTraceView
+                    steps={liveHops}
+                    edges={liveHops.flatMap((h) => h.edges_added)}
+                    live
+                    onNodeClick={(id) => void openCitation(id)}
+                  />
+                )}
+              </div>
+            )}
             {error && (
               <p role="alert" className="text-xs text-danger">
                 {error}
@@ -363,12 +457,26 @@ export const ChatPanel: React.FC = () => {
             <div ref={endRef} />
           </div>
           <form
-            className="p-3 border-t border-border flex gap-2"
+            className="p-3 border-t border-border flex items-center gap-1.5"
             onSubmit={(e) => {
               e.preventDefault();
               void submit();
             }}
           >
+            <select
+              value={hopDepth}
+              onChange={(e) => setHopDepth(e.target.value)}
+              aria-label="Hop depth"
+              title="Reasoning hop limit (Auto lets the agent decide)"
+              className="h-9 rounded-md border border-border bg-background px-1.5 text-2xs font-mono text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring shrink-0"
+            >
+              <option value="auto">Auto</option>
+              <option value="1">1 hop</option>
+              <option value="2">2 hops</option>
+              <option value="4">4 hops</option>
+              <option value="6">6 hops</option>
+              <option value="10">10 hops</option>
+            </select>
             <Input
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}

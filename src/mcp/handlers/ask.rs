@@ -51,5 +51,10 @@ pub fn handle_ask(db: &KnoxDb, params: Value) -> KnoxResult<Value> {
         "citations_count": res.citations_count,
         "grounded": res.grounded,
         "model": res.model,
+        "reasoning_trace": res.reasoning_trace,
+        "hops_executed": res.hops_executed,
+        "graph_edges": res.graph_edges,
+        "strategy": res.strategy,
+        "stopped_reason": res.stopped_reason,
     }))
 }

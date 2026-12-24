@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { ReasoningStepDto } from "@/types/knox";
 import { listen } from "@tauri-apps/api/event";
 import type {
   KnoxAction,
@@ -264,16 +265,34 @@ export const tauriAdapter: KnoxTransport = {
     question: string,
     project?: string | null,
     filePath?: string | null,
-    history?: AskTurn[] | null
+    history?: AskTurn[] | null,
+    maxHops?: number | null,
+    reasoningMode?: string | null
   ): Promise<AskResultDto> {
     ensureRuntime("askKnox");
     return invoke<AskResultDto>("ask_knox", {
       question,
       project: project || null,
-      filePath: filePath || null,
       file_path: filePath || null,
       history: history ?? [],
+      max_hops: maxHops ?? null,
+      reasoning_mode: reasoningMode ?? null,
     });
+  },
+
+  async cancelAskKnox(): Promise<void> {
+    ensureRuntime("cancelAskKnox");
+    return invoke<void>("cancel_ask_knox");
+  },
+
+  async subscribeAskHops(
+    onHop: (step: ReasoningStepDto) => void
+  ): Promise<() => void> {
+    ensureRuntime("subscribeAskHops");
+    const unlisten = await listen<ReasoningStepDto>("knox://ask-hop", (event) => {
+      if (event.payload) onHop(event.payload);
+    });
+    return unlisten;
   },
 
   async saveConfig(config: KnoxConfig): Promise<KnoxConfig> {

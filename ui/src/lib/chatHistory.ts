@@ -1,4 +1,10 @@
-import type { AskCitationDto, AskTurn, KnoxConfig } from "@/types/knox";
+import type {
+  AskCitationDto,
+  AskTurn,
+  HopEdge,
+  KnoxConfig,
+  ReasoningStepDto,
+} from "@/types/knox";
 
 export interface ChatMessage {
   id: string;
@@ -7,6 +13,11 @@ export interface ChatMessage {
   citations: AskCitationDto[];
   grounded: boolean;
   model?: string;
+  reasoningTrace?: ReasoningStepDto[];
+  graphEdges?: HopEdge[];
+  hopsExecuted?: number;
+  strategy?: string;
+  stoppedReason?: string;
 }
 
 export interface ChatSession {
@@ -246,6 +257,11 @@ function isChatMessage(value: unknown): value is ChatMessage {
     typeof msg.content === "string" &&
     Array.isArray(msg.citations) &&
     typeof msg.grounded === "boolean" &&
-    (msg.model === undefined || typeof msg.model === "string")
+    (msg.model === undefined || typeof msg.model === "string") &&
+    (msg.reasoningTrace === undefined || Array.isArray(msg.reasoningTrace)) &&
+    (msg.graphEdges === undefined || Array.isArray(msg.graphEdges)) &&
+    (msg.hopsExecuted === undefined || typeof msg.hopsExecuted === "number") &&
+    (msg.strategy === undefined || typeof msg.strategy === "string") &&
+    (msg.stoppedReason === undefined || typeof msg.stoppedReason === "string")
   );
 }

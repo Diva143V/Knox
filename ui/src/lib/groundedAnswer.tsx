@@ -4,11 +4,11 @@ export function renderGroundedAnswerText(
   text: string,
   onCitationClick: (actionId: string) => void
 ): React.ReactNode[] {
-  const parts = text.split(/(\[ref:[a-zA-Z0-9_\-]+\]|\[act-[a-zA-Z0-9_\-]+\])/g);
+  const parts = text.split(/(\[(?:ref|act):[a-zA-Z0-9_\-]+\]|\[act-[a-zA-Z0-9_\-]+\])/g);
   return parts.map((part, i) => {
-    const match = part.match(/\[(?:ref|act):([a-zA-Z0-9_\-]+)\]/);
+    const match = part.match(/\[(?:(?:ref|act):([a-zA-Z0-9_\-]+)|(act-[a-zA-Z0-9_\-]+))\]/);
     if (match) {
-      const id = match[1];
+      const id = match[1] ?? match[2];
       return (
         <button
           key={i}

@@ -11,8 +11,10 @@ use std::collections::HashSet;
 
 use super::traits::{
     AnsweringModel, AskRequest, AskResponse, Citation, ContradictionEvaluation, ContradictionModel,
-    EmbeddingModel, ExtractedActionProposal, ExtractionModel, RerankModel, ScoredAction,
+    EmbeddingModel, ExtractedActionProposal, ExtractionModel, PlannedStep, ReasoningAction,
+    ReasoningStepDto, RerankModel, ScoredAction,
 };
+use crate::storage::store::HopEdge;
 use crate::core::error::KnoxResult;
 use crate::core::types::KnoxAction;
 
@@ -200,6 +202,54 @@ impl AnsweringModel for MockModelBackend {
             confidence: 1.0,
             grounded: true,
             model: self.model_name.clone(),
+        })
+    }
+
+    fn plan_hop(
+        &self,
+        _question: &str,
+        evidence: &[KnoxAction],
+        _edges: &[HopEdge],
+        history: &[ReasoningStepDto],
+        hop: usize,
+    ) -> KnoxResult<PlannedStep> {
+        let already_expanded = history.iter().any(|s| s.tool == "expand_neighbors");
+        let already_traced = history.iter().any(|s| s.tool == "trace_path");
+
+        if !already_expanded && !evidence.is_empty() {
+            let ids: Vec<String> = evidence
+                .iter()
+                .take(2)
+                .map(|a| a.id.as_str().to_string())
+                .collect();
+            return Ok(PlannedStep {
+                thought: format!(
+                    "Expanding neighborhood around {} top seed action(s) to discover connected decisions, contradictions, and code links.",
+                    ids.len()
+                ),
+                tool: ReasoningAction::ExpandNeighbors {
+                    action_ids: ids,
+                    direction: "both".to_string(),
+                    depth: 2,
+                },
+            });
+        }
+
+        if !already_traced && evidence.len() >= 2 && hop <= 3 {
+            return Ok(PlannedStep {
+                thought: "Checking shortest causal path between top evidence anchors.".to_string(),
+                tool: ReasoningAction::TracePath {
+                    from_id: evidence[0].id.as_str().to_string(),
+                    to_id: evidence[1].id.as_str().to_string(),
+                },
+            });
+        }
+
+        Ok(PlannedStep {
+            thought: "Sufficient graph evidence gathered for grounded synthesis.".to_string(),
+            tool: ReasoningAction::Finish {
+                rationale: "Evidence graph expanded and key paths inspected.".to_string(),
+            },
         })
     }
 

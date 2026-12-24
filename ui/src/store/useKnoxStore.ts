@@ -3,12 +3,35 @@
 import { create } from "zustand";
 import { KnoxAPI } from "@/services/api";
 import type {
+  HopEdge,
   KnoxAction,
   KnoxConfig,
   Project,
+  ReasoningStepDto,
   RecentProject,
   StatusReport,
 } from "@/types/knox";
+
+export interface SharedTraceHighlight {
+  nodeIds: string[];
+  headNodeId: string | null;
+  edges: { source: string; target: string; provenance?: string | null; edgeType?: string | null; category?: string | null }[];
+  isActive: boolean;
+}
+
+export interface ChatTracePayload {
+  steps: ReasoningStepDto[];
+  edges: HopEdge[];
+  autoPlay: boolean;
+  nonce: number;
+}
+
+const EMPTY_TRACE_HIGHLIGHT: SharedTraceHighlight = {
+  nodeIds: [],
+  headNodeId: null,
+  edges: [],
+  isActive: false,
+};
 import type { SettingsTabId, UserSettings, ViewTab } from "@/types/ui";
 import { DEFAULT_USER_SETTINGS, isValidTab } from "@/types/ui";
 import {
@@ -145,6 +168,12 @@ export interface KnoxStore {
   activeSettingsTab: SettingsTabId;
   isEditNodeOpen: boolean;
   editingAction: KnoxAction | null;
+  traceHighlight: SharedTraceHighlight;
+  chatTraceRequest: ChatTracePayload | null;
+  setTraceHighlight: (highlight: SharedTraceHighlight) => void;
+  clearTraceHighlight: () => void;
+  requestChatTrace: (steps: ReasoningStepDto[], edges: HopEdge[], autoPlay?: boolean) => void;
+  clearChatTraceRequest: () => void;
   config: KnoxConfig | null;
   theme: ThemePreference;
   resolvedTheme: ResolvedTheme;
@@ -216,6 +245,16 @@ export const useKnoxStore = create<KnoxStore>((set, get) => ({
   activeSettingsTab: "general",
   isEditNodeOpen: false,
   editingAction: null,
+  traceHighlight: EMPTY_TRACE_HIGHLIGHT,
+  chatTraceRequest: null,
+  setTraceHighlight: (traceHighlight) => set({ traceHighlight }),
+  clearTraceHighlight: () => set({ traceHighlight: EMPTY_TRACE_HIGHLIGHT, chatTraceRequest: null }),
+  requestChatTrace: (steps, edges, autoPlay = true) =>
+    set({
+      chatTraceRequest: { steps, edges, autoPlay, nonce: Date.now() },
+      activeTab: "graph",
+    }),
+  clearChatTraceRequest: () => set({ chatTraceRequest: null }),
   openEditNode: (action) => set({ isEditNodeOpen: true, editingAction: action }),
   closeEditNode: () => set({ isEditNodeOpen: false, editingAction: null }),
   updateActionInStore: (action) =>

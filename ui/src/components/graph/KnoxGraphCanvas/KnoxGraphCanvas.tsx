@@ -24,10 +24,7 @@ import { TemporalSlider, type GraphLayerMode } from "../TemporalSlider";
 import { GraphToolbars } from "../GraphToolbars";
 import { GraphLegend } from "../GraphLegend";
 import { GraphPhysicsControls } from "../GraphPhysicsControls";
-import {
-  LiveTraceOverlay,
-  type ActiveTraceHighlight,
-} from "../LiveTraceOverlay";
+import { LiveTraceOverlay } from "../LiveTraceOverlay";
 import { useGraphLayout } from "@/hooks/useGraphLayout";
 import { useLivePhysics } from "@/hooks/useLivePhysics";
 import { Button } from "@/components/ui/Button";
@@ -97,12 +94,12 @@ export const KnoxGraphCanvas: React.FC = () => {
   const [showFileNodes, setShowFileNodes] = useState<boolean>(true);
   const [layerMode, setLayerMode] = useState<GraphLayerMode>("unified");
   const [expandedSubsystems, setExpandedSubsystems] = useState<Record<string, boolean>>({});
-  const [traceHighlight, setTraceHighlight] = useState<ActiveTraceHighlight>({
-    nodeIds: [],
-    headNodeId: null,
-    edges: [],
-    isActive: false,
-  });
+  const {
+    traceHighlight,
+    setTraceHighlight,
+    chatTraceRequest,
+    clearChatTraceRequest,
+  } = useKnoxStore();
   const [liveEvent, setLiveEvent] = useState<KnoxAction | null>(null);
   const seenActionIdsRef = useRef<Set<string> | null>(null);
 
@@ -142,6 +139,51 @@ export const KnoxGraphCanvas: React.FC = () => {
     },
     [actions, setSelectedAction]
   );
+
+  // Replay reasoning hops requested from ChatPanel
+  useEffect(() => {
+    if (!chatTraceRequest || chatTraceRequest.steps.length === 0) return;
+    const { steps, edges: reqEdges, autoPlay } = chatTraceRequest;
+
+    const applyUpTo = (idx: number) => {
+      const slice = steps.slice(0, idx + 1);
+      const nodeIds = Array.from(new Set(slice.flatMap((s) => s.nodes_added)));
+      const stepEdges = slice.flatMap((s) => s.edges_added);
+      const edgeSource = stepEdges.length > 0 ? stepEdges : reqEdges;
+      setTraceHighlight({
+        nodeIds,
+        headNodeId: nodeIds[nodeIds.length - 1] ?? null,
+        edges: edgeSource.map((e) => ({
+          source: e.from_id,
+          target: e.to_id,
+          provenance: e.provenance ?? undefined,
+          edgeType: e.edge_type,
+          category: e.category,
+        })),
+        isActive: true,
+      });
+    };
+
+    if (!autoPlay || steps.length <= 1) {
+      applyUpTo(steps.length - 1);
+      return;
+    }
+
+    let stepIdx = 0;
+    applyUpTo(0);
+    const timer = window.setInterval(() => {
+      stepIdx += 1;
+      if (stepIdx >= steps.length) {
+        window.clearInterval(timer);
+        return;
+      }
+      applyUpTo(stepIdx);
+    }, 850);
+
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [chatTraceRequest, setTraceHighlight, clearChatTraceRequest]);
 
   // Smoothly focus camera on the current hop while path replay is active
   useEffect(() => {

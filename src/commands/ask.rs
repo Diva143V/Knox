@@ -12,10 +12,16 @@ use crate::core::ids::ActionId;
 use crate::git::resolve_project_identifier;
 use crate::models::router::ModelRouter;
 use crate::models::traits::AskRequest;
-pub use crate::models::traits::AskTurn;
-use crate::retrieval::rank::rank_actions_hybrid;
+pub use crate::models::traits::{AskTurn, ReasoningStepDto};
+use crate::retrieval::multihop::{
+    MultiHopOptions, MultiHopRequest, OnHopCallback, run_multihop_reasoning,
+};
+use crate::retrieval::rank::{
+    rank_actions_hybrid, rank_actions_hybrid_with_distances, rank_actions_with_distances,
+};
 use crate::storage::db::KnoxDb;
 use crate::storage::queries::query_actions;
+use crate::storage::store::HopEdge;
 
 static CITATION_REF_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\[ref:([a-zA-Z0-9_\-]+)\]").expect("citation ref regex"));
@@ -34,6 +40,12 @@ pub struct AskParams {
     /// Recent conversation turns, oldest first. Omitted by single-turn callers.
     #[serde(default)]
     pub history: Vec<AskTurn>,
+    /// Optional explicit hop override. When omitted, the agent decides when to stop.
+    #[serde(default)]
+    pub max_hops: Option<usize>,
+    /// Strategy selector: `"auto" | "agentic" | "deterministic" | "single_pass"`.
+    #[serde(default)]
+    pub reasoning_mode: Option<String>,
 }
 
 const MAX_ASK_HISTORY_TURNS: usize = 12;
@@ -97,6 +109,20 @@ pub struct AskResultDto {
     pub candidates_evaluated: usize,
     pub grounded: bool,
     pub confidence: f64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reasoning_trace: Vec<ReasoningStepDto>,
+    #[serde(default, skip_serializing_if = "is_zero_usize")]
+    pub hops_executed: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub graph_edges: Vec<HopEdge>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub strategy: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub stopped_reason: String,
+}
+
+fn is_zero_usize(v: &usize) -> bool {
+    *v == 0
 }
 
 /// Executes grounded ask against the backend-agnostic [`crate::storage::store::KnoxStore`] seam.
@@ -129,6 +155,35 @@ pub fn execute_ask_store_with_history(
     strict_citations: bool,
     history: &[AskTurn],
 ) -> KnoxResult<AskResultDto> {
+    execute_ask_store_multihop(
+        store,
+        config,
+        question,
+        project_input,
+        file_path,
+        strict_citations,
+        history,
+        &MultiHopOptions::default(),
+        None,
+        None,
+    )
+}
+
+/// Executes grounded multi-hop ask against [`crate::storage::store::KnoxStore`], optionally
+/// streaming each reasoning hop through `on_hop` and supporting mid-flight cancellation.
+#[allow(clippy::too_many_arguments)]
+pub fn execute_ask_store_multihop(
+    store: &dyn crate::storage::store::KnoxStore,
+    config: &KnoxConfig,
+    question: &str,
+    project_input: Option<&str>,
+    file_path: Option<&str>,
+    strict_citations: bool,
+    history: &[AskTurn],
+    hop_opts: &MultiHopOptions,
+    on_hop: Option<OnHopCallback<'_>>,
+    cancel_flag: Option<&std::sync::atomic::AtomicBool>,
+) -> KnoxResult<AskResultDto> {
     let start_time = std::time::Instant::now();
     let trimmed_question = question.trim();
     if trimmed_question.is_empty() {
@@ -152,18 +207,10 @@ pub fn execute_ask_store_with_history(
         ..Default::default()
     };
 
-    let mut candidates = store.query_actions(&filter)?;
+    let mut seeds = store.query_actions(&filter)?;
     let sanitized_question = sanitize_prompt(trimmed_question);
     let history = sanitize_history(history);
     let retrieval_query = retrieval_query(&sanitized_question, &history);
-
-    let ask_req = AskRequest {
-        question: sanitized_question.clone(),
-        file_path: file_path.map(str::to_string),
-        project: project_id.clone(),
-        strict_citations,
-        history,
-    };
 
     let router = ModelRouter::for_project_store(config, store, project_id.as_deref());
     router.check_egress()?;
@@ -173,27 +220,58 @@ pub fn execute_ask_store_with_history(
         && let Ok(similar) = store.vector_search(&q_vec, 10)
     {
         for (act_id, score) in similar {
-            if score < 0.4 || candidates.iter().any(|c| c.id == act_id) {
+            if score < 0.4 || seeds.iter().any(|c| c.id == act_id) {
                 continue;
             }
             if let Ok(Some(act)) = store.get_action(&act_id)
                 && (project_id.is_none()
                     || act.project_id.as_ref().map(|p| p.as_str()) == project_id.as_deref())
             {
-                candidates.push(act);
+                seeds.push(act);
             }
         }
     }
 
-    let candidates_count = candidates.len();
-    let ranked = rank_actions_hybrid(
-        candidates,
-        file_path,
-        &[],
-        Some(&retrieval_query),
-        Some(&router),
-        None,
-    );
+    let hop_res = run_multihop_reasoning(MultiHopRequest {
+        store,
+        router: &router,
+        question: &sanitized_question,
+        project_id: project_id.as_deref(),
+        seeds,
+        opts: hop_opts,
+        on_hop,
+        cancel_flag,
+    });
+
+    let candidates_count = hop_res.actions.len();
+    let ranked = if router.is_enabled() {
+        rank_actions_hybrid_with_distances(
+            hop_res.actions,
+            file_path,
+            &[],
+            Some(&retrieval_query),
+            Some(&router),
+            None,
+            Some(&hop_res.distances),
+        )
+    } else {
+        rank_actions_with_distances(
+            hop_res.actions,
+            file_path,
+            &[],
+            Some(&retrieval_query),
+            Some(&hop_res.distances),
+        )
+    };
+
+    let ask_req = AskRequest {
+        question: sanitized_question,
+        file_path: file_path.map(str::to_string),
+        project: project_id,
+        strict_citations,
+        history,
+        edges: hop_res.edges.clone(),
+    };
 
     let mut resp = router.answer(&ask_req, &ranked)?;
     let valid_ids: std::collections::HashSet<ActionId> =
@@ -228,6 +306,11 @@ pub fn execute_ask_store_with_history(
         candidates_evaluated: candidates_count,
         grounded,
         confidence: resp.confidence,
+        reasoning_trace: hop_res.trace,
+        hops_executed: hop_res.hops_executed,
+        graph_edges: hop_res.edges,
+        strategy: hop_res.strategy,
+        stopped_reason: hop_res.stopped_reason,
     })
 }
 
@@ -295,6 +378,7 @@ pub fn execute_ask_with_history(
         project: project_id.clone(),
         strict_citations,
         history,
+        edges: Vec::new(),
     };
 
     let router = ModelRouter::for_project(config, Some(db), project_id.as_deref());
@@ -384,6 +468,11 @@ pub fn execute_ask_with_history(
         candidates_evaluated: candidates_count,
         grounded,
         confidence: resp.confidence,
+        reasoning_trace: Vec::new(),
+        hops_executed: 0,
+        graph_edges: Vec::new(),
+        strategy: "single_pass".to_string(),
+        stopped_reason: "single_pass".to_string(),
     })
 }
 
@@ -422,6 +511,18 @@ pub fn format_ask_response(val: &AskResultDto) -> String {
                 continue;
             }
             out.push_str(&format!("  * [{}] {}\n", cit.action_id, cit.summary));
+        }
+    }
+    if !val.reasoning_trace.is_empty() {
+        out.push_str(&format!(
+            "\nReasoning Path ({} hops, strategy: {}, stopped: {}):\n",
+            val.hops_executed, val.strategy, val.stopped_reason
+        ));
+        for step in &val.reasoning_trace {
+            out.push_str(&format!(
+                "  [hop {}] {}: {}\n",
+                step.hop, step.tool, step.summary
+            ));
         }
     }
     if !val.model.is_empty() {

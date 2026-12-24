@@ -24,6 +24,7 @@ pub struct AppState {
     pub profile_paths: ProfilePaths,
     pub legacy_db: Option<Arc<Mutex<KnoxDb>>>,
     pub config: Arc<Mutex<KnoxConfig>>,
+    pub ask_cancel: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl AppState {
@@ -239,6 +240,7 @@ pub fn run() {
             profile_paths,
             legacy_db,
             config: Arc::new(Mutex::new(config)),
+            ask_cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         })
         .invoke_handler(tauri::generate_handler![
             commands::status::get_status,
@@ -276,6 +278,7 @@ pub fn run() {
             commands::model::test_model_connection,
             commands::model::check_local_daemons,
             commands::model::ask_knox,
+            commands::model::cancel_ask_knox,
             commands::dialog::open_file_dialog,
             commands::dialog::open_folder_dialog,
             commands::dialog::reveal_in_explorer,

@@ -10,8 +10,10 @@ use super::mock::MockModelBackend;
 use super::profile::{ModelProfile, ModelProfileKind};
 use super::traits::{
     AnsweringModel, AskRequest, AskResponse, ContradictionEvaluation, ContradictionModel,
-    EmbeddingModel, ExtractedActionProposal, ExtractionModel, RerankModel, ScoredAction,
+    EmbeddingModel, ExtractedActionProposal, ExtractionModel, PlannedStep, ReasoningAction,
+    ReasoningStepDto, RerankModel, ScoredAction,
 };
+use crate::storage::store::HopEdge;
 use crate::core::config::KnoxConfig;
 use crate::core::error::{KnoxError, KnoxResult};
 use crate::core::types::KnoxAction;
@@ -250,6 +252,39 @@ impl ModelRouter {
                         reason: Some("unranked (models off)".to_string()),
                     })
                     .collect())
+            }
+        }
+    }
+
+    /// Plans the next reasoning hop using the active answering model.
+    ///
+    /// Falls back cleanly to deterministic planning (`MockModelBackend`) when models are `Off`
+    /// or when the active model fails to return a valid plan.
+    pub fn plan_hop(
+        &self,
+        question: &str,
+        evidence: &[KnoxAction],
+        edges: &[HopEdge],
+        history: &[ReasoningStepDto],
+        hop: usize,
+    ) -> KnoxResult<PlannedStep> {
+        match &self.answering {
+            Some(m) => match m.plan_hop(question, evidence, edges, history, hop) {
+                Ok(step) => Ok(step),
+                Err(err) => {
+                    tracing::warn!(error = %err, "plan_hop failed; falling back to Finish");
+                    Ok(PlannedStep {
+                        thought: format!("Planner fallback after error: {err}"),
+                        tool: ReasoningAction::Finish {
+                            rationale: "Falling back to synthesis due to planner error."
+                                .to_string(),
+                        },
+                    })
+                }
+            },
+            None => {
+                let mock = MockModelBackend::new();
+                mock.plan_hop(question, evidence, edges, history, hop)
             }
         }
     }
