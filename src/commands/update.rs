@@ -16,18 +16,8 @@ pub fn cmd_update_store(
     transcript_path: Option<&Path>,
     project_scope: Option<&str>,
     discover: bool,
+    actor_override: Option<&str>,
 ) -> KnoxResult<UpdateReport> {
-    let _project_id = project_scope
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(String::from)
-        .or_else(|| {
-            store
-                .list_projects()
-                .ok()
-                .and_then(|list| list.into_iter().next().map(|p| p.id.as_str().to_string()))
-        });
-
     let target_path: Option<PathBuf> = if let Some(path) = transcript_path {
         if !path.exists() {
             return Ok(UpdateReport {
@@ -133,10 +123,16 @@ pub fn cmd_update_store(
             ..Default::default()
         }
     } else {
-        crate::commands::ingest::persist_actions_to_store(
+        let resolved_project_id = project_scope
+            .map(str::trim)
+            .filter(|scope| !scope.is_empty())
+            .map(|scope| resolve_or_create_update_project(store, scope))
+            .transpose()?;
+        crate::commands::ingest::persist_actions_to_store_scoped(
             actions,
             tool_detected,
-            project_scope,
+            resolved_project_id,
+            actor_override,
             store,
         )?
     };
@@ -156,6 +152,56 @@ pub fn cmd_update_store(
     };
     report.markdown = format_update_report_markdown(&report);
     Ok(report)
+}
+
+fn resolve_or_create_update_project(
+    store: &dyn crate::storage::store::KnoxStore,
+    scope: &str,
+) -> KnoxResult<crate::core::ids::ProjectId> {
+    use crate::core::ids::ProjectId;
+    use crate::core::types::Project;
+
+    let trimmed = scope.trim();
+    let scope_path = Path::new(trimmed);
+    let canonical = scope_path.canonicalize().ok();
+    let canonical_str = canonical
+        .as_ref()
+        .map(|path| path.to_string_lossy().to_string());
+    let normalize = |value: &str| value.replace('\\', "/").to_lowercase();
+    let scope_norm = normalize(trimmed);
+    let canonical_norm = canonical_str.as_deref().map(normalize);
+
+    let existing = store.list_projects().unwrap_or_default();
+    if let Some(project) = existing.iter().find(|project| {
+        let normalized_path = normalize(&project.path);
+        project.id.as_str() == trimmed
+            || normalized_path == scope_norm
+            || canonical_norm
+                .as_deref()
+                .is_some_and(|canonical| normalized_path.as_str() == canonical)
+    }) {
+        return Ok(project.id.clone());
+    }
+
+    let project_path = canonical_str.unwrap_or_else(|| trimmed.to_string());
+    let name = canonical
+        .as_ref()
+        .and_then(|path| path.file_name())
+        .or_else(|| scope_path.file_name())
+        .and_then(|name| name.to_str())
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .unwrap_or(trimmed)
+        .to_string();
+    let project = Project {
+        id: ProjectId::from(trimmed),
+        name,
+        path: project_path,
+        remote: None,
+        created_at: chrono::Utc::now(),
+    };
+    store.upsert_project(&project)?;
+    Ok(project.id)
 }
 
 /// Runs the transcript update workflow for `knox_update` and CLI `knox update`.

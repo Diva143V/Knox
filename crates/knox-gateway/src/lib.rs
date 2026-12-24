@@ -5,6 +5,7 @@ pub mod sync;
 
 use std::collections::{HashMap, HashSet};
 use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread::{self, JoinHandle};
@@ -57,6 +58,10 @@ pub struct GatewayConfig {
     pub authorization_server: Option<String>,
     /// Optional team/group allow-list enforced uniformly across ALL token verifiers.
     pub allowed_teams: Vec<String>,
+    /// Server-side directory root for `knox_update` transcript ingestion.
+    ///
+    /// When unset, gateway `knox_update` calls fail closed.
+    pub transcript_root: Option<PathBuf>,
 }
 
 impl GatewayConfig {
@@ -68,7 +73,19 @@ impl GatewayConfig {
             public_url: None,
             authorization_server: None,
             allowed_teams: Vec::new(),
+            transcript_root: None,
         }
+    }
+
+    /// Restricts gateway `knox_update` transcript ingestion to files under `root`.
+    pub fn with_transcript_root(mut self, root: impl Into<PathBuf>) -> Self {
+        let path = root.into();
+        self.transcript_root = if path.as_os_str().is_empty() {
+            None
+        } else {
+            Some(path)
+        };
+        self
     }
 
     /// Restricts all authenticated callers (static, DB-backed, and JWT) to at least one listed team.
@@ -1090,14 +1107,18 @@ impl KnoxGateway {
                     return Err("write_scope_required".to_string());
                 }
                 let transcript_path = opt_str(args, "transcript_path");
-                let path = transcript_path.as_deref().map(std::path::Path::new);
+                let path = resolve_gateway_transcript_path(
+                    self.config.transcript_root.as_deref(),
+                    transcript_path.as_deref(),
+                )?;
                 let project = opt_str(args, "project");
-                let discover = args
-                    .get("discover")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(true);
                 kernel
-                    .update(path, project.as_deref(), discover)
+                    .update(
+                        Some(&path),
+                        project.as_deref(),
+                        false,
+                        Some(&principal.subject),
+                    )
                     .and_then(|report| serde_json::to_value(report).map_err(Into::into))
                     .map_err(|e| e.to_string())
             }
@@ -1570,6 +1591,31 @@ fn str_vec(val: &Value, key: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
+fn resolve_gateway_transcript_path(
+    root: Option<&Path>,
+    transcript_path: Option<&str>,
+) -> Result<PathBuf, String> {
+    let Some(root) = root else {
+        return Err("transcript_root_not_configured".to_string());
+    };
+    let Some(raw_path) = transcript_path else {
+        return Err("transcript_path_required".to_string());
+    };
+    let canonical_root = root
+        .canonicalize()
+        .map_err(|_| "transcript_root_unavailable".to_string())?;
+    if !canonical_root.is_dir() {
+        return Err("transcript_root_unavailable".to_string());
+    }
+    let canonical_path = Path::new(raw_path)
+        .canonicalize()
+        .map_err(|_| "transcript_path_not_allowed".to_string())?;
+    if !canonical_path.is_file() || !canonical_path.starts_with(&canonical_root) {
+        return Err("transcript_path_not_allowed".to_string());
+    }
+    Ok(canonical_path)
+}
+
 fn parse_action_entry(
     entry: &Value,
     default_actor: &str,
@@ -2033,11 +2079,12 @@ mod tests {
             RelateAdapter::open(RelateConfig::new(store_dir.path(), OpenMode::ReadWrite)).unwrap(),
         );
         let kernel = Arc::new(KnoxKernel::new(
-            store,
+            store.clone(),
             Arc::new(InMemoryLedger::new()),
             "gateway-update",
             false,
         ));
+        let kernel_for_assert = kernel.clone();
 
         let mut auth = AuthVerifier::new();
         let mut scopes = HashSet::new();
@@ -2053,7 +2100,9 @@ mod tests {
             },
         );
         let gw = KnoxGateway::new(
-            GatewayConfig::new(false).allow_origin("https://ide.example.com"),
+            GatewayConfig::new(false)
+                .allow_origin("https://ide.example.com")
+                .with_transcript_root(transcript_dir.path().to_path_buf()),
             auth,
         )
         .with_kernel(kernel);
@@ -2090,6 +2139,37 @@ mod tests {
         );
         assert!(first_result.get("committed_ids").is_none());
 
+        use knox::storage::store::{ContextScope, KnoxStore};
+        let ctx = kernel_for_assert
+            .context(
+                ContextScope {
+                    project: Some("demo".to_string()),
+                    ..Default::default()
+                },
+                2048,
+            )
+            .unwrap();
+        assert!(
+            !ctx.actions.is_empty(),
+            "imported actions must be queryable under project demo"
+        );
+        assert!(
+            ctx.actions.iter().all(|a| a.actor == "alice"),
+            "gateway knox_update must attribute imported actions to the authenticated principal, got {:?}",
+            ctx.actions.iter().map(|a| a.actor.as_str()).collect::<Vec<_>>()
+        );
+        assert!(
+            ctx.actions
+                .iter()
+                .all(|a| a.project_id.as_ref().map(|p| p.as_str()) == Some("demo")),
+            "gateway knox_update must scope imported actions to the requested project"
+        );
+        let projects = store.list_projects().unwrap();
+        assert!(
+            projects.iter().any(|p| p.id.as_str() == "demo"),
+            "gateway knox_update must persist the created project, got {projects:?}"
+        );
+
         let second = gw.handle(&HttpRequest {
             method: "POST".to_string(),
             path: "/mcp".to_string(),
@@ -2106,6 +2186,120 @@ mod tests {
                 .unwrap_or(u64::MAX),
             0,
             "second gateway knox_update call must import 0 new lines, got {second_json}"
+        );
+    }
+
+    #[test]
+    fn test_gateway_knox_update_enforces_transcript_root_and_requires_path() {
+        use knox::core::ledger::InMemoryLedger;
+        use knox::kernel::KnoxKernel;
+        use knox::storage::relate_adapter::{OpenMode, RelateAdapter, RelateConfig};
+        use knox::storage::store::KnoxStore;
+
+        let store_dir = tempfile::tempdir().unwrap();
+        let allowed_dir = tempfile::tempdir().unwrap();
+        let outside_dir = tempfile::tempdir().unwrap();
+        let inside_path = allowed_dir.path().join("session.jsonl");
+        let outside_path = outside_dir.path().join("secret.jsonl");
+        std::fs::write(
+            &inside_path,
+            r#"{"type":"USER_INPUT","content":"Please add authentication"}
+"#,
+        )
+        .unwrap();
+        std::fs::write(&outside_path, "secret host file contents").unwrap();
+
+        let store = Arc::new(
+            RelateAdapter::open(RelateConfig::new(store_dir.path(), OpenMode::ReadWrite)).unwrap(),
+        );
+        let kernel = Arc::new(KnoxKernel::new(
+            store.clone(),
+            Arc::new(InMemoryLedger::new()),
+            "gateway-update-guard",
+            false,
+        ));
+
+        let make_auth = || {
+            let mut auth = AuthVerifier::new();
+            let mut scopes = HashSet::new();
+            scopes.insert(Scope::Read);
+            scopes.insert(Scope::Write);
+            auth.register_token(
+                "tok-rw",
+                Principal {
+                    subject: "alice".to_string(),
+                    org: "acme".to_string(),
+                    scopes,
+                    teams: Vec::new(),
+                },
+            );
+            auth
+        };
+        let make_body = |path: Option<&std::path::Path>| {
+            let mut arguments = json!({
+                "project": "demo",
+                "discover": true
+            });
+            if let Some(path) = path {
+                arguments["transcript_path"] = json!(path.display().to_string());
+            }
+            json!({
+                "jsonrpc": "2.0",
+                "id": 11,
+                "method": "tools/call",
+                "params": {
+                    "name": "knox_update",
+                    "arguments": arguments
+                }
+            })
+            .to_string()
+        };
+        let call = |gw: &KnoxGateway, body: String| -> Value {
+            let resp = gw.handle(&HttpRequest {
+                method: "POST".to_string(),
+                path: "/mcp".to_string(),
+                authorization: Some("Bearer tok-rw".to_string()),
+                origin: None,
+                accept_sse: false,
+                body,
+            });
+            assert_eq!(resp.status, 200);
+            serde_json::from_str(&resp.body).unwrap()
+        };
+
+        // Fail closed when no server-side transcript root is configured.
+        let gw_without_root =
+            KnoxGateway::new(GatewayConfig::new(false), make_auth()).with_kernel(kernel.clone());
+        let unconfigured = call(&gw_without_root, make_body(Some(&inside_path)));
+        assert_eq!(
+            unconfigured["error"]["message"].as_str(),
+            Some("transcript_root_not_configured"),
+            "gateway must fail closed without a transcript root, got {unconfigured}"
+        );
+
+        let gw = KnoxGateway::new(
+            GatewayConfig::new(false)
+                .with_transcript_root(allowed_dir.path().to_path_buf()),
+            make_auth(),
+        )
+        .with_kernel(kernel);
+        let outside = call(&gw, make_body(Some(&outside_path)));
+        assert_eq!(
+            outside["error"]["message"].as_str(),
+            Some("transcript_path_not_allowed"),
+            "gateway must reject transcripts outside the configured root, got {outside}"
+        );
+
+        let missing_path = call(&gw, make_body(None));
+        assert_eq!(
+            missing_path["error"]["message"].as_str(),
+            Some("transcript_path_required"),
+            "gateway must require an explicit transcript path even when discover=true, got {missing_path}"
+        );
+
+        assert!(
+            store.list_projects().unwrap().is_empty(),
+            "rejected gateway knox_update calls must not create projects or import actions"
         );
     }
 }

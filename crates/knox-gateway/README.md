@@ -33,6 +33,7 @@ cargo run --release -p knox-gateway
 | `KNOX_STATIC_TOKENS` | _(unset)_ | Optional comma-separated static bearer tokens formatted as `token:subject:org[:read\|write\|admin[:team1+team2]]`. |
 | `KNOX_PUBLIC_URL` | _(unset)_ | Public HTTPS base URL advertised in RFC 9728 metadata (`resource`) and `401` `WWW-Authenticate` challenges. |
 | `KNOX_AUTH_SERVER` | _(unset)_ | OAuth 2.1 authorization server issuer URL advertised in RFC 9728 `authorization_servers`. |
+| `KNOX_GATEWAY_TRANSCRIPT_ROOT` | _(unset)_ | Server-side directory root allowed for gateway `knox_update` transcript ingestion. When unset, gateway `knox_update` fails closed. Requires an explicit `transcript_path`, rejects canonical paths outside this root, and forces `discover=false`. |
 | `KNOX_ALLOW_EGRESS` | `false` | Set to `1` or `true` to enable outbound `/sync/decisions` and egress in `knox-gateway`. |
 | `KNOX_ALLOW_CLOUD_EGRESS` | `false` | Core `knox` opt-in for cloud model egress (read by the `knox` config and model router). |
 | `KNOX_GATEWAY_PROFILE` | `gateway` | Knox profile name used for local storage and ledger paths. |
@@ -52,6 +53,7 @@ cargo run --release -p knox-gateway
 > - Keep `KNOX_GATEWAY_BIND` on loopback (`127.0.0.1:8787`) so unencrypted HTTP is never exposed directly to the network.
 > - Startup logs print configuration metadata to `stderr` without printing `KNOX_JWT_SECRET` or `KNOX_STATIC_TOKENS`.
 > - If no static tokens, OIDC/JWKS verifier, `KNOX_JWT_SECRET`, or persisted `AdminStore` tokens are configured, authenticated endpoints return `401 Unauthorized`.
+> - Gateway `knox_update` only reads regular files under `KNOX_GATEWAY_TRANSCRIPT_ROOT` (after canonicalization), requires an explicit `transcript_path`, forces `discover=false`, and attributes imported actions/sessions to the authenticated principal. Imported transcript history is local to the org kernel and is not pushed to delta sync; use `knox_record` for decisions that should sync to teammates.
 
 ## Endpoints
 

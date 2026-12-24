@@ -40,13 +40,6 @@ pub fn persist_actions_to_store(
     project_scope: Option<&str>,
     store: &dyn crate::storage::store::KnoxStore,
 ) -> KnoxResult<IngestReport> {
-    if actions.is_empty() {
-        return Ok(IngestReport {
-            tool_detected,
-            ..Default::default()
-        });
-    }
-
     let project_id = project_scope.and_then(|scope| {
         let lower = scope.to_lowercase();
         store.list_projects().ok().and_then(|list| {
@@ -55,6 +48,44 @@ pub fn persist_actions_to_store(
                 .map(|p| p.id)
         })
     });
+    persist_actions_to_store_scoped(actions, tool_detected, project_id, None, store)
+}
+
+/// Persists parsed actions with a pre-resolved project and optional actor override.
+///
+/// When `actor_override` is set, imported actions, the write batch, and the ingest
+/// session are all attributed to that actor (used by the gateway to bind imports to the
+/// authenticated principal).
+pub fn persist_actions_to_store_scoped(
+    mut actions: Vec<KnoxAction>,
+    tool_detected: String,
+    project_id: Option<crate::core::ids::ProjectId>,
+    actor_override: Option<&str>,
+    store: &dyn crate::storage::store::KnoxStore,
+) -> KnoxResult<IngestReport> {
+    if actions.is_empty() {
+        return Ok(IngestReport {
+            tool_detected,
+            ..Default::default()
+        });
+    }
+
+    let actor_override = actor_override.map(str::trim).filter(|s| !s.is_empty());
+    let session_actor = actor_override
+        .map(ToString::to_string)
+        .unwrap_or_else(|| tool_detected.clone());
+    if let Some(actor) = actor_override {
+        for a in &mut actions {
+            a.actor = actor.to_string();
+        }
+    }
+    if let Some(ref project_id) = project_id {
+        for a in &mut actions {
+            if a.project_id.is_none() {
+                a.project_id = Some(project_id.clone());
+            }
+        }
+    }
 
     let mut files_touched = HashSet::new();
     for a in &actions {
@@ -64,13 +95,13 @@ pub fn persist_actions_to_store(
     }
 
     let session_id = crate::core::ids::SessionId::new();
-    let _ = store.start_session(&session_id, &tool_detected, project_id.as_ref());
+    let _ = store.start_session(&session_id, &session_actor, project_id.as_ref());
 
     let total = actions.len();
     let receipt = store.record_batch(crate::storage::store::WriteBatch {
         project_id,
         session_id: Some(session_id.clone()),
-        actor: tool_detected.clone(),
+        actor: session_actor,
         actions,
     })?;
 

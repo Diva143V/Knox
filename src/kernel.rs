@@ -469,6 +469,7 @@ impl KnoxKernel {
         transcript_path: Option<&Path>,
         project: Option<&str>,
         discover: bool,
+        actor_override: Option<&str>,
     ) -> KnoxResult<UpdateReport> {
         let start = Instant::now();
         let res = crate::commands::update::cmd_update_store(
@@ -476,6 +477,7 @@ impl KnoxKernel {
             transcript_path,
             project,
             discover,
+            actor_override,
         );
         let (rows, write_tokens) = match &res {
             Ok(report) => (
@@ -674,6 +676,7 @@ impl KnoxKernel {
                     path,
                     project.as_deref(),
                     discover,
+                    None,
                 )?)?)
             }
             "knox_handoff" => {

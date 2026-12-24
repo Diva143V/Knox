@@ -161,7 +161,12 @@ fn test_kernel_knox_update_ingests_transcript_incrementally() {
     let store = Arc::new(
         RelateAdapter::open(RelateConfig::new(store_dir.path(), OpenMode::ReadWrite)).unwrap(),
     );
-    let kernel = KnoxKernel::new(store, Arc::new(InMemoryLedger::new()), "repo-update", false);
+    let kernel = KnoxKernel::new(
+        store.clone(),
+        Arc::new(InMemoryLedger::new()),
+        "repo-update",
+        false,
+    );
 
     let args = json!({
         "transcript_path": transcript_path.display().to_string(),
@@ -182,6 +187,32 @@ fn test_kernel_knox_update_ingests_transcript_incrementally() {
             .as_str()
             .unwrap_or("")
             .contains("Actions Imported")
+    );
+
+    use knox::storage::store::{ContextScope, KnoxStore};
+    let projects = store.list_projects().unwrap();
+    assert!(
+        projects.iter().any(|p| p.id.as_str() == "demo"),
+        "knox_update must create the requested project, got {projects:?}"
+    );
+    let ctx = kernel
+        .context(
+            ContextScope {
+                project: Some("demo".to_string()),
+                ..Default::default()
+            },
+            2048,
+        )
+        .unwrap();
+    assert!(
+        !ctx.actions.is_empty(),
+        "imported transcript actions must be scoped to the requested project"
+    );
+    assert!(
+        ctx.actions
+            .iter()
+            .all(|a| a.project_id.as_ref().map(|p| p.as_str()) == Some("demo")),
+        "all imported actions must carry project_id=demo"
     );
 
     let second = kernel
