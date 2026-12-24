@@ -13,7 +13,7 @@ use crate::core::ids::{ActionId, ProjectId, SessionId};
 use crate::core::ledger::{TokenEntry, TokenLedger};
 use crate::core::telemetry::{OtelSpan, SpanWriter};
 use crate::core::tools_catalog::{LISTED_TOOL_NAMES, TOOL_COUNT};
-use crate::core::types::KnoxAction;
+use crate::core::types::{KnoxAction, UpdateReport};
 use crate::models::profile::ModelProfileKind;
 use crate::models::router::ModelRouter;
 use crate::models::traits::AskRequest;
@@ -463,20 +463,30 @@ impl KnoxKernel {
         }
     }
 
-    /// Updates existing actions via a write batch and records write telemetry.
-    pub fn update(&self, batch: WriteBatch) -> KnoxResult<WriteReceipt> {
+    /// Incrementally ingests transcript lines into project memory and records write telemetry.
+    pub fn update(
+        &self,
+        transcript_path: Option<&Path>,
+        project: Option<&str>,
+        discover: bool,
+    ) -> KnoxResult<UpdateReport> {
         let start = Instant::now();
-        let write_tokens = batch
-            .actions
-            .iter()
-            .map(|a| (a.summary.len() / 4).max(1))
-            .sum::<usize>();
-        let session_id = batch.session_id.as_ref().map(|s| s.0.clone());
-        let res = self.store.record_batch(batch);
-        let rows = res.as_ref().map(|r| r.committed_ids.len()).unwrap_or(0);
+        let res = crate::commands::update::cmd_update_store(
+            self.store.as_ref(),
+            transcript_path,
+            project,
+            discover,
+        );
+        let (rows, write_tokens) = match &res {
+            Ok(report) => (
+                report.actions_imported,
+                (report.markdown.len() / 4).max(report.actions_imported),
+            ),
+            Err(_) => (0, 0),
+        };
         self.emit(ToolEvent {
             tool: "knox_update".to_string(),
-            session_id,
+            session_id: None,
             latency_ms: start.elapsed().as_secs_f64() * 1000.0,
             rows_returned: rows,
             write_tokens,
@@ -586,7 +596,7 @@ impl KnoxKernel {
                     .unwrap_or(false);
                 Ok(serde_json::to_value(self.ask(&question, require_remote)?)?)
             }
-            "knox_record" | "knox_update" => {
+            "knox_record" => {
                 let session_id = opt_str("session_id").map(SessionId::from);
                 let project_id = opt_str("project").map(ProjectId::from);
                 let raw_entries: Vec<Value> = args
@@ -650,12 +660,21 @@ impl KnoxKernel {
                     actor: actor.to_string(),
                     actions,
                 };
-                let receipt = if name == "knox_update" {
-                    self.update(batch)?
-                } else {
-                    self.record(batch)?
-                };
-                Ok(serde_json::to_value(receipt)?)
+                Ok(serde_json::to_value(self.record(batch)?)?)
+            }
+            "knox_update" => {
+                let transcript_path = opt_str("transcript_path");
+                let path = transcript_path.as_deref().map(Path::new);
+                let project = opt_str("project");
+                let discover = args
+                    .get("discover")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true);
+                Ok(serde_json::to_value(self.update(
+                    path,
+                    project.as_deref(),
+                    discover,
+                )?)?)
             }
             "knox_handoff" => {
                 let sid =

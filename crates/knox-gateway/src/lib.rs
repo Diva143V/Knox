@@ -1085,7 +1085,23 @@ impl KnoxGateway {
                 }
                 Ok(val)
             }
-            "knox_record" | "knox_update" => {
+            "knox_update" => {
+                if !principal.scopes.contains(&Scope::Write) {
+                    return Err("write_scope_required".to_string());
+                }
+                let transcript_path = opt_str(args, "transcript_path");
+                let path = transcript_path.as_deref().map(std::path::Path::new);
+                let project = opt_str(args, "project");
+                let discover = args
+                    .get("discover")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true);
+                kernel
+                    .update(path, project.as_deref(), discover)
+                    .and_then(|report| serde_json::to_value(report).map_err(Into::into))
+                    .map_err(|e| e.to_string())
+            }
+            "knox_record" => {
                 if !principal.scopes.contains(&Scope::Write) {
                     return Err("write_scope_required".to_string());
                 }
@@ -1115,9 +1131,7 @@ impl KnoxGateway {
                     actor: principal.subject.clone(),
                     actions,
                 };
-                let sync_decisions: Vec<SyncDecision> = if self.config.egress_enabled
-                    && name == "knox_record"
-                {
+                let sync_decisions: Vec<SyncDecision> = if self.config.egress_enabled {
                     let project_str = opt_str(args, "project");
                     raw_entries
                         .iter()
@@ -1128,10 +1142,7 @@ impl KnoxGateway {
                                 .and_then(Value::as_str)
                                 .map(str::trim)
                                 .filter(|s| !s.is_empty());
-                            let ts = entry
-                                .get("timestamp")
-                                .and_then(Value::as_str)
-                                .unwrap_or("");
+                            let ts = entry.get("timestamp").and_then(Value::as_str).unwrap_or("");
                             let dkey = entry
                                 .get("decision_key")
                                 .and_then(Value::as_str)
@@ -1164,12 +1175,8 @@ impl KnoxGateway {
                 } else {
                     Vec::new()
                 };
-                let res = if name == "knox_update" {
-                    kernel.update(batch)
-                } else {
-                    kernel.record(batch)
-                };
-                let out = res
+                let out = kernel
+                    .record(batch)
                     .and_then(|r| serde_json::to_value(r).map_err(Into::into))
                     .map_err(|e| e.to_string())?;
                 if !sync_decisions.is_empty()
@@ -1392,7 +1399,8 @@ fn parse_sync_items(body: &str, principal: &Principal) -> Result<Vec<SyncDecisio
                 Vec::new()
             }
         });
-    Ok(arr.into_iter()
+    Ok(arr
+        .into_iter()
         .filter_map(|item| {
             let summary = item.get("summary").and_then(Value::as_str)?.to_string();
             let id = item
@@ -2000,6 +2008,104 @@ mod tests {
             verifier
                 .verify(Some(&format!("Bearer {bad_aud_jwt}")))
                 .is_none()
+        );
+    }
+
+    #[test]
+    fn test_gateway_knox_update_ingests_transcript_incrementally() {
+        use knox::core::ledger::InMemoryLedger;
+        use knox::kernel::KnoxKernel;
+        use knox::storage::relate_adapter::{OpenMode, RelateAdapter, RelateConfig};
+
+        let store_dir = tempfile::tempdir().unwrap();
+        let transcript_dir = tempfile::tempdir().unwrap();
+        let transcript_path = transcript_dir.path().join("session.jsonl");
+        std::fs::write(
+            &transcript_path,
+            r#"{"type":"USER_INPUT","content":"Please add authentication"}
+{"type":"PLANNER_RESPONSE","thinking":"I should use JWT tokens for auth","content":"Plan: use JWT"}
+{"type":"TOOL_CALL","tool_name":"write_file","parameters":{"path":"src/auth.rs"}}
+"#,
+        )
+        .unwrap();
+
+        let store = Arc::new(
+            RelateAdapter::open(RelateConfig::new(store_dir.path(), OpenMode::ReadWrite)).unwrap(),
+        );
+        let kernel = Arc::new(KnoxKernel::new(
+            store,
+            Arc::new(InMemoryLedger::new()),
+            "gateway-update",
+            false,
+        ));
+
+        let mut auth = AuthVerifier::new();
+        let mut scopes = HashSet::new();
+        scopes.insert(Scope::Read);
+        scopes.insert(Scope::Write);
+        auth.register_token(
+            "tok-rw",
+            Principal {
+                subject: "alice".to_string(),
+                org: "acme".to_string(),
+                scopes,
+                teams: Vec::new(),
+            },
+        );
+        let gw = KnoxGateway::new(
+            GatewayConfig::new(false).allow_origin("https://ide.example.com"),
+            auth,
+        )
+        .with_kernel(kernel);
+
+        let body = json!({
+            "jsonrpc": "2.0",
+            "id": 9,
+            "method": "tools/call",
+            "params": {
+                "name": "knox_update",
+                "arguments": {
+                    "transcript_path": transcript_path.display().to_string(),
+                    "project": "demo",
+                    "discover": false
+                }
+            }
+        })
+        .to_string();
+
+        let first = gw.handle(&HttpRequest {
+            method: "POST".to_string(),
+            path: "/mcp".to_string(),
+            authorization: Some("Bearer tok-rw".to_string()),
+            origin: Some("https://ide.example.com".to_string()),
+            accept_sse: false,
+            body: body.clone(),
+        });
+        assert_eq!(first.status, 200);
+        let first_json: Value = serde_json::from_str(&first.body).unwrap();
+        let first_result = &first_json["result"];
+        assert!(
+            first_result["actions_imported"].as_u64().unwrap_or(0) > 0,
+            "gateway knox_update must ingest transcript actions, got {first_json}"
+        );
+        assert!(first_result.get("committed_ids").is_none());
+
+        let second = gw.handle(&HttpRequest {
+            method: "POST".to_string(),
+            path: "/mcp".to_string(),
+            authorization: Some("Bearer tok-rw".to_string()),
+            origin: Some("https://ide.example.com".to_string()),
+            accept_sse: false,
+            body,
+        });
+        assert_eq!(second.status, 200);
+        let second_json: Value = serde_json::from_str(&second.body).unwrap();
+        assert_eq!(
+            second_json["result"]["actions_imported"]
+                .as_u64()
+                .unwrap_or(u64::MAX),
+            0,
+            "second gateway knox_update call must import 0 new lines, got {second_json}"
         );
     }
 }
