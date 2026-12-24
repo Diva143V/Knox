@@ -2,12 +2,12 @@
 
 use std::sync::atomic::Ordering;
 
-use knox::commands::ask::{AskResultDto, execute_ask_store_multihop};
+use knox::commands::ask::{AskExtraOptions, AskResultDto, execute_ask_store_multihop_ext};
 use knox::commands::{
     LocalDaemonProbeConfig, probe_local_daemons, test_model_connection as run_model_connection_test,
 };
 pub use knox::commands::{LocalDaemonStatus, ModelSettingsDto, ModelTestResultDto};
-use knox::models::traits::{AskTurn, ReasoningStepDto};
+use knox::models::traits::{AskTurn, ChatAttachment, ReasoningStepDto};
 use knox::retrieval::multihop::MultiHopOptions;
 use tauri::{AppHandle, Emitter, State};
 
@@ -51,6 +51,8 @@ pub async fn ask_knox(
     history: Option<Vec<AskTurn>>,
     max_hops: Option<usize>,
     reasoning_mode: Option<String>,
+    enable_thinking: Option<bool>,
+    attachments: Option<Vec<ChatAttachment>>,
 ) -> Result<AskResultDto, String> {
     let store = state.store.clone();
     let cfg_arc = state.config.clone();
@@ -65,13 +67,17 @@ pub async fn ask_knox(
             reasoning_mode: reasoning_mode.unwrap_or_else(|| "auto".to_string()),
             ..MultiHopOptions::default()
         };
+        let extra = AskExtraOptions {
+            enable_thinking,
+            attachments: attachments.unwrap_or_default(),
+        };
         let on_hop = move |step: &ReasoningStepDto| {
             if let Err(err) = app.emit("knox://ask-hop", step) {
                 eprintln!("[knox] Failed to emit knox://ask-hop event: {err}");
             }
         };
 
-        execute_ask_store_multihop(
+        execute_ask_store_multihop_ext(
             store.as_ref(),
             &cfg,
             &question,
@@ -82,6 +88,7 @@ pub async fn ask_knox(
             &hop_opts,
             Some(&on_hop),
             Some(&cancel_flag),
+            &extra,
         )
         .map_err(|e| e.to_string())
     })

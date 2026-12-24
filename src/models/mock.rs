@@ -169,6 +169,7 @@ impl AnsweringModel for MockModelBackend {
                 confidence: 0.0,
                 grounded: false,
                 model: self.model_name.clone(),
+                thinking: None,
             });
         }
 
@@ -202,6 +203,7 @@ impl AnsweringModel for MockModelBackend {
             confidence: 1.0,
             grounded: true,
             model: self.model_name.clone(),
+            thinking: None,
         })
     }
 

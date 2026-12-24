@@ -307,6 +307,13 @@ export interface ReasoningStepDto {
   latency_ms: number;
 }
 
+export interface ChatAttachment {
+  name: string;
+  mime_type: string;
+  kind: "image" | "text";
+  content: string;
+}
+
 export interface AskResultDto {
   question: string;
   answer: string;
@@ -322,6 +329,7 @@ export interface AskResultDto {
   graph_edges?: HopEdge[];
   strategy?: string;
   stopped_reason?: string;
+  thinking?: string | null;
 }
 
 export interface DoctorReport {

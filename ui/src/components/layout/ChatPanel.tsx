@@ -1,9 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
+  Brain,
   ChevronLeft,
   ChevronRight,
+  FileText,
   History,
+  Image as ImageIcon,
   MessageSquare,
+  Paperclip,
   Plus,
   Send,
   Settings,
@@ -18,7 +22,7 @@ import { Input } from "@/components/ui/Input";
 import { HopTraceView } from "@/components/chat/HopTraceView";
 import { cn } from "@/lib/cn";
 import { renderGroundedAnswerText } from "@/lib/groundedAnswer";
-import type { HopEdge, ReasoningStepDto } from "@/types/knox";
+import type { ChatAttachment, HopEdge, ReasoningStepDto } from "@/types/knox";
 import {
   activeChatSession,
   chatModelReady,
@@ -64,6 +68,17 @@ export const ChatPanel: React.FC = () => {
   const [busy, setBusy] = useState(false);
   const [liveHops, setLiveHops] = useState<ReasoningStepDto[]>([]);
   const [hopDepth, setHopDepth] = useState<string>("auto");
+  const [enableThinking, setEnableThinking] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("knox.chat.think") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const [attachments, setAttachments] = useState<
+    { attachment: ChatAttachment; previewUrl?: string; sizeLabel: string }[]
+  >([]);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [error, setError] = useState<string | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
@@ -161,15 +176,92 @@ export const ChatPanel: React.FC = () => {
     switchArchive((current) => cycleChatSession(current, direction));
   };
 
+  const toggleThinking = () => {
+    setEnableThinking((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem("knox.chat.think", next ? "1" : "0");
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  };
+
+  const handleFilesSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []);
+    e.target.value = "";
+    if (files.length === 0) return;
+
+    const remaining = Math.max(0, 4 - attachments.length);
+    if (remaining === 0) {
+      setError("You can attach up to 4 files per message.");
+      return;
+    }
+
+    const added: { attachment: ChatAttachment; previewUrl?: string; sizeLabel: string }[] = [];
+    for (const file of files.slice(0, remaining)) {
+      const sizeLabel =
+        file.size >= 1024 ? `${Math.round(file.size / 1024)} KB` : `${file.size} B`;
+      if (file.type.startsWith("image/")) {
+        if (file.size > 5 * 1024 * 1024) {
+          setError(`Image "${file.name}" exceeds the 5 MB limit.`);
+          continue;
+        }
+        const dataUrl = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result ?? ""));
+          reader.onerror = () => reject(reader.error ?? new Error("Failed to read image"));
+          reader.readAsDataURL(file);
+        });
+        const base64 = dataUrl.includes(",") ? dataUrl.split(",")[1] ?? "" : dataUrl;
+        added.push({
+          attachment: {
+            name: file.name,
+            mime_type: file.type || "image/png",
+            kind: "image",
+            content: base64,
+          },
+          previewUrl: dataUrl,
+          sizeLabel,
+        });
+      } else {
+        if (file.size > 256 * 1024) {
+          setError(`Document "${file.name}" exceeds the 256 KB text limit.`);
+          continue;
+        }
+        const text = await file.text();
+        added.push({
+          attachment: {
+            name: file.name,
+            mime_type: file.type || "text/plain",
+            kind: "text",
+            content: text,
+          },
+          sizeLabel,
+        });
+      }
+    }
+    if (added.length > 0) {
+      setAttachments((prev) => [...prev, ...added]);
+    }
+  };
+
+  const removeAttachment = (index: number) => {
+    setAttachments((prev) => prev.filter((_, i) => i !== index));
+  };
+
   const submit = async () => {
     const question = prompt.trim();
-    if (!question || busy || !ready) return;
+    if ((!question && attachments.length === 0) || busy || !ready) return;
+    const sentAttachments = attachments.map((item) => item.attachment);
     const userMsg: ChatMessage = {
       id: `u-${Date.now()}`,
       role: "user",
-      content: question,
+      content: question || "(attached media)",
       citations: [],
       grounded: false,
+      attachmentNames: sentAttachments.length > 0 ? sentAttachments.map((a) => a.name) : undefined,
     };
     const next = [...messages, userMsg];
     replaceActiveMessages(next);
@@ -179,14 +271,17 @@ export const ChatPanel: React.FC = () => {
     try {
       const parsedMaxHops = hopDepth === "auto" ? null : Number(hopDepth);
       const res = await KnoxAPI.askKnox(
-        question,
+        question || "Analyze the attached files.",
         activeProjectScope ?? null,
         null,
         historyTurnsForAsk(messages),
         Number.isFinite(parsedMaxHops) ? parsedMaxHops : null,
-        "auto"
+        "auto",
+        enableThinking,
+        sentAttachments
       );
       setPrompt("");
+      setAttachments([]);
       replaceActiveMessages([
         ...next,
         {
@@ -201,6 +296,7 @@ export const ChatPanel: React.FC = () => {
           hopsExecuted: res.hops_executed ?? 0,
           strategy: res.strategy,
           stoppedReason: res.stopped_reason,
+          thinking: res.thinking ?? undefined,
         },
       ]);
     } catch (err) {
@@ -388,6 +484,30 @@ export const ChatPanel: React.FC = () => {
                     <span className="normal-case tracking-normal truncate">{msg.model}</span>
                   ) : null}
                 </div>
+                {msg.role === "assistant" && msg.thinking && (
+                  <details className="mb-2 rounded border border-border bg-card/60 px-2 py-1 text-3xs">
+                    <summary className="cursor-pointer font-mono text-muted-foreground hover:text-foreground select-none flex items-center gap-1">
+                      <Brain className="size-3 text-primary" aria-hidden />
+                      Thinking
+                    </summary>
+                    <p className="mt-1 whitespace-pre-wrap font-mono text-muted-foreground leading-snug">
+                      {msg.thinking}
+                    </p>
+                  </details>
+                )}
+                {msg.role === "user" && msg.attachmentNames && msg.attachmentNames.length > 0 && (
+                  <div className="mb-1.5 flex flex-wrap gap-1">
+                    {msg.attachmentNames.map((name) => (
+                      <span
+                        key={name}
+                        className="inline-flex items-center gap-1 rounded border border-border bg-background px-1.5 py-0.5 font-mono text-3xs text-muted-foreground"
+                      >
+                        <Paperclip className="size-2.5" aria-hidden />
+                        {name}
+                      </span>
+                    ))}
+                  </div>
+                )}
                 <div className="whitespace-pre-wrap">
                   {msg.role === "assistant"
                     ? renderGroundedAnswerText(msg.content, (actionId) => {
@@ -462,38 +582,109 @@ export const ChatPanel: React.FC = () => {
             )}
             <div ref={endRef} />
           </div>
-          <form
-            className="p-3 border-t border-border flex items-center gap-1.5"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void submit();
-            }}
-          >
-            <select
-              value={hopDepth}
-              onChange={(e) => setHopDepth(e.target.value)}
-              aria-label="Hop depth"
-              title="Reasoning hop limit (Auto lets the agent decide)"
-              className="h-9 rounded-md border border-border bg-background px-1.5 text-2xs font-mono text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring shrink-0"
-            >
-              <option value="auto">Auto</option>
-              <option value="1">1 hop</option>
-              <option value="2">2 hops</option>
-              <option value="4">4 hops</option>
-              <option value="6">6 hops</option>
-              <option value="10">10 hops</option>
-            </select>
-            <Input
-              value={prompt}
-              onChange={(e) => setPrompt(e.target.value)}
-              placeholder="Ask Knox…"
-              aria-label="Ask Knox"
-              className="flex-1 text-xs"
+          <div className="border-t border-border">
+            {attachments.length > 0 && (
+              <div className="px-3 pt-2 flex flex-wrap gap-1.5">
+                {attachments.map((item, idx) => (
+                  <div
+                    key={`${item.attachment.name}-${idx}`}
+                    className="inline-flex items-center gap-1.5 rounded border border-border bg-card px-1.5 py-1 text-3xs font-mono max-w-[180px]"
+                  >
+                    {item.previewUrl ? (
+                      <img
+                        src={item.previewUrl}
+                        alt={item.attachment.name}
+                        className="size-5 rounded-sm object-cover shrink-0"
+                      />
+                    ) : item.attachment.kind === "image" ? (
+                      <ImageIcon className="size-3.5 text-primary shrink-0" aria-hidden />
+                    ) : (
+                      <FileText className="size-3.5 text-muted-foreground shrink-0" aria-hidden />
+                    )}
+                    <span className="truncate">{item.attachment.name}</span>
+                    <button
+                      type="button"
+                      onClick={() => removeAttachment(idx)}
+                      className="text-muted-foreground hover:text-danger shrink-0"
+                      aria-label={`Remove ${item.attachment.name}`}
+                    >
+                      <X className="size-3" aria-hidden />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              accept="image/*,.txt,.md,.json,.csv,.log,.rs,.ts,.tsx,.js,.jsx,.py,.toml,.yaml,.yml"
+              className="hidden"
+              onChange={(e) => {
+                void handleFilesSelected(e);
+              }}
             />
-            <Button type="submit" variant="primary" disabled={busy} loading={busy} aria-label="Send chat message">
-              {!busy && <Send className="size-3.5" aria-hidden />}
-            </Button>
-          </form>
+            <div className="px-3 pt-2 flex items-center gap-1.5">
+              <select
+                value={hopDepth}
+                onChange={(e) => setHopDepth(e.target.value)}
+                aria-label="Hop depth"
+                title="Reasoning hop limit (Auto lets the agent decide)"
+                className="h-7 rounded-md border border-border bg-background px-1.5 text-3xs font-mono text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring shrink-0"
+              >
+                <option value="auto">Auto hops</option>
+                <option value="1">1 hop</option>
+                <option value="2">2 hops</option>
+                <option value="4">4 hops</option>
+                <option value="6">6 hops</option>
+                <option value="10">10 hops</option>
+              </select>
+              <button
+                type="button"
+                onClick={toggleThinking}
+                aria-pressed={enableThinking}
+                title={enableThinking ? "Thinking mode ON (click to disable)" : "Thinking mode OFF (click to enable)"}
+                className={cn(
+                  "h-7 px-2 rounded-md border text-3xs font-mono inline-flex items-center gap-1 transition-colors cursor-pointer shrink-0",
+                  enableThinking
+                    ? "border-primary bg-primary/15 text-primary font-semibold"
+                    : "border-border bg-background text-muted-foreground hover:text-foreground"
+                )}
+              >
+                <Brain className="size-3" aria-hidden />
+                {enableThinking ? "Think: ON" : "Think: OFF"}
+              </button>
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={busy || attachments.length >= 4}
+                aria-label="Attach image or document"
+                title="Attach images or documents"
+                className="h-7 px-2 rounded-md border border-border bg-background text-muted-foreground hover:text-foreground disabled:opacity-50 text-3xs font-mono inline-flex items-center gap-1 cursor-pointer shrink-0"
+              >
+                <Paperclip className="size-3" aria-hidden />
+                Attach
+              </button>
+            </div>
+            <form
+              className="p-3 pt-2 flex items-center gap-1.5"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void submit();
+              }}
+            >
+              <Input
+                value={prompt}
+                onChange={(e) => setPrompt(e.target.value)}
+                placeholder="Ask Knox…"
+                aria-label="Ask Knox"
+                className="flex-1 text-xs"
+              />
+              <Button type="submit" variant="primary" disabled={busy} loading={busy} aria-label="Send chat message">
+                {!busy && <Send className="size-3.5" aria-hidden />}
+              </Button>
+            </form>
+          </div>
         </>
       )}
     </aside>

@@ -451,7 +451,9 @@ export const DemoAPI = {
     _filePath?: string | null,
     _history?: AskTurn[] | null,
     _maxHops?: number | null,
-    _reasoningMode?: string | null
+    _reasoningMode?: string | null,
+    _enableThinking?: boolean | null,
+    _attachments?: import("@/types/knox").ChatAttachment[] | null
   ): Promise<AskResultDto> {
     const qLower = question.toLowerCase();
     let answer =

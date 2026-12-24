@@ -18,6 +18,8 @@ export interface ChatMessage {
   hopsExecuted?: number;
   strategy?: string;
   stoppedReason?: string;
+  thinking?: string;
+  attachmentNames?: string[];
 }
 
 export interface ChatSession {
@@ -262,6 +264,8 @@ function isChatMessage(value: unknown): value is ChatMessage {
     (msg.graphEdges === undefined || Array.isArray(msg.graphEdges)) &&
     (msg.hopsExecuted === undefined || typeof msg.hopsExecuted === "number") &&
     (msg.strategy === undefined || typeof msg.strategy === "string") &&
-    (msg.stoppedReason === undefined || typeof msg.stoppedReason === "string")
+    (msg.stoppedReason === undefined || typeof msg.stoppedReason === "string") &&
+    (msg.thinking === undefined || typeof msg.thinking === "string") &&
+    (msg.attachmentNames === undefined || Array.isArray(msg.attachmentNames))
   );
 }

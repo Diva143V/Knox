@@ -36,7 +36,13 @@ impl LocalAdapter {
         }
     }
 
-    fn post_chat(&self, messages: Vec<Value>, temperature: f64, json_mode: bool) -> KnoxResult<String> {
+    fn post_chat_opts(
+        &self,
+        messages: Vec<Value>,
+        temperature: f64,
+        json_mode: bool,
+        enable_thinking: Option<bool>,
+    ) -> KnoxResult<(String, Option<String>)> {
         let mut ollama_body = json!({
             "model": self.chat_model,
             "messages": messages,
@@ -46,10 +52,19 @@ impl LocalAdapter {
         if json_mode {
             ollama_body["format"] = json!("json");
         }
+        if let Some(think) = enable_thinking {
+            ollama_body["think"] = json!(think);
+        }
         match self.post_json("/api/chat", ollama_body) {
             Ok(res) => {
                 if let Some(content) = res.pointer("/message/content").and_then(|v| v.as_str()) {
-                    return Ok(content.to_string());
+                    let native_thinking = res
+                        .pointer("/message/thinking")
+                        .and_then(|v| v.as_str())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(ToString::to_string);
+                    return Ok((content.to_string(), native_thinking));
                 }
             }
             Err(err) => {
@@ -70,11 +85,12 @@ impl LocalAdapter {
             oai_body["response_format"] = json!({ "type": "json_object" });
         }
         let res = self.post_json("/v1/chat/completions", oai_body)?;
-        Ok(res
+        let content = res
             .pointer("/choices/0/message/content")
             .and_then(|v| v.as_str())
             .unwrap_or("")
-            .to_string())
+            .to_string();
+        Ok((content, None))
     }
 
     fn post_json(&self, path: &str, body: Value) -> KnoxResult<Value> {
@@ -202,12 +218,30 @@ impl AnsweringModel for LocalAdapter {
             };
             messages.push(json!({ "role": role, "content": turn.content }));
         }
-        messages.push(json!({
-            "role": "user",
-            "content": format!("Context:\n{context_summary}\nQuestion: {}", request.question),
-        }));
+        let mut user_text = if context_summary.is_empty() {
+            request.question.clone()
+        } else {
+            format!("Context:\n{context_summary}\nQuestion: {}", request.question)
+        };
+        let mut images = Vec::new();
+        for att in &request.attachments {
+            if att.kind == "image" && !att.content.is_empty() {
+                images.push(att.content.clone());
+            } else if att.kind == "text" && !att.content.is_empty() {
+                user_text.push_str(&format!(
+                    "\n\nAttachment ({}):\n```\n{}\n```",
+                    att.name, att.content
+                ));
+            }
+        }
+        let mut user_msg = json!({ "role": "user", "content": user_text });
+        if !images.is_empty() {
+            user_msg["images"] = json!(images);
+        }
+        messages.push(user_msg);
 
-        let raw_answer = self.post_chat(messages, 0.2, false)?;
+        let (raw_answer, native_thinking) =
+            self.post_chat_opts(messages, 0.2, false, request.enable_thinking)?;
         let parsed = crate::models::prompt_template::split_thinking_block(&raw_answer);
         let answer = if parsed.content.is_empty() {
             "No response generated.".to_string()
@@ -222,6 +256,7 @@ impl AnsweringModel for LocalAdapter {
             confidence: 0.9,
             grounded: true,
             model: self.chat_model.clone(),
+            thinking: native_thinking.or(parsed.thought),
         })
     }
 
@@ -238,7 +273,7 @@ impl AnsweringModel for LocalAdapter {
             json!({ "role": "user", "content": format_planner_user_prompt(question, evidence, edges, history, hop) }),
         ];
         // Low temperature for reliable structured tool calls; never prefill <think>.
-        let content = self.post_chat(messages, 0.1, true)?;
+        let (content, _native_thinking) = self.post_chat_opts(messages, 0.1, true, Some(false))?;
         Ok(parse_planned_step(&content))
     }
 

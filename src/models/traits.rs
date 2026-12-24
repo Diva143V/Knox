@@ -98,6 +98,16 @@ pub struct ReasoningStepDto {
     pub latency_ms: u64,
 }
 
+/// Media or document attachment passed with a chat question.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ChatAttachment {
+    pub name: String,
+    pub mime_type: String,
+    /// `"image"` (raw base64 payload without data-URI prefix) or `"text"` (UTF-8 snippet).
+    pub kind: String,
+    pub content: String,
+}
+
 /// Request parameters for grounded answering (`knox_ask`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AskRequest {
@@ -111,6 +121,12 @@ pub struct AskRequest {
     /// Optional categorized graph edges discovered during multi-hop reasoning.
     #[serde(default)]
     pub edges: Vec<HopEdge>,
+    /// Optional explicit thinking mode toggle (`Some(true)` = think, `Some(false)` = no think).
+    #[serde(default)]
+    pub enable_thinking: Option<bool>,
+    /// Optional user-attached images or documents.
+    #[serde(default)]
+    pub attachments: Vec<ChatAttachment>,
 }
 
 /// A verified citation within an answer.
@@ -129,6 +145,8 @@ pub struct AskResponse {
     pub confidence: f64,
     pub grounded: bool,
     pub model: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking: Option<String>,
 }
 
 /// Proposal extracted from unstructured transcript text.

@@ -427,10 +427,7 @@ select,
 }
 
 .knox-fx .obsidian-face {
-  transform-style: preserve-3d;
-  animation: knox-globe-turn 13s cubic-bezier(0.45, 0, 0.55, 1) infinite;
-  animation-delay: var(--globe-delay, 0s);
-  transition: transform 220ms ease-out;
+  transition: transform 180ms ease-out;
   background-image:
     radial-gradient(
       130% 90% at 12% -20%,
@@ -452,25 +449,7 @@ select,
 }
 
 .knox-fx .obsidian-sheen {
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  overflow: hidden;
-  pointer-events: none;
-}
-
-.knox-fx .obsidian-sheen::before {
-  content: "";
-  position: absolute;
-  inset: -40% -15%;
-  background: linear-gradient(
-    100deg,
-    transparent 38%,
-    color-mix(in srgb, var(--foreground) 10%, transparent) 50%,
-    transparent 62%
-  );
-  animation: knox-sheen-sweep 9s cubic-bezier(0.45, 0, 0.55, 1) infinite;
-  animation-delay: var(--globe-delay, 0s);
+  display: none;
 }
 
 .knox-fx .obsidian-orbit {
@@ -560,7 +539,8 @@ select,
   z-index: 40 !important;
   opacity: 1 !important;
   border-radius: var(--radius-card);
-  animation: knox-trace-pulse 1.5s ease-in-out infinite;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--success) 85%, transparent),
+    0 0 12px color-mix(in srgb, var(--success) 28%, transparent);
   transition: opacity 220ms ease;
 }
 
@@ -578,7 +558,9 @@ select,
     animation: none;
     box-shadow: 0 0 0 2px var(--success);
   }
-  .knox-edge-active {
+  .knox-edge-active,
+  .knox-flow-arrows {
     animation: none;
+    display: none;
   }
 }

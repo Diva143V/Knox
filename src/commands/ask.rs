@@ -12,7 +12,7 @@ use crate::core::ids::ActionId;
 use crate::git::resolve_project_identifier;
 use crate::models::router::ModelRouter;
 use crate::models::traits::AskRequest;
-pub use crate::models::traits::{AskTurn, ReasoningStepDto};
+pub use crate::models::traits::{AskTurn, ChatAttachment, ReasoningStepDto};
 use crate::retrieval::multihop::{
     MultiHopOptions, MultiHopRequest, OnHopCallback, run_multihop_reasoning,
 };
@@ -25,6 +25,31 @@ use crate::storage::store::HopEdge;
 
 static CITATION_REF_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\[ref:([a-zA-Z0-9_\-]+)\]").expect("citation ref regex"));
+
+static ACTION_ID_MENTION_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"\b([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|act[_-][a-zA-Z0-9_\-]+)\b",
+    )
+    .expect("action id mention regex")
+});
+
+fn extract_seed_keywords(question: &str) -> Vec<String> {
+    const STOP: &[&str] = &[
+        "the", "and", "for", "with", "that", "this", "from", "what", "when", "where", "which",
+        "who", "why", "how", "explain", "decision", "led", "about", "into", "your", "have", "does",
+        "did", "was", "were", "are", "can", "could", "would", "should", "tell", "show", "give",
+        "read", "plan", "project",
+    ];
+    let mut out = Vec::new();
+    for raw in question.split(|c: char| !c.is_alphanumeric() && c != '_' && c != '.' && c != '-') {
+        let tok = raw.trim_matches(|c: char| c == '.' || c == '-' || c == '_');
+        let lower = tok.to_ascii_lowercase();
+        if tok.len() >= 3 && !STOP.contains(&lower.as_str()) && !out.contains(&lower) {
+            out.push(lower);
+        }
+    }
+    out.into_iter().take(6).collect()
+}
 
 #[derive(Debug, Deserialize)]
 pub struct AskParams {
@@ -46,6 +71,12 @@ pub struct AskParams {
     /// Strategy selector: `"auto" | "agentic" | "deterministic" | "single_pass"`.
     #[serde(default)]
     pub reasoning_mode: Option<String>,
+    /// Optional explicit thinking mode toggle for local/cloud models.
+    #[serde(default)]
+    pub enable_thinking: Option<bool>,
+    /// Optional user-attached images or documents.
+    #[serde(default)]
+    pub attachments: Vec<ChatAttachment>,
 }
 
 const MAX_ASK_HISTORY_TURNS: usize = 12;
@@ -119,6 +150,8 @@ pub struct AskResultDto {
     pub strategy: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub stopped_reason: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking: Option<String>,
 }
 
 fn is_zero_usize(v: &usize) -> bool {
@@ -169,6 +202,69 @@ pub fn execute_ask_store_with_history(
     )
 }
 
+/// Detects simple greetings/small-talk that should skip graph retrieval completely.
+pub fn is_conversational_only(question: &str) -> bool {
+    let cleaned: String = question
+        .to_ascii_lowercase()
+        .chars()
+        .map(|c| if c.is_alphanumeric() || c.is_whitespace() { c } else { ' ' })
+        .collect();
+    let norm = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    if norm.is_empty() {
+        return true;
+    }
+    matches!(
+        norm.as_str(),
+        "hi" | "hello"
+            | "hey"
+            | "yo"
+            | "sup"
+            | "hiya"
+            | "good morning"
+            | "good afternoon"
+            | "good evening"
+            | "how are you"
+            | "whats up"
+            | "what is up"
+            | "thanks"
+            | "thank you"
+            | "thx"
+            | "ok"
+            | "okay"
+            | "cool"
+            | "nice"
+            | "bye"
+            | "goodbye"
+            | "who are you"
+            | "help"
+    )
+}
+
+/// Detects broad project-overview questions that legitimately need recent actions as seeds.
+pub fn is_overview_query(question: &str) -> bool {
+    let lower = question.to_ascii_lowercase();
+    [
+        "summarize",
+        "summary",
+        "overview",
+        "what is this project",
+        "what do you think of this project",
+        "what do u think of this project",
+        "recent actions",
+        "recent changes",
+        "what happened recently",
+    ]
+    .iter()
+    .any(|p| lower.contains(p))
+}
+
+/// Extra per-request options for [`execute_ask_store_multihop`].
+#[derive(Debug, Clone, Default)]
+pub struct AskExtraOptions {
+    pub enable_thinking: Option<bool>,
+    pub attachments: Vec<ChatAttachment>,
+}
+
 /// Executes grounded multi-hop ask against [`crate::storage::store::KnoxStore`], optionally
 /// streaming each reasoning hop through `on_hop` and supporting mid-flight cancellation.
 #[allow(clippy::too_many_arguments)]
@@ -184,6 +280,36 @@ pub fn execute_ask_store_multihop(
     on_hop: Option<OnHopCallback<'_>>,
     cancel_flag: Option<&std::sync::atomic::AtomicBool>,
 ) -> KnoxResult<AskResultDto> {
+    execute_ask_store_multihop_ext(
+        store,
+        config,
+        question,
+        project_input,
+        file_path,
+        strict_citations,
+        history,
+        hop_opts,
+        on_hop,
+        cancel_flag,
+        &AskExtraOptions::default(),
+    )
+}
+
+/// Extended multi-hop ask entry point accepting `enable_thinking` and `attachments`.
+#[allow(clippy::too_many_arguments)]
+pub fn execute_ask_store_multihop_ext(
+    store: &dyn crate::storage::store::KnoxStore,
+    config: &KnoxConfig,
+    question: &str,
+    project_input: Option<&str>,
+    file_path: Option<&str>,
+    strict_citations: bool,
+    history: &[AskTurn],
+    hop_opts: &MultiHopOptions,
+    on_hop: Option<OnHopCallback<'_>>,
+    cancel_flag: Option<&std::sync::atomic::AtomicBool>,
+    extra: &AskExtraOptions,
+) -> KnoxResult<AskResultDto> {
     let start_time = std::time::Instant::now();
     let trimmed_question = question.trim();
     if trimmed_question.is_empty() {
@@ -192,28 +318,115 @@ pub fn execute_ask_store_multihop(
         ));
     }
 
-    // Unscoped callers (desktop Global KG, chat with no project) must search the
-    // whole ledger. Picking the first registered project hid actions that lived
-    // under a later project and made grounded ask look empty.
     let project_id = project_input
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(String::from);
 
-    let filter = crate::core::types::QueryFilter {
-        project: project_id.clone(),
-        file_path: file_path.map(str::to_string),
-        limit: 30,
-        ..Default::default()
-    };
-
-    let mut seeds = store.query_actions(&filter)?;
     let sanitized_question = sanitize_prompt(trimmed_question);
     let history = sanitize_history(history);
-    let retrieval_query = retrieval_query(&sanitized_question, &history);
-
     let router = ModelRouter::for_project_store(config, store, project_id.as_deref());
     router.check_egress()?;
+
+    // Fast-path for simple greetings/small-talk: avoid seeding or traversing the graph.
+    if is_conversational_only(&sanitized_question) && extra.attachments.is_empty() {
+        let ask_req = AskRequest {
+            question: sanitized_question,
+            file_path: file_path.map(str::to_string),
+            project: project_id,
+            strict_citations: false,
+            history,
+            edges: Vec::new(),
+            enable_thinking: extra.enable_thinking,
+            attachments: Vec::new(),
+        };
+        let resp = if router.is_enabled() {
+            router.answer(&ask_req, &[])?
+        } else {
+            crate::models::traits::AskResponse {
+                answer: "Hi! Ask me anything about your project's recorded decisions, architecture, files, or causal history — or attach a file/image to discuss.".to_string(),
+                citations: Vec::new(),
+                confidence: 1.0,
+                grounded: false,
+                model: "direct-chat".to_string(),
+                thinking: None,
+            }
+        };
+        return Ok(AskResultDto {
+            question: trimmed_question.to_string(),
+            answer: resp.answer,
+            citations: Vec::new(),
+            citations_count: 0,
+            model: resp.model,
+            latency_ms: start_time.elapsed().as_millis() as u64,
+            candidates_evaluated: 0,
+            grounded: false,
+            confidence: resp.confidence,
+            reasoning_trace: Vec::new(),
+            hops_executed: 0,
+            graph_edges: Vec::new(),
+            strategy: "direct_chat".to_string(),
+            stopped_reason: "no_graph_needed".to_string(),
+            thinking: resp.thinking,
+        });
+    }
+
+    let retrieval_query = retrieval_query(&sanitized_question, &history);
+    let mut seeds = Vec::new();
+
+    // 1. Direct ID seeding: load any UUID or act_* ID mentioned in the prompt directly.
+    for cap in ACTION_ID_MENTION_RE.captures_iter(&sanitized_question) {
+        let id_str = &cap[1];
+        let act_id = ActionId::from(id_str);
+        if seeds.iter().any(|c: &crate::core::types::KnoxAction| c.id == act_id) {
+            continue;
+        }
+        if let Ok(Some(act)) = store.get_action(&act_id) {
+            seeds.push(act);
+        }
+    }
+
+    // 2. Lexical seed query (skip full-sentence filter for overview queries or explicit file_path).
+    let use_lexical_query = !is_overview_query(&sanitized_question) && file_path.is_none();
+    if seeds.is_empty() || !use_lexical_query {
+        let filter = crate::core::types::QueryFilter {
+            project: project_id.clone(),
+            file_path: file_path.map(str::to_string),
+            query: use_lexical_query.then(|| sanitized_question.clone()),
+            limit: 20,
+            ..Default::default()
+        };
+        for act in store.query_actions(&filter)? {
+            if !seeds.iter().any(|c| c.id == act.id) {
+                seeds.push(act);
+            }
+        }
+    }
+
+    // 3. Keyword fallback when the full natural-language sentence matches 0 rows.
+    if seeds.is_empty() && use_lexical_query {
+        for kw in extract_seed_keywords(&sanitized_question) {
+            let kw_filter = crate::core::types::QueryFilter {
+                project: project_id.clone(),
+                query: Some(kw),
+                limit: 10,
+                ..Default::default()
+            };
+            if let Ok(matches) = store.query_actions(&kw_filter) {
+                for act in matches {
+                    if !seeds.iter().any(|c| c.id == act.id) {
+                        seeds.push(act);
+                    }
+                    if seeds.len() >= 20 {
+                        break;
+                    }
+                }
+            }
+            if seeds.len() >= 20 {
+                break;
+            }
+        }
+    }
 
     if router.is_enabled()
         && let Ok(q_vec) = router.embed(&retrieval_query)
@@ -271,6 +484,8 @@ pub fn execute_ask_store_multihop(
         strict_citations,
         history,
         edges: hop_res.edges.clone(),
+        enable_thinking: extra.enable_thinking,
+        attachments: extra.attachments.clone(),
     };
 
     let mut resp = router.answer(&ask_req, &ranked)?;
@@ -311,6 +526,7 @@ pub fn execute_ask_store_multihop(
         graph_edges: hop_res.edges,
         strategy: hop_res.strategy,
         stopped_reason: hop_res.stopped_reason,
+        thinking: resp.thinking,
     })
 }
 
@@ -379,6 +595,8 @@ pub fn execute_ask_with_history(
         strict_citations,
         history,
         edges: Vec::new(),
+        enable_thinking: None,
+        attachments: Vec::new(),
     };
 
     let router = ModelRouter::for_project(config, Some(db), project_id.as_deref());
@@ -473,6 +691,7 @@ pub fn execute_ask_with_history(
         graph_edges: Vec::new(),
         strategy: "single_pass".to_string(),
         stopped_reason: "single_pass".to_string(),
+        thinking: resp.thinking,
     })
 }
 

@@ -267,7 +267,9 @@ export const tauriAdapter: KnoxTransport = {
     filePath?: string | null,
     history?: AskTurn[] | null,
     maxHops?: number | null,
-    reasoningMode?: string | null
+    reasoningMode?: string | null,
+    enableThinking?: boolean | null,
+    attachments?: import("@/types/knox").ChatAttachment[] | null
   ): Promise<AskResultDto> {
     ensureRuntime("askKnox");
     return invoke<AskResultDto>("ask_knox", {
@@ -277,6 +279,8 @@ export const tauriAdapter: KnoxTransport = {
       history: history ?? [],
       max_hops: maxHops ?? null,
       reasoning_mode: reasoningMode ?? null,
+      enable_thinking: enableThinking ?? null,
+      attachments: attachments ?? [],
     });
   },
 

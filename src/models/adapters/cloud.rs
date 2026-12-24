@@ -184,12 +184,39 @@ impl AnsweringModel for CloudAdapter {
             request.project.as_deref(),
             request.strict_citations,
         );
-        let system_prompt = crate::models::prompt_template::build_knox_system_prompt(&sys_ctx);
+        let mut system_prompt =
+            crate::models::prompt_template::build_knox_system_prompt(&sys_ctx);
+        match request.enable_thinking {
+            Some(true) => system_prompt.push_str(
+                "\n\nThinking mode enabled: briefly reason inside <think>...</think> before your final answer.",
+            ),
+            Some(false) => system_prompt.push_str(
+                "\n\nThinking mode disabled: respond directly with no <think> block.",
+            ),
+            None => {}
+        }
 
-        let user_prompt = format!(
-            "Context:\n{context_summary}\n\nQuestion: {}",
-            request.question
-        );
+        let mut user_text = if context_summary.is_empty() {
+            request.question.clone()
+        } else {
+            format!("Context:\n{context_summary}\n\nQuestion: {}", request.question)
+        };
+        let mut image_parts = Vec::new();
+        for att in &request.attachments {
+            if att.kind == "image" && !att.content.is_empty() {
+                image_parts.push(json!({
+                    "type": "image_url",
+                    "image_url": {
+                        "url": format!("data:{};base64,{}", att.mime_type, att.content)
+                    }
+                }));
+            } else if att.kind == "text" && !att.content.is_empty() {
+                user_text.push_str(&format!(
+                    "\n\nAttachment ({}):\n```\n{}\n```",
+                    att.name, att.content
+                ));
+            }
+        }
 
         let mut messages = vec![json!({ "role": "system", "content": system_prompt })];
         for turn in &request.history {
@@ -200,7 +227,13 @@ impl AnsweringModel for CloudAdapter {
             };
             messages.push(json!({ "role": role, "content": turn.content }));
         }
-        messages.push(json!({ "role": "user", "content": user_prompt }));
+        if image_parts.is_empty() {
+            messages.push(json!({ "role": "user", "content": user_text }));
+        } else {
+            let mut parts = vec![json!({ "type": "text", "text": user_text })];
+            parts.extend(image_parts);
+            messages.push(json!({ "role": "user", "content": parts }));
+        }
 
         let payload = json!({
             "model": self.chat_model,
@@ -228,6 +261,7 @@ impl AnsweringModel for CloudAdapter {
             confidence: 0.95,
             grounded: true,
             model: self.chat_model.clone(),
+            thinking: parsed.thought,
         })
     }
 

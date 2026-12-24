@@ -111,6 +111,26 @@ export const CausalEdge = memo(function CausalEdge({
           transition: "opacity 220ms ease, stroke-width 220ms ease",
         }}
       />
+      {isHighlighted && (
+        <g pointerEvents="none" className="knox-flow-arrows">
+          {[0, 0.75].map((delay) => (
+            <path
+              key={delay}
+              d="M -6 -4.5 L 3 0 L -6 4.5 L -3.5 0 Z"
+              fill={activeStroke}
+              opacity={0.95}
+            >
+              <animateMotion
+                dur="1.5s"
+                begin={`${delay}s`}
+                repeatCount="indefinite"
+                rotate="auto"
+                path={edgePath}
+              />
+            </path>
+          ))}
+        </g>
+      )}
       {shouldShowLabel && (
         <EdgeLabelRenderer>
           <div
