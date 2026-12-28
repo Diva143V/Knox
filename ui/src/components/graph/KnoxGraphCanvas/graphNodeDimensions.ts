@@ -5,6 +5,8 @@ const NODE_DIMENSIONS: Record<string, { width: number; height: number }> = {
   actionNode: { width: 240, height: 130 },
   fileNode: { width: 200, height: 32 },
   circleNode: { width: 80, height: 96 },
+  codeNode: { width: 220, height: 84 },
+  subsystemClusterNode: { width: 200, height: 52 },
 };
 
 export function withNodeDimensions(list: Node[]): Node[] {

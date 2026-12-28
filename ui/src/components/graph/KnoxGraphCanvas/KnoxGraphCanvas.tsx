@@ -7,6 +7,7 @@ import {
   useNodesState,
   useEdgesState,
   type Node,
+  type NodeChange,
   type Edge,
   type ReactFlowInstance,
 } from "@xyflow/react";
@@ -25,8 +26,10 @@ import { GraphToolbars } from "../GraphToolbars";
 import { GraphLegend } from "../GraphLegend";
 import { GraphPhysicsControls } from "../GraphPhysicsControls";
 import { LiveTraceOverlay } from "../LiveTraceOverlay";
+import { ImpactRadiusOverlay } from "../ImpactRadiusOverlay";
 import { useGraphLayout } from "@/hooks/useGraphLayout";
 import { useLivePhysics } from "@/hooks/useLivePhysics";
+import { useReducedMotion } from "@/hooks/useReducedMotion";
 import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
 import {
@@ -51,6 +54,20 @@ import {
   viewportToWorldBounds,
   type GraphViewportBounds,
 } from "./graphViewport";
+import {
+  MAX_ANIMATED_EDGES,
+  TIMELINE_AUTOPLAY_MS,
+  bucketTimelineTicks,
+  computeCrossHighlightSet,
+  computeTimelineDiffStates,
+  resolveTimelineDiffState,
+  selectFlowAnimatedEdgeIds,
+} from "./graphAtlasEffects";
+import {
+  computeHopDistances,
+  computeIsometricPlaneOffset,
+  type PlaneMode,
+} from "./graphAtlasPhase2";
 
 const nodeTypes = {
   projectRootNode: ProjectRootNode,
@@ -94,6 +111,14 @@ export const KnoxGraphCanvas: React.FC = () => {
   const [showFileNodes, setShowFileNodes] = useState<boolean>(true);
   const [layerMode, setLayerMode] = useState<GraphLayerMode>("unified");
   const [expandedSubsystems, setExpandedSubsystems] = useState<Record<string, boolean>>({});
+  const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
+  const [pinnedFocusNodeId, setPinnedFocusNodeId] = useState<string | null>(null);
+  const [isTimelinePlaying, setIsTimelinePlaying] = useState<boolean>(false);
+  const [baselineTimestamp, setBaselineTimestamp] = useState<number | null>(null);
+  const [isCanvasVisible, setIsCanvasVisible] = useState<boolean>(true);
+  const [planeMode, setPlaneMode] = useState<PlaneMode>("flat");
+  const [showImpactRings, setShowImpactRings] = useState<boolean>(true);
+  const reducedMotion = useReducedMotion();
   const {
     traceHighlight,
     setTraceHighlight,
@@ -133,11 +158,11 @@ export const KnoxGraphCanvas: React.FC = () => {
           nodes: [{ id: actionId }],
           padding: 0.6,
           maxZoom: 1.4,
-          duration: 380,
+          duration: reducedMotion ? 0 : 380,
         });
       }
     },
-    [actions, setSelectedAction]
+    [actions, setSelectedAction, reducedMotion]
   );
 
   // Replay reasoning hops requested from ChatPanel
@@ -190,30 +215,86 @@ export const KnoxGraphCanvas: React.FC = () => {
     if (!traceHighlight.isActive || !traceHighlight.headNodeId || !rfRef.current) {
       return;
     }
-    const reduceMotion =
-      typeof window !== "undefined" &&
-      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
     void rfRef.current.fitView({
       nodes: [{ id: traceHighlight.headNodeId }],
       padding: 0.7,
       maxZoom: 1.35,
-      duration: reduceMotion ? 0 : 420,
+      duration: reducedMotion ? 0 : 420,
     });
-  }, [traceHighlight.isActive, traceHighlight.headNodeId]);
-  const timeBounds = useMemo(() => {
+  }, [traceHighlight.isActive, traceHighlight.headNodeId, reducedMotion]);
+  const sortedActionTimestamps = useMemo(() => {
     const stamps = actions
       .map((a) => Date.parse(a.timestamp))
       .filter((t) => Number.isFinite(t));
-    if (stamps.length === 0) {
+    return Array.from(new Set(stamps)).sort((a, b) => a - b);
+  }, [actions]);
+  const timeBounds = useMemo(() => {
+    if (sortedActionTimestamps.length === 0) {
       const now = Date.now();
       return { min: now - 86_400_000, max: now };
     }
-    return { min: Math.min(...stamps), max: Math.max(...stamps) };
-  }, [actions]);
+    return {
+      min: sortedActionTimestamps[0],
+      max: sortedActionTimestamps[sortedActionTimestamps.length - 1],
+    };
+  }, [sortedActionTimestamps]);
+  const scrubberTicks = useMemo(
+    () => bucketTimelineTicks(sortedActionTimestamps, timeBounds.min, timeBounds.max, 24),
+    [sortedActionTimestamps, timeBounds.min, timeBounds.max]
+  );
   const [asOfTimestamp, setAsOfTimestamp] = useState<number>(() => Date.now());
+  const asOfTimestampRef = useRef(asOfTimestamp);
+  asOfTimestampRef.current = asOfTimestamp;
+  const reducedMotionRef = useRef(reducedMotion);
+  reducedMotionRef.current = reducedMotion;
   useEffect(() => {
     setAsOfTimestamp((prev) => (prev < timeBounds.min || prev < timeBounds.max ? timeBounds.max : prev));
   }, [timeBounds.min, timeBounds.max]);
+  // Track tab visibility so autoplay pauses cleanly when hidden
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const onVis = () => setIsCanvasVisible(!document.hidden);
+    document.addEventListener("visibilitychange", onVis);
+    return () => document.removeEventListener("visibilitychange", onVis);
+  }, []);
+  // Atlas-style timeline replay autoplay (1450ms per distinct timestamp step)
+  useEffect(() => {
+    if (!isTimelinePlaying || !isCanvasVisible || sortedActionTimestamps.length <= 1) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      const nextIdx = sortedActionTimestamps.findIndex((t) => t > asOfTimestampRef.current);
+      if (nextIdx === -1) {
+        setIsTimelinePlaying(false);
+        setAsOfTimestamp(timeBounds.max);
+      } else {
+        setAsOfTimestamp(sortedActionTimestamps[nextIdx]);
+      }
+    }, TIMELINE_AUTOPLAY_MS);
+    return () => window.clearInterval(timer);
+  }, [isTimelinePlaying, isCanvasVisible, sortedActionTimestamps, timeBounds.max]);
+  const handleToggleTimelinePlay = useCallback(() => {
+    if (isTimelinePlaying) {
+      setIsTimelinePlaying(false);
+      return;
+    }
+    if (sortedActionTimestamps.length <= 1) return;
+    if (asOfTimestamp >= timeBounds.max) {
+      setAsOfTimestamp(sortedActionTimestamps[0]);
+    }
+    setIsTimelinePlaying(true);
+  }, [isTimelinePlaying, sortedActionTimestamps, asOfTimestamp, timeBounds.max]);
+  const handleJumpTimelineLatest = useCallback(() => {
+    setIsTimelinePlaying(false);
+    setAsOfTimestamp(timeBounds.max);
+  }, [timeBounds.max]);
+  const handleToggleBaseline = useCallback(() => {
+    setBaselineTimestamp((prev) => (prev === null ? asOfTimestamp : null));
+  }, [asOfTimestamp]);
+  const handleTimelineScrub = useCallback((next: number) => {
+    setIsTimelinePlaying(false);
+    setAsOfTimestamp(next);
+  }, []);
   const handleToggleSubsystem = useCallback((name: string) => {
     setExpandedSubsystems((prev) => ({ ...prev, [name]: !(prev[name] ?? false) }));
   }, []);
@@ -421,8 +502,83 @@ export const KnoxGraphCanvas: React.FC = () => {
     linkDistance: viewMode === "cosmos" ? 110 : 180,
     collisionPadding: viewMode === "cosmos" ? 22 : 35,
     containerRef: flowWrapRef,
-    clientToWorld,
+    clientToWorld: planeMode === "flat" ? clientToWorld : undefined,
   });
+
+  // Keep authoritative un-offset coordinates in `nodes` and physics simulation
+  // when dragging nodes inside `exploded` mode (displayNodes adds ±180px).
+  const nodesRef = useRef(nodes);
+  nodesRef.current = nodes;
+  const stripPlaneOffsetFromNode = useCallback(
+    (node: Node): Node => {
+      if (planeMode !== "exploded") return node;
+      const yOffset = computeIsometricPlaneOffset(
+        node.type,
+        node.data as Record<string, unknown>,
+        planeMode
+      );
+      if (!yOffset) return node;
+      return {
+        ...node,
+        position: { x: node.position.x, y: node.position.y - yOffset },
+      };
+    },
+    [planeMode]
+  );
+  const handleNodesChange = useCallback(
+    (changes: NodeChange<Node>[]) => {
+      if (planeMode !== "exploded") {
+        onNodesChange(changes);
+        return;
+      }
+      const nodeById = new Map(nodesRef.current.map((n) => [n.id, n]));
+      const adjusted = changes.map((change) => {
+        if (change.type !== "position") return change;
+        const target = nodeById.get(change.id);
+        if (!target) return change;
+        const yOffset = computeIsometricPlaneOffset(
+          target.type,
+          target.data as Record<string, unknown>,
+          planeMode
+        );
+        if (!yOffset) return change;
+        return {
+          ...change,
+          ...(change.position
+            ? { position: { x: change.position.x, y: change.position.y - yOffset } }
+            : {}),
+          ...(change.positionAbsolute
+            ? {
+                positionAbsolute: {
+                  x: change.positionAbsolute.x,
+                  y: change.positionAbsolute.y - yOffset,
+                },
+              }
+            : {}),
+        };
+      });
+      onNodesChange(adjusted);
+    },
+    [planeMode, onNodesChange]
+  );
+  const handleNodeDragStart = useCallback(
+    (event: unknown, node: Node) => {
+      onNodeDragStart(event, stripPlaneOffsetFromNode(node));
+    },
+    [onNodeDragStart, stripPlaneOffsetFromNode]
+  );
+  const handleNodeDrag = useCallback(
+    (event: unknown, node: Node) => {
+      onNodeDrag(event, stripPlaneOffsetFromNode(node));
+    },
+    [onNodeDrag, stripPlaneOffsetFromNode]
+  );
+  const handleNodeDragStop = useCallback(
+    (event: unknown, node: Node) => {
+      onNodeDragStop(event, stripPlaneOffsetFromNode(node));
+    },
+    [onNodeDragStop, stripPlaneOffsetFromNode]
+  );
 
   const availableActors = useMemo(() => {
     const set = new Set<string>();
@@ -481,12 +637,12 @@ export const KnoxGraphCanvas: React.FC = () => {
           rfRef.current?.setCenter(
             targetNode.position.x + width / 2,
             targetNode.position.y + height / 2,
-            { zoom: 1.35, duration: 600 }
+            { zoom: 1.35, duration: reducedMotion ? 0 : 600 }
           );
         }
       });
     },
-    [actorFilter, typeFilter, currentOnly, setCurrentOnly, setSelectedAction]
+    [actorFilter, typeFilter, currentOnly, setCurrentOnly, setSelectedAction, reducedMotion]
   );
 
   const activeFilterCount = useMemo(() => {
@@ -506,7 +662,6 @@ export const KnoxGraphCanvas: React.FC = () => {
       const buildSig = [
         viewMode,
         layerMode,
-        asOfTimestamp,
         liveCodeLayer
           ? `${liveCodeLayer.files.length}:${liveCodeLayer.symbols.length}:${liveCodeLayer.code_edges.length}:${liveCodeLayer.bridge_edges.length}`
           : "none",
@@ -539,11 +694,7 @@ export const KnoxGraphCanvas: React.FC = () => {
         return;
       }
 
-      const isActionFaded = (a: KnoxAction): boolean => {
-        const ts = Date.parse(a.timestamp);
-        const afterAsOf = Number.isFinite(ts) && ts > asOfTimestamp;
-        return afterAsOf || !a.is_current;
-      };
+      const isActionFaded = (a: KnoxAction): boolean => !a.is_current;
 
       const filteredActions = actions.filter((a) => {
         if (
@@ -847,7 +998,7 @@ export const KnoxGraphCanvas: React.FC = () => {
         if (!hasInitialFitView.current) {
           requestAnimationFrame(() => {
             if (!isCancelled) {
-              rfRef.current?.fitView({ padding: 0.18, duration: 250 });
+              rfRef.current?.fitView({ padding: 0.18, duration: reducedMotionRef.current ? 0 : 250 });
               hasInitialFitView.current = true;
             }
           });
@@ -883,7 +1034,6 @@ export const KnoxGraphCanvas: React.FC = () => {
     searchHighlight,
     showFileNodes,
     layerMode,
-    asOfTimestamp,
     liveCodeLayer,
     expandedSubsystems,
     handleToggleSubsystem,
@@ -898,11 +1048,20 @@ export const KnoxGraphCanvas: React.FC = () => {
     (_: React.MouseEvent, node: Node) => {
       if (node.type === "actionNode") {
         const action = (node.data as { action: KnoxAction }).action;
+        setPinnedFocusNodeId(null);
         setSelectedAction(action);
+      } else if (node.type === "codeNode") {
+        // Click a code node to pin its cross-layer bridges & connected decisions
+        setSelectedAction(null);
+        setPinnedFocusNodeId((prev) => (prev === node.id ? null : node.id));
       } else if (node.type === "circleNode") {
         const cData = node.data as CircleNodeData;
         if (cData.kind === "action" && cData.action) {
+          setPinnedFocusNodeId(null);
           setSelectedAction(cData.action);
+        } else if (cData.kind === "file") {
+          setSelectedAction(null);
+          setPinnedFocusNodeId((prev) => (prev === node.id ? null : node.id));
         } else if (cData.kind === "project") {
           const proj = (cData as Record<string, unknown>).project as Project | undefined;
           if (proj) setSelectedProject(proj);
@@ -917,8 +1076,18 @@ export const KnoxGraphCanvas: React.FC = () => {
     [setSelectedAction, setSelectedProject]
   );
 
+  const onNodeMouseEnter = useCallback((_: React.MouseEvent, node: Node) => {
+    setHoveredNodeId(node.id);
+  }, []);
+
+  const onNodeMouseLeave = useCallback(() => {
+    setHoveredNodeId(null);
+  }, []);
+
   const onPaneClick = useCallback(() => {
     setSelectedAction(null);
+    setPinnedFocusNodeId(null);
+    setHoveredNodeId(null);
   }, [setSelectedAction]);
 
   const handleResetFilters = useCallback(() => {
@@ -927,11 +1096,13 @@ export const KnoxGraphCanvas: React.FC = () => {
     setSearchHighlight("");
     setCurrentOnly(true);
     setShowFileNodes(true);
+    setPinnedFocusNodeId(null);
+    setBaselineTimestamp(null);
   }, [setCurrentOnly]);
 
   const handleFitView = useCallback(() => {
-    rfRef.current?.fitView({ padding: 0.18, duration: 200 });
-  }, []);
+    rfRef.current?.fitView({ padding: 0.18, duration: reducedMotion ? 0 : 200 });
+  }, [reducedMotion]);
 
   const handleRelayout = useCallback(() => {
     void (async () => {
@@ -939,10 +1110,10 @@ export const KnoxGraphCanvas: React.FC = () => {
       const positioned = await applyLayout(nodes, edges, layoutEngine);
       setNodes(withNodeDimensions(positioned));
       requestAnimationFrame(() =>
-        rfRef.current?.fitView({ padding: 0.18, duration: 200 })
+        rfRef.current?.fitView({ padding: 0.18, duration: reducedMotion ? 0 : 200 })
       );
     })();
-  }, [applyLayout, nodes, edges, layoutEngine, setNodes]);
+  }, [applyLayout, nodes, edges, layoutEngine, setNodes, reducedMotion]);
 
   const actionNodeCount = nodes.filter((n) => n.type === "actionNode").length;
   const fileNodeCount = nodes.filter((n) => n.type === "fileNode" || n.type === "codeNode").length;
@@ -961,69 +1132,259 @@ export const KnoxGraphCanvas: React.FC = () => {
     return map;
   }, [chatTraceRequest, traceHighlight]);
 
+  const focusCrossId = hoveredNodeId ?? pinnedFocusNodeId ?? selectedAction?.id ?? null;
+  const crossHighlight = useMemo(
+    () => computeCrossHighlightSet(focusCrossId, edges),
+    [focusCrossId, edges]
+  );
+  const timelineDiffMap = useMemo(
+    () => computeTimelineDiffStates(actions, baselineTimestamp, asOfTimestamp),
+    [actions, baselineTimestamp, asOfTimestamp]
+  );
+  const afterAsOfActionIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const a of actions) {
+      const ts = Date.parse(a.timestamp);
+      if (Number.isFinite(ts) && ts > asOfTimestamp) {
+        ids.add(a.id);
+      }
+    }
+    return ids;
+  }, [actions, asOfTimestamp]);
+  const impactFocusId = pinnedFocusNodeId ?? traceHighlight.headNodeId ?? selectedAction?.id ?? null;
+  const impactDistances = useMemo(
+    () => (showImpactRings ? computeHopDistances(impactFocusId, edges, 3) : new Map<string, number>()),
+    [showImpactRings, impactFocusId, edges]
+  );
+  const impactHopCounts = useMemo(() => {
+    const counts: Record<number, number> = { 1: 0, 2: 0, 3: 0 };
+    for (const hop of impactDistances.values()) {
+      if (hop >= 1 && hop <= 3) {
+        counts[hop] = (counts[hop] ?? 0) + 1;
+      }
+    }
+    return counts;
+  }, [impactDistances]);
+
   const displayNodes = useMemo(() => {
-    if (!traceHighlight.isActive && traceHighlight.nodeIds.length === 0) {
+    const hasTrace = traceHighlight.isActive || traceHighlight.nodeIds.length > 0;
+    const hasCross = crossHighlight.hotNodeIds.size > 0 && !hasTrace;
+    const hasDiff = timelineDiffMap.size > 0;
+    const hasExplode = planeMode === "exploded";
+    const hasFuture = afterAsOfActionIds.size > 0;
+    if (!hasTrace && !hasCross && !hasDiff && !pinnedFocusNodeId && !hasExplode && !hasFuture) {
       return nodes;
     }
-    const activeSet = new Set(traceHighlight.nodeIds);
-    return nodes.map((node) => {
-      const isHighlighted = activeSet.has(node.id);
-      const cls = isHighlighted
+    const activeTraceSet = new Set(traceHighlight.nodeIds);
+    let anyChanged = false;
+    const nextNodes = nodes.map((node) => {
+      const isTraceHi = activeTraceSet.has(node.id);
+      const isCrossHot = hasCross && crossHighlight.hotNodeIds.has(node.id);
+      const isAtlasDimmed =
+        hasCross && (hoveredNodeId !== null || pinnedFocusNodeId !== null) && !isCrossHot;
+      const isPinned = node.id === pinnedFocusNodeId;
+      const diffState = resolveTimelineDiffState(
+        timelineDiffMap,
+        node.id,
+        node.data as Record<string, unknown>
+      );
+      const isAfterAsOf = afterAsOfActionIds.has(node.id);
+
+      const traceCls = isTraceHi
         ? "knox-trace-active"
         : traceHighlight.isActive
           ? "knox-trace-dim"
           : "";
-      const nextClass = [node.className, cls].filter(Boolean).join(" ").trim();
-      const hopIndex = isHighlighted ? hopIndexByNode.get(node.id) : undefined;
-      const nextData =
-        node.type === "actionNode" && hopIndex !== undefined
-          ? { ...node.data, hopIndex }
-          : node.type === "actionNode" && "hopIndex" in (node.data ?? {})
-            ? { ...node.data, hopIndex: undefined }
-            : node.data;
-      if (nextClass === node.className && nextData === node.data) {
+      const crossCls = isCrossHot
+        ? "knox-atlas-hover-active"
+        : isAtlasDimmed
+          ? "knox-atlas-dim"
+          : "";
+      const nextClass = [node.className, traceCls, crossCls]
+        .filter(Boolean)
+        .join(" ")
+        .trim();
+
+      const yOffset = hasExplode
+        ? computeIsometricPlaneOffset(node.type, node.data as Record<string, unknown>, planeMode)
+        : 0;
+      const nextY = node.position.y + yOffset;
+      const hopIndex = isTraceHi ? hopIndexByNode.get(node.id) : undefined;
+
+      const prevData = node.data as Record<string, unknown>;
+      const actionIsCurrent =
+        node.type === "actionNode" || node.type === "circleNode"
+          ? (prevData.action as KnoxAction | undefined)?.is_current ?? true
+          : true;
+      const targetOpacity = isAfterAsOf || !actionIsCurrent ? 0.35 : undefined;
+      const prevOpacity = node.style?.opacity;
+
+      const classChanged = nextClass !== (node.className ?? "");
+      const posChanged = nextY !== node.position.y;
+      const styleChanged =
+        (node.type === "actionNode" ||
+          (node.type === "circleNode" && prevData.kind === "action")) &&
+        prevOpacity !== targetOpacity;
+      const dataChanged =
+        prevData.isHoverHot !== isCrossHot ||
+        prevData.isAtlasDimmed !== isAtlasDimmed ||
+        prevData.isPinned !== isPinned ||
+        (prevData.diffState ?? null) !== diffState ||
+        (node.type === "actionNode" && prevData.hopIndex !== hopIndex);
+
+      if (!classChanged && !posChanged && !styleChanged && !dataChanged) {
         return node;
       }
-      return { ...node, className: nextClass, data: nextData };
+      anyChanged = true;
+
+      const nextStyle = styleChanged
+        ? targetOpacity === undefined
+          ? node.style
+            ? { ...node.style, opacity: undefined }
+            : undefined
+          : { ...node.style, opacity: targetOpacity }
+        : node.style;
+
+      return {
+        ...node,
+        position: posChanged ? { x: node.position.x, y: nextY } : node.position,
+        className: nextClass,
+        ...(styleChanged ? { style: nextStyle } : {}),
+        data: dataChanged
+          ? {
+              ...node.data,
+              ...(node.type === "actionNode" ? { hopIndex } : {}),
+              isHoverHot: isCrossHot,
+              isAtlasDimmed,
+              isPinned,
+              diffState,
+            }
+          : node.data,
+      };
     });
-  }, [nodes, traceHighlight, hopIndexByNode]);
+    return anyChanged ? nextNodes : nodes;
+  }, [
+    nodes,
+    traceHighlight,
+    hopIndexByNode,
+    crossHighlight,
+    hoveredNodeId,
+    pinnedFocusNodeId,
+    timelineDiffMap,
+    afterAsOfActionIds,
+    planeMode,
+  ]);
+
+  const impactCenterWorld = useMemo(() => {
+    if (!showImpactRings || !impactFocusId) return null;
+    const node = displayNodes.find((n) => n.id === impactFocusId);
+    if (!node) return null;
+    const w = node.measured?.width ?? node.width ?? 220;
+    const h = node.measured?.height ?? node.height ?? 110;
+    return { x: node.position.x + w / 2, y: node.position.y + h / 2 };
+  }, [showImpactRings, impactFocusId, displayNodes]);
 
   const displayEdges = useMemo(() => {
-    if (!traceHighlight.isActive && traceHighlight.edges.length === 0) {
+    const hasTrace = traceHighlight.isActive || traceHighlight.edges.length > 0;
+    const hasCross = crossHighlight.hotEdgeIds.size > 0 && !hasTrace;
+    const hasFuture = afterAsOfActionIds.size > 0;
+    if (!hasTrace && !hasCross && !hasFuture) {
       return edges;
     }
     const pairMeta = new Map<
       string,
       { provenance?: string | null; category?: string | null }
     >();
+    const traceEdgeIds: string[] = [];
     for (const pair of traceHighlight.edges) {
       const meta = { provenance: pair.provenance, category: pair.category };
       pairMeta.set(`${pair.source}->${pair.target}`, meta);
       pairMeta.set(`${pair.target}->${pair.source}`, meta);
     }
-    return edges.map((edge) => {
+    if (hasTrace) {
+      for (const edge of edges) {
+        if (pairMeta.has(`${edge.source}->${edge.target}`)) {
+          traceEdgeIds.push(edge.id);
+        }
+      }
+    }
+    const animatedEdgeIds = selectFlowAnimatedEdgeIds(
+      traceEdgeIds,
+      crossHighlight.hotEdgeIds,
+      MAX_ANIMATED_EDGES
+    );
+
+    let anyChanged = false;
+    const nextEdges = edges.map((edge) => {
       const key = `${edge.source}->${edge.target}`;
       const meta = pairMeta.get(key);
       const isHighlighted = Boolean(meta);
+      const isDimmed = traceHighlight.isActive && !isHighlighted;
+      const isHoverHot = hasCross && crossHighlight.hotEdgeIds.has(edge.id);
+      const isAtlasDimmed =
+        hasCross && (hoveredNodeId !== null || pinnedFocusNodeId !== null) && !isHoverHot;
+      const allowFlowDots = !reducedMotion && isCanvasVisible && animatedEdgeIds.has(edge.id);
+      const isFutureEdge =
+        hasFuture &&
+        (afterAsOfActionIds.has(edge.source) || afterAsOfActionIds.has(edge.target));
+      const effectiveDimmed = isAtlasDimmed || isFutureEdge;
+
+      const prevData = (edge.data ?? {}) as Record<string, unknown>;
+      const nextProvenance = meta?.provenance ?? prevData.provenance;
+      const nextCategory = meta?.category ?? prevData.category;
+
+      const dataChanged =
+        Boolean(prevData.highlighted) !== isHighlighted ||
+        Boolean(prevData.dimmed) !== isDimmed ||
+        Boolean(prevData.isHoverHot) !== isHoverHot ||
+        Boolean(prevData.isAtlasDimmed) !== effectiveDimmed ||
+        Boolean(prevData.allowFlowDots) !== allowFlowDots ||
+        prevData.provenance !== nextProvenance ||
+        prevData.category !== nextCategory;
+
+      if (!dataChanged) return edge;
+      anyChanged = true;
+
       return {
         ...edge,
         data: {
           ...edge.data,
           highlighted: isHighlighted,
-          dimmed: traceHighlight.isActive && !isHighlighted,
+          dimmed: isDimmed,
+          isHoverHot,
+          isAtlasDimmed: effectiveDimmed,
+          allowFlowDots,
           ...(meta?.provenance ? { provenance: meta.provenance } : {}),
           ...(meta?.category ? { category: meta.category } : {}),
         },
       };
     });
-  }, [edges, traceHighlight]);
+    return anyChanged ? nextEdges : edges;
+  }, [
+    edges,
+    traceHighlight,
+    crossHighlight,
+    hoveredNodeId,
+    pinnedFocusNodeId,
+    afterAsOfActionIds,
+    reducedMotion,
+    isCanvasVisible,
+  ]);
 
   const renderedGraph = useMemo(() => {
     const pinnedIds = new Set<string>();
     if (selectedAction?.id) pinnedIds.add(selectedAction.id);
+    if (pinnedFocusNodeId) pinnedIds.add(pinnedFocusNodeId);
     for (const id of traceHighlight.nodeIds) pinnedIds.add(id);
     return cullGraphToViewport(displayNodes, displayEdges, viewportBounds, { pinnedIds });
-  }, [displayNodes, displayEdges, viewportBounds, selectedAction?.id, traceHighlight.nodeIds]);
+  }, [
+    displayNodes,
+    displayEdges,
+    viewportBounds,
+    selectedAction?.id,
+    pinnedFocusNodeId,
+    traceHighlight.nodeIds,
+  ]);
 
   return (
     <div className="relative w-full h-full flex overflow-hidden select-none bg-background">
@@ -1062,6 +1423,10 @@ export const KnoxGraphCanvas: React.FC = () => {
         handleToggleLegend={handleToggleLegend}
         showMinimap={showMinimap}
         handleToggleMinimap={handleToggleMinimap}
+        planeMode={planeMode}
+        onChangePlaneMode={setPlaneMode}
+        showImpactRings={showImpactRings}
+        onToggleImpactRings={() => setShowImpactRings((prev) => !prev)}
         searchHighlight={searchHighlight}
         setSearchHighlight={setSearchHighlight}
         isSearchDropdownOpen={isSearchDropdownOpen}
@@ -1080,6 +1445,7 @@ export const KnoxGraphCanvas: React.FC = () => {
         fileNodeCount={fileNodeCount}
         showFileNodes={showFileNodes}
         actionsLength={actions.length}
+        obscured={isFiltersOpen || isLayoutOpen}
       />
 
       {/* Empty: no data */}
@@ -1158,23 +1524,27 @@ export const KnoxGraphCanvas: React.FC = () => {
       )}
 
       <div ref={flowWrapRef} className="relative flex-1 w-full h-full">
-        <GraphPhysicsControls
-          nodesCount={nodes.length}
-          livePhysics={livePhysics}
-          isPhysicsRunning={isPhysicsRunning}
-          onTogglePhysics={handleTogglePhysics}
-          onReheat={reheat}
-        />
+        <div
+          className={`knox-plane-stage w-full h-full ${
+            planeMode === "isometric"
+              ? "knox-planes-isometric"
+              : planeMode === "exploded"
+                ? "knox-planes-exploded"
+                : ""
+          }`}
+        >
         <ReactFlow
           nodes={renderedGraph.nodes}
           edges={renderedGraph.edges}
-          onNodesChange={onNodesChange}
+          onNodesChange={handleNodesChange}
           onEdgesChange={onEdgesChange}
           onNodeClick={onNodeClick}
+          onNodeMouseEnter={onNodeMouseEnter}
+          onNodeMouseLeave={onNodeMouseLeave}
           onPaneClick={onPaneClick}
-          onNodeDragStart={onNodeDragStart}
-          onNodeDrag={onNodeDrag}
-          onNodeDragStop={onNodeDragStop}
+          onNodeDragStart={handleNodeDragStart}
+          onNodeDrag={handleNodeDrag}
+          onNodeDragStop={handleNodeDragStop}
           onMoveEnd={(_event, viewport) => syncViewportBounds(viewport)}
           onInit={(instance) => {
             rfRef.current = instance;
@@ -1195,6 +1565,13 @@ export const KnoxGraphCanvas: React.FC = () => {
             gap={20}
             size={1}
           />
+          <ImpactRadiusOverlay
+            visible={showImpactRings && impactCenterWorld !== null}
+            centerWorld={impactCenterWorld}
+            reachCount={Math.max(0, impactDistances.size - 1)}
+            hopCounts={impactHopCounts}
+            maxHops={3}
+          />
           <Controls
             position="bottom-left"
             showInteractive={false}
@@ -1202,16 +1579,40 @@ export const KnoxGraphCanvas: React.FC = () => {
           />
           <GraphMiniMap visible={showMinimap && nodes.length > 0} />
         </ReactFlow>
-        <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 w-[min(640px,calc(100%-160px))]">
-          <TemporalSlider
-            minTimestamp={timeBounds.min}
-            maxTimestamp={timeBounds.max}
-            value={asOfTimestamp}
-            onChange={setAsOfTimestamp}
-            layer={layerMode}
-            onLayerChange={setLayerMode}
-            disabled={actions.length === 0}
-          />
+        </div>
+        <div
+          className={`pointer-events-none absolute bottom-3 z-20 flex flex-col items-center gap-2 ${
+            showMinimap && nodes.length > 0
+              ? "left-[56px] right-[200px]"
+              : "left-[56px] right-[16px]"
+          }`}
+        >
+          <div className="pointer-events-auto">
+            <GraphPhysicsControls
+              nodesCount={nodes.length}
+              livePhysics={livePhysics}
+              isPhysicsRunning={isPhysicsRunning}
+              onTogglePhysics={handleTogglePhysics}
+              onReheat={reheat}
+            />
+          </div>
+          <div className="pointer-events-auto w-full max-w-[740px]">
+            <TemporalSlider
+              minTimestamp={timeBounds.min}
+              maxTimestamp={timeBounds.max}
+              value={asOfTimestamp}
+              onChange={handleTimelineScrub}
+              layer={layerMode}
+              onLayerChange={setLayerMode}
+              disabled={actions.length === 0}
+              isPlaying={isTimelinePlaying}
+              onTogglePlay={handleToggleTimelinePlay}
+              onJumpLatest={handleJumpTimelineLatest}
+              baselineTimestamp={baselineTimestamp}
+              onToggleBaseline={handleToggleBaseline}
+              ticks={scrubberTicks}
+            />
+          </div>
         </div>
         <LiveTraceOverlay
           actions={actions}
@@ -1219,6 +1620,7 @@ export const KnoxGraphCanvas: React.FC = () => {
           onSelectNode={handleSelectTraceNode}
           onHighlightChange={setTraceHighlight}
           liveEvent={liveEvent}
+          offsetForMinimap={showMinimap && nodes.length > 0}
         />
       </div>
     </div>

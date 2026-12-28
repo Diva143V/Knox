@@ -41,6 +41,8 @@ interface LiveTraceOverlayProps {
   onHighlightChange: (highlight: ActiveTraceHighlight) => void;
   /** Latest action arriving from background DB sync, if any. */
   liveEvent: KnoxAction | null;
+  /** Shift upward to clear the bottom-right GraphMiniMap when visible. */
+  offsetForMinimap?: boolean;
 }
 
 const EMPTY_HIGHLIGHT: ActiveTraceHighlight = {
@@ -59,6 +61,7 @@ export const LiveTraceOverlay: React.FC<LiveTraceOverlayProps> = ({
   onSelectNode,
   onHighlightChange,
   liveEvent,
+  offsetForMinimap = false,
 }) => {
   const [open, setOpen] = useState(false);
   const [mode, setMode] = useState<"path" | "explain">("path");
@@ -257,7 +260,12 @@ export const LiveTraceOverlay: React.FC<LiveTraceOverlayProps> = ({
 
   if (!open) {
     return (
-      <div className="absolute bottom-16 right-3 z-30 flex items-center gap-2">
+      <div
+        className={cn(
+          "absolute right-3 z-30 flex items-center gap-2 transition-[bottom] duration-150",
+          offsetForMinimap ? "bottom-[138px]" : "bottom-3"
+        )}
+      >
         {chatTraceRequest && chatTraceRequest.steps.length > 0 && (
           <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-card/95 border border-success/50 text-2xs font-mono shadow-md backdrop-blur-sm">
             <Route className="size-3 text-success shrink-0" />
@@ -348,7 +356,12 @@ export const LiveTraceOverlay: React.FC<LiveTraceOverlayProps> = ({
   }
 
   return (
-    <div className="absolute bottom-16 right-3 z-30 w-[min(420px,calc(100%-24px))] rounded-lg bg-card/95 border border-border shadow-xl backdrop-blur-md overflow-hidden">
+    <div
+      className={cn(
+        "absolute right-3 z-30 w-[min(420px,calc(100%-24px))] rounded-lg bg-card/95 border border-border shadow-xl backdrop-blur-md overflow-hidden transition-[bottom] duration-150",
+        offsetForMinimap ? "bottom-[138px]" : "bottom-3"
+      )}
+    >
       {/* Header */}
       <div className="flex items-center justify-between px-3 py-2 border-b border-border bg-background/60">
         <div className="flex items-center gap-1">

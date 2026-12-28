@@ -553,14 +553,125 @@ select,
   animation: knox-edge-flow 0.9s linear infinite;
 }
 
+/* ── Graph Atlas dual-layer focus, drift & temporal diff treatments ── */
+@keyframes knox-drift-pulse {
+  0%, 100% {
+    opacity: 0.92;
+  }
+  50% {
+    opacity: 0.58;
+  }
+}
+
+.knox-edge-drift {
+  animation: knox-drift-pulse 1.8s ease-in-out infinite;
+}
+
+.knox-fx .react-flow__node.knox-trace-active {
+  animation: knox-trace-pulse 2.2s ease-in-out infinite;
+}
+
+.react-flow__node.knox-atlas-hover-active {
+  z-index: 35 !important;
+  transition: opacity 180ms ease-out;
+}
+
+.react-flow__node.knox-atlas-dim {
+  opacity: 0.34 !important;
+  transition: opacity 220ms ease-out;
+}
+
+.knox-diff-baseline {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--plan) 82%, transparent),
+    0 0 14px color-mix(in srgb, var(--plan) 28%, transparent);
+}
+
+.knox-diff-new {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--success) 88%, transparent),
+    0 0 16px color-mix(in srgb, var(--success) 34%, transparent);
+}
+
+.knox-atlas-focus-ring {
+  box-shadow:
+    0 0 0 2px color-mix(in srgb, var(--primary) 88%, transparent),
+    0 0 0 5px color-mix(in srgb, var(--primary) 22%, transparent),
+    0 0 18px color-mix(in srgb, var(--primary) 34%, transparent);
+}
+
+.knox-atlas-focus-ring-code {
+  box-shadow:
+    0 0 0 2px color-mix(in srgb, var(--warning) 88%, transparent),
+    0 0 0 5px color-mix(in srgb, var(--warning) 20%, transparent),
+    0 0 16px color-mix(in srgb, var(--warning) 30%, transparent);
+}
+
+.knox-atlas-focus-ring-success {
+  box-shadow:
+    0 0 0 2px color-mix(in srgb, var(--success) 88%, transparent),
+    0 0 0 5px color-mix(in srgb, var(--success) 20%, transparent),
+    0 0 16px color-mix(in srgb, var(--success) 30%, transparent);
+}
+
+/* ── Graph Atlas Phase 2: Isometric Stacked Planes (prototype 17) ── */
+/* Scope 3D tilt to `.react-flow__renderer` so Controls/MiniMap stay flat and
+   React Flow's inline transform on `.react-flow__viewport` is preserved. */
+.knox-plane-stage .react-flow__renderer,
+.knox-plane-stage .knox-impact-rings {
+  transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1);
+  transform-origin: center center;
+}
+
+.knox-planes-isometric .react-flow__renderer,
+.knox-planes-isometric .knox-impact-rings {
+  transform: perspective(1400px) rotateX(24deg) rotateZ(-7deg) scale(0.93);
+}
+
+.knox-planes-exploded .react-flow__renderer,
+.knox-planes-exploded .knox-impact-rings {
+  transform: perspective(1400px) rotateX(32deg) rotateZ(-10deg) scale(0.88);
+}
+
+/* Honor in-app reduced-motion toggle for SVG edge, trace & plane animations */
+.knox-reduced-motion .react-flow__node.knox-trace-active {
+  animation: none;
+  box-shadow: 0 0 0 2px var(--success);
+}
+
+.knox-reduced-motion .knox-edge-active,
+.knox-reduced-motion .knox-edge-drift {
+  animation: none;
+}
+
+.knox-reduced-motion .knox-flow-arrows,
+.knox-reduced-motion .knox-flow-dots {
+  display: none;
+}
+
+.knox-reduced-motion .knox-plane-stage .react-flow__renderer,
+.knox-reduced-motion .knox-plane-stage .knox-impact-rings {
+  transition: none;
+}
+
+/* Gate continuous flow dots behind Glow FX as well */
+:root:not(.knox-fx) .knox-flow-dots {
+  display: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .react-flow__node.knox-trace-active {
     animation: none;
     box-shadow: 0 0 0 2px var(--success);
   }
   .knox-edge-active,
-  .knox-flow-arrows {
+  .knox-edge-drift {
     animation: none;
+  }
+  .knox-flow-arrows,
+  .knox-flow-dots {
     display: none;
+  }
+  .knox-plane-stage .react-flow__renderer,
+  .knox-plane-stage .knox-impact-rings {
+    transition: none;
   }
 }

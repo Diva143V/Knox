@@ -17,11 +17,15 @@ import {
 } from "lucide-react";
 import { useKnoxStore } from "@/store/useKnoxStore";
 import { cn } from "@/lib/cn";
+import type { TimelineDiffState } from "./KnoxGraphCanvas/graphAtlasEffects";
 
 export interface ActionNodeData {
   action: KnoxAction;
   isHighlighted?: boolean;
   isDimmed?: boolean;
+  isHoverHot?: boolean;
+  isAtlasDimmed?: boolean;
+  diffState?: TimelineDiffState | null;
   hopIndex?: number;
   [key: string]: unknown;
 }
@@ -156,9 +160,12 @@ export const ActionNode = memo(({ data }: { data: ActionNodeData }) => {
           "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
           accent.border,
           accent.hover,
-          selected && `ring-2 ${accent.ring} border-transparent`,
+          selected && `ring-2 ${accent.ring} border-transparent knox-atlas-focus-ring`,
           isHighlighted && !selected && "ring-2 ring-primary border-primary/60 scale-[1.02]",
-          data.isDimmed && !selected && !isHighlighted && "opacity-25 transition-opacity duration-300",
+          data.isHoverHot && !selected && !isHighlighted && "border-primary/80 knox-atlas-focus-ring",
+          !selected && !isHighlighted && !data.isHoverHot && data.diffState === "baseline" && "knox-diff-baseline",
+          !selected && !isHighlighted && !data.isHoverHot && data.diffState === "new" && "knox-diff-new",
+          data.isDimmed && !selected && !isHighlighted && !data.isHoverHot && "opacity-30 transition-opacity duration-200",
           !action.is_current && "opacity-70"
         )}
       >

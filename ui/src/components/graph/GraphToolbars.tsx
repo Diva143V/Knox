@@ -17,6 +17,8 @@ import {
   Eye,
   Map as MapIcon,
   RefreshCw,
+  Layers,
+  Target,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
@@ -25,6 +27,7 @@ import { ActorBadge } from "@/components/ui/ActorBadge";
 import { cn } from "@/lib/cn";
 import type { KnoxAction } from "@/types/knox";
 import type { LayoutEngine } from "@/hooks/useGraphLayout";
+import type { PlaneMode } from "./KnoxGraphCanvas/graphAtlasPhase2";
 
 export const LAYOUTS: {
   id: LayoutEngine;
@@ -49,6 +52,12 @@ export const LAYOUTS: {
     label: "Force",
     title: "Force-directed layout (D3)",
     icon: <LayoutGrid className="size-3.5" />,
+  },
+  {
+    id: "radial",
+    label: "Radial",
+    title: "Radial hierarchy wheel (Atlas)",
+    icon: <Orbit className="size-3.5" />,
   },
   {
     id: "grid",
@@ -103,6 +112,10 @@ interface GraphToolbarsProps {
   handleToggleLegend: () => void;
   showMinimap: boolean;
   handleToggleMinimap: () => void;
+  planeMode?: PlaneMode;
+  onChangePlaneMode?: (mode: PlaneMode) => void;
+  showImpactRings?: boolean;
+  onToggleImpactRings?: () => void;
   searchHighlight: string;
   setSearchHighlight: (val: string) => void;
   isSearchDropdownOpen: boolean;
@@ -149,6 +162,10 @@ export const GraphToolbars: React.FC<GraphToolbarsProps> = ({
   handleToggleLegend,
   showMinimap,
   handleToggleMinimap,
+  planeMode = "flat",
+  onChangePlaneMode,
+  showImpactRings = true,
+  onToggleImpactRings,
   searchHighlight,
   setSearchHighlight,
   isSearchDropdownOpen,
@@ -608,6 +625,59 @@ export const GraphToolbars: React.FC<GraphToolbarsProps> = ({
                   ))}
                 </div>
               </div>
+
+              {/* Spatial Perspective (Atlas Phase 2) */}
+              {onChangePlaneMode && (
+                <div className="flex flex-col gap-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="flex items-center gap-1 text-2xs text-muted-foreground font-medium uppercase tracking-wider">
+                      <Layers className="size-3" />
+                      Spatial Planes
+                    </span>
+                    {onToggleImpactRings && (
+                      <button
+                        type="button"
+                        onClick={onToggleImpactRings}
+                        aria-pressed={showImpactRings}
+                        title="Show concentric hop-depth rings around focused node"
+                        className={cn(
+                          "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-3xs font-medium border transition-colors cursor-pointer",
+                          showImpactRings
+                            ? "border-success/50 bg-success/15 text-success"
+                            : "border-border text-muted-foreground hover:text-foreground"
+                        )}
+                      >
+                        <Target className="size-2.5" />
+                        <span>Rings</span>
+                      </button>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-3 gap-1 bg-muted/60 p-1 rounded-sm border border-border">
+                    {(
+                      [
+                        { id: "flat", label: "Flat" },
+                        { id: "isometric", label: "Iso" },
+                        { id: "exploded", label: "Exploded" },
+                      ] as const
+                    ).map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => onChangePlaneMode(item.id)}
+                        aria-pressed={planeMode === item.id}
+                        className={cn(
+                          "py-1 px-1.5 rounded-xs text-2xs font-medium transition-colors cursor-pointer",
+                          planeMode === item.id
+                            ? "bg-card text-foreground shadow-xs font-semibold"
+                            : "text-muted-foreground hover:text-foreground"
+                        )}
+                      >
+                        {item.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {/* Canvas Display Actions */}
               <div className="flex flex-col gap-1.5 pt-1 border-t border-border">

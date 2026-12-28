@@ -45,6 +45,8 @@ const FALLBACK_SIZE: Record<string, { w: number; h: number }> = {
   actionNode: { w: 240, h: 130 },
   fileNode: { w: 200, h: 32 },
   circleNode: { w: 80, h: 96 },
+  codeNode: { w: 220, h: 84 },
+  subsystemClusterNode: { w: 200, h: 52 },
 };
 
 /**

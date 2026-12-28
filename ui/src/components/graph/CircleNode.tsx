@@ -12,6 +12,7 @@ import {
 import { useKnoxStore } from "@/store/useKnoxStore";
 import type { KnoxAction } from "@/types/knox";
 import { cn } from "@/lib/cn";
+import type { TimelineDiffState } from "./KnoxGraphCanvas/graphAtlasEffects";
 
 export interface CircleNodeData {
   kind: "project" | "file" | "action";
@@ -21,6 +22,10 @@ export interface CircleNodeData {
   project?: import("@/types/knox").Project;
   isDimmed?: boolean;
   isHighlighted?: boolean;
+  isHoverHot?: boolean;
+  isAtlasDimmed?: boolean;
+  isPinned?: boolean;
+  diffState?: TimelineDiffState | null;
   [key: string]: unknown;
 }
 
@@ -137,14 +142,30 @@ export const CircleNode = memo(({ data }: { data: CircleNodeData }) => {
     }
   };
 
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      e.stopPropagation();
+      if (kind === "action" && action) {
+        setSelectedAction(action);
+      }
+    }
+  };
+
   return (
     <div
       data-ui="graph-node"
       onClick={handleClick}
+      onKeyDown={handleKeyDown}
       className={cn(
         "relative flex flex-col items-center justify-center group cursor-pointer select-none",
         "focus-visible:outline-none",
-        data.isDimmed && !isSelected && !isHighlighted && "opacity-25 transition-opacity duration-200"
+        data.isDimmed &&
+          !isSelected &&
+          !isHighlighted &&
+          !data.isHoverHot &&
+          !data.isPinned &&
+          "opacity-30 transition-opacity duration-200"
       )}
       style={{ width: diameter + 40, minHeight: diameter + 32 }}
       role="button"
@@ -182,8 +203,13 @@ export const CircleNode = memo(({ data }: { data: CircleNodeData }) => {
           visual.border,
           visual.bg,
           "border",
-          isSelected && `ring-2 ${visual.ring} scale-105`,
-          isHighlighted && !isSelected && "ring-1 ring-primary scale-105"
+          (isSelected || data.isPinned) &&
+            `ring-2 ${visual.ring} scale-105 ${kind === "file" ? "knox-atlas-focus-ring-code" : "knox-atlas-focus-ring"}`,
+          isHighlighted && !isSelected && "ring-1 ring-success scale-105 knox-atlas-focus-ring-success",
+          data.isHoverHot && !isSelected && !isHighlighted && !data.isPinned &&
+            (kind === "file" ? "knox-atlas-focus-ring-code scale-105" : "knox-atlas-focus-ring scale-105"),
+          !isSelected && !isHighlighted && !data.isHoverHot && !data.isPinned && data.diffState === "baseline" && "knox-diff-baseline",
+          !isSelected && !isHighlighted && !data.isHoverHot && !data.isPinned && data.diffState === "new" && "knox-diff-new"
         )}
         style={{
           width: diameter,
@@ -191,6 +217,13 @@ export const CircleNode = memo(({ data }: { data: CircleNodeData }) => {
           "--globe-delay": `-${delaySeed % 8}s`,
         } as React.CSSProperties}
       >
+        {/* Specular concentric center highlight when active (Atlas orb signature) */}
+        {(isSelected || isHighlighted || data.isHoverHot || data.isPinned) && (
+          <span
+            aria-hidden
+            className="pointer-events-none absolute inset-[3px] rounded-full border border-foreground/30"
+          />
+        )}
         {/* Inner Lucide Glyph */}
         <IconComponent className={cn("size-4 transition-transform duration-150 group-hover:scale-110", visual.text)} />
 

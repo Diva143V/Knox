@@ -24,14 +24,18 @@ interface D3LayoutLink extends SimulationLinkDatum<D3LayoutNode> {
   target: string | D3LayoutNode;
 }
 
-export type LayoutEngine = "hierarchical" | "dagre" | "force" | "grid";
+import { computeRadialWheelPositions } from "@/components/graph/KnoxGraphCanvas/graphAtlasPhase2";
+
+export type LayoutEngine = "hierarchical" | "dagre" | "force" | "radial" | "grid";
 
 const elk = new ELK();
 
 const getNodeDimensions = (type?: string) => {
-  if (type === "projectRootNode") return { width: 340, height: 140 };
-  if (type === "fileNode") return { width: 220, height: 48 };
-  if (type === "circleNode") return { width: 90, height: 90 };
+  if (type === "projectRootNode") return { width: 288, height: 150 };
+  if (type === "fileNode") return { width: 200, height: 32 };
+  if (type === "circleNode") return { width: 80, height: 96 };
+  if (type === "codeNode") return { width: 220, height: 84 };
+  if (type === "subsystemClusterNode") return { width: 200, height: 52 };
   return { width: 240, height: 130 };
 };
 
@@ -173,6 +177,23 @@ export const useGraphLayout = () => {
           return nodes.map((node) => {
             const pos = simMap.get(node.id);
             return pos ? { ...node, position: { x: pos.x, y: pos.y } } : node;
+          });
+        }
+
+        if (engine === "radial") {
+          const radialMap = computeRadialWheelPositions(nodes, edges);
+          return nodes.map((node) => {
+            const dims = getNodeDimensions(node.type);
+            const pos = radialMap.get(node.id);
+            return pos
+              ? {
+                  ...node,
+                  position: {
+                    x: pos.x - dims.width / 2,
+                    y: pos.y - dims.height / 2,
+                  },
+                }
+              : node;
           });
         }
 

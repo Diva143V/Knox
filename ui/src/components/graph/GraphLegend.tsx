@@ -10,6 +10,8 @@ interface GraphLegendProps {
   fileNodeCount: number;
   showFileNodes: boolean;
   actionsLength: number;
+  /** Softly fade behind open top-left filter/layout popovers to avoid overlap clutter. */
+  obscured?: boolean;
 }
 
 export const GraphLegend: React.FC<GraphLegendProps> = ({
@@ -19,15 +21,17 @@ export const GraphLegend: React.FC<GraphLegendProps> = ({
   fileNodeCount,
   showFileNodes,
   actionsLength,
+  obscured = false,
 }) => {
   if (!showLegend || actionsLength === 0) return null;
 
   return (
     <div
       className={cn(
-        "absolute bottom-[108px] left-3 z-20",
+        "absolute bottom-[108px] left-3 z-10",
         "bg-card/95 backdrop-blur-xs border border-border rounded-md px-3 py-2 shadow-sm text-xs space-y-1.5",
-        "max-w-[220px] max-h-[min(260px,calc(100vh-280px))] overflow-y-auto",
+        "max-w-[220px] max-h-[min(260px,calc(100vh-280px))] overflow-y-auto transition-opacity duration-150",
+        obscured && "opacity-0 pointer-events-none",
         "motion-safe:animate-in motion-safe:fade-in-50 motion-safe:duration-150"
       )}
       role="region"

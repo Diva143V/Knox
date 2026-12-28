@@ -20,7 +20,7 @@ export const GraphPhysicsControls: React.FC<GraphPhysicsControlsProps> = ({
   if (nodesCount === 0) return null;
 
   return (
-    <div className="absolute bottom-3 left-1/2 z-10 flex -translate-x-1/2 items-center gap-1 rounded-full border border-border bg-card/90 px-1.5 py-1 shadow-sm backdrop-blur-md">
+    <div className="flex items-center gap-1 rounded-full border border-border bg-card/90 px-1.5 py-1 shadow-sm backdrop-blur-md">
       <button
         type="button"
         onClick={onTogglePhysics}
