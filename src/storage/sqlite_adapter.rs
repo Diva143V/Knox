@@ -198,6 +198,19 @@ impl KnoxStore for SqliteAdapter {
         ))
     }
 
+    fn indexed_code_files(&self, project: &str) -> KnoxResult<Vec<crate::storage::store::IndexedCodeFile>> {
+        use crate::core::profile::{ProfileId, ProfilePaths};
+        use crate::storage::relate_adapter::{OpenMode, RelateAdapter, RelateConfig};
+
+        let profile = self.with_db(|db| Ok(db.path().map(ProfileId::from_db_path)))?;
+        let Some(profile) = profile else { return Ok(Vec::new()); };
+        let paths = ProfilePaths::resolve(profile);
+        if !paths.store_dir.is_dir() { return Ok(Vec::new()); }
+        // The Code Layer lives in RelateDB even when the Decision Layer uses SQLite.
+        RelateAdapter::open(RelateConfig::new(paths.store_dir, OpenMode::Follow))?
+            .indexed_code_files(project)
+    }
+
     fn close_session(&self, session_id: &SessionId, budget: usize) -> KnoxResult<HandoffDigest> {
         if self.read_only_migration_mode {
             return Err(KnoxError::InvalidInput(
@@ -210,6 +223,8 @@ impl KnoxStore for SqliteAdapter {
             HandoffParams {
                 session_id: session_id.0.clone(),
                 budget: Some(budget),
+                actor: None,
+                project: None,
             },
         )?;
         Ok(HandoffDigest {

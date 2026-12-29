@@ -28,6 +28,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "1"
 regex = "1.10"
+sha2 = "0.10"
 ureq = { version = "2.10", features = ["json"] }
 
 # Layer 1: Storage

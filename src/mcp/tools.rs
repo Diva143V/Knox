@@ -53,7 +53,9 @@ fn tool_begin() -> ToolDescription {
             "type": "object",
             "properties": {
                 "workspace": { "type": "string" },
+                "project": { "type": "string" },
                 "actor": { "type": "string" },
+                "session_id": { "type": "string" },
                 "task": { "type": "string" },
                 "budget": { "type": "integer", "minimum": 1, "maximum": 4000, "default": 1200 },
                 "transcript_path": { "type": "string" }
@@ -87,17 +89,21 @@ fn tool_context() -> ToolDescription {
 fn tool_check() -> ToolDescription {
     ToolDescription::new(
         "knox_check",
-        "Checks proposed work against architectural guardrails.",
+        "Checks Guardrails for files or local Git changes.",
         json!({
             "type": "object",
             "properties": {
                 "files": {"type": "array", "items": {"type": "string"}},
+                "mode": {"type": "string", "enum": ["files", "staged", "worktree"]},
                 "symbols": {"type": "array", "items": {"type": "string"}},
                 "intent": {"type": "string"},
                 "project": {"type": "string"},
                 "strict": {"type": "boolean"}
             },
-            "required": ["files"]
+            "anyOf": [
+                {"required": ["files"]},
+                {"required": ["mode"], "properties": {"mode": {"enum": ["staged", "worktree"]}}}
+            ]
         }),
     )
 }
@@ -135,6 +141,8 @@ fn tool_handoff() -> ToolDescription {
             "type": "object",
             "properties": {
                 "session_id": { "type": "string" },
+                "project": { "type": "string" },
+                "actor": { "type": "string" },
                 "budget": { "type": "integer", "minimum": 1, "maximum": 4000, "default": 800 }
             },
             "required": ["session_id"]

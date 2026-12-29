@@ -41,6 +41,12 @@ pub fn dispatch_with_id(
         "tools/list" => McpResponse::success(id, json!({ "tools": all_tools() })),
         "tools/call" => handle_tools_call(id, params, db),
         "resources/list" => McpResponse::success(id, handle_resources_list()),
+        "resources/templates/list" => McpResponse::success(
+            id,
+            json!({
+                "resourceTemplates": handle_resources_list()["resourceTemplates"]
+            }),
+        ),
         "resources/read" => match handle_resources_read(db, params) {
             Ok(res) => McpResponse::success(id, res),
             Err(err) => map_error(id, err),

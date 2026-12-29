@@ -22,6 +22,7 @@ pub mod model;
 pub mod profile_sync;
 pub mod query;
 pub mod record;
+pub mod review;
 pub mod scan;
 pub mod status;
 pub mod thoughts;

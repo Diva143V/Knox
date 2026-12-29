@@ -895,7 +895,14 @@ impl KnoxGateway {
             "tools/list" => {
                 let tools: Vec<Value> = knox::mcp::tools::all_tools()
                     .into_iter()
-                    .map(|t| {
+                    .map(|mut t| {
+                        if t.name == "knox_check" {
+                            t.description = "Checks explicit file paths and symbols against authorized project Guardrails.".into();
+                            t.input_schema["properties"].as_object_mut().expect("tool properties").remove("mode");
+                            let schema = t.input_schema.as_object_mut().expect("tool schema");
+                            schema.remove("anyOf");
+                            schema.insert("required".into(), json!(["files"]));
+                        }
                         json!({
                             "name": t.name,
                             "description": t.description,
@@ -946,13 +953,13 @@ impl KnoxGateway {
                     Ok(val) => json!({
                         "jsonrpc": "2.0",
                         "id": id,
-                        "result": val
+                        "result": knox::mcp::protocol::tool_result(val)
                     })
                     .to_string(),
                     Err(msg) => json!({
                         "jsonrpc": "2.0",
                         "id": id,
-                        "error": { "code": -32000, "message": msg }
+                        "result": knox::mcp::protocol::tool_error(msg)
                     })
                     .to_string(),
                 })
@@ -987,7 +994,37 @@ impl KnoxGateway {
                     .and_then(|a| serde_json::to_value(a).map_err(Into::into))
                     .map_err(|e| e.to_string())
             }
-            "knox_context" | "knox_begin" => {
+            "knox_begin" => {
+                if !principal.scopes.contains(&Scope::Write) {
+                    return Err("write_scope_required".to_string());
+                }
+                let mut val = kernel
+                    .begin_session(args, &principal.subject, "default")
+                    .map_err(|e| e.to_string())?;
+                let project = val.pointer("/scope/project").and_then(Value::as_str);
+                if self.config.egress_enabled
+                    && let Ok(pulled) =
+                        self.sync_store
+                            .pull_decisions_filtered(&principal.org, 0, project)
+                {
+                    let handoffs: Vec<_> = pulled
+                        .items
+                        .iter()
+                        .filter(|item| {
+                            item.kind == SyncRecordKind::Handoff
+                                && (item.target_actors.is_empty()
+                                    || item.target_actors.contains(&principal.subject)
+                                    || principal
+                                        .teams
+                                        .iter()
+                                        .any(|t| item.target_actors.contains(&format!("team:{t}"))))
+                        })
+                        .collect();
+                    val["remote_handoffs"] = json!(handoffs);
+                }
+                Ok(val)
+            }
+            "knox_context" => {
                 let project = opt_str(args, "project");
                 let query = opt_str(args, "query");
                 let cursor = opt_str(args, "cursor");
@@ -1005,45 +1042,19 @@ impl KnoxGateway {
                     query,
                     cursor,
                 };
-                let res = if name == "knox_begin" {
-                    kernel.begin(scope, budget)
-                } else {
-                    kernel.context(scope, budget)
-                };
-                let mut val = res
+                kernel
+                    .context(scope, budget)
                     .and_then(|c| serde_json::to_value(c).map_err(Into::into))
-                    .map_err(|e| e.to_string())?;
-                if name == "knox_begin"
-                    && self.config.egress_enabled
-                    && let Ok(pulled) = self.sync_store.pull_decisions_filtered(
-                        &principal.org,
-                        0,
-                        opt_str(args, "project").as_deref(),
-                    )
-                {
-                    let handoffs: Vec<&SyncDecision> = pulled
-                        .items
-                        .iter()
-                        .filter(|item| {
-                            item.kind == SyncRecordKind::Handoff
-                                && (item.target_actors.is_empty()
-                                    || item.target_actors.contains(&principal.subject)
-                                    || principal
-                                        .teams
-                                        .iter()
-                                        .any(|t| item.target_actors.contains(&format!("team:{t}"))))
-                        })
-                        .collect();
-                    if let Some(obj) = val.as_object_mut() {
-                        obj.insert(
-                            "remote_handoffs".to_string(),
-                            serde_json::to_value(handoffs).unwrap_or_else(|_| json!([])),
-                        );
-                    }
-                }
-                Ok(val)
+                    .map_err(|e| e.to_string())
             }
             "knox_check" => {
+                if args
+                    .get("mode")
+                    .and_then(Value::as_str)
+                    .is_some_and(|mode| mode != "files")
+                {
+                    return Err("Git change review is available through local Knox".into());
+                }
                 let project = opt_str(args, "project");
                 let files = str_vec(args, "files");
                 let symbols = str_vec(args, "symbols");
@@ -1197,7 +1208,7 @@ impl KnoxGateway {
                     Vec::new()
                 };
                 let out = kernel
-                    .record(batch)
+                    .record_scoped(batch)
                     .and_then(|r| serde_json::to_value(r).map_err(Into::into))
                     .map_err(|e| e.to_string())?;
                 if !sync_decisions.is_empty()
@@ -1254,20 +1265,15 @@ impl KnoxGateway {
                     .map_err(|e| e.to_string())
             }
             "knox_handoff" => {
-                let sid = args
-                    .get("session_id")
-                    .and_then(Value::as_str)
-                    .unwrap_or("default");
-                let budget = args
-                    .get("budget")
-                    .and_then(Value::as_u64)
-                    .map(|n| n as usize)
-                    .unwrap_or(800);
-                let out = kernel
-                    .handoff(&knox::core::ids::SessionId::from(sid), budget)
-                    .and_then(|h| serde_json::to_value(h).map_err(Into::into))
+                if !principal.scopes.contains(&Scope::Write) {
+                    return Err("write_scope_required".into());
+                }
+                let (session, digest) = kernel
+                    .handoff_scoped(args, &principal.subject)
                     .map_err(|e| e.to_string())?;
-                if self.config.egress_enabled && principal.scopes.contains(&Scope::Write) {
+                let sid = &session.id.0;
+                let out = serde_json::to_value(digest).map_err(|e| e.to_string())?;
+                if self.config.egress_enabled && session.is_open {
                     let summary = opt_str(args, "summary").unwrap_or_else(|| {
                         format!("Handoff from {} (session {sid})", principal.subject)
                     });
@@ -1286,7 +1292,7 @@ impl KnoxGateway {
                             actor: principal.subject.clone(),
                             summary,
                             payload: out.clone(),
-                            repo: opt_str(args, "project"),
+                            repo: session.project_id.map(|project| project.0),
                             kind: SyncRecordKind::Handoff,
                             team: principal.teams.first().cloned(),
                             target_actors: parse_string_vec(args.get("target_actors")),
@@ -2132,7 +2138,9 @@ mod tests {
         });
         assert_eq!(first.status, 200);
         let first_json: Value = serde_json::from_str(&first.body).unwrap();
-        let first_result = &first_json["result"];
+        let first_result: Value =
+            serde_json::from_str(first_json["result"]["content"][0]["text"].as_str().unwrap())
+                .unwrap();
         assert!(
             first_result["actions_imported"].as_u64().unwrap_or(0) > 0,
             "gateway knox_update must ingest transcript actions, got {first_json}"
@@ -2180,8 +2188,14 @@ mod tests {
         });
         assert_eq!(second.status, 200);
         let second_json: Value = serde_json::from_str(&second.body).unwrap();
+        let second_result: Value = serde_json::from_str(
+            second_json["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap(),
+        )
+        .unwrap();
         assert_eq!(
-            second_json["result"]["actions_imported"]
+            second_result["actions_imported"]
                 .as_u64()
                 .unwrap_or(u64::MAX),
             0,

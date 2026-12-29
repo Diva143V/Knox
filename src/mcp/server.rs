@@ -16,7 +16,7 @@ use crate::kernel::{
     extract_referenced_files,
 };
 use crate::mcp::handlers::dispatch_request;
-use crate::mcp::protocol::{McpError, McpRequest, McpResponse};
+use crate::mcp::protocol::{McpError, McpRequest, McpResponse, tool_error, tool_result};
 use crate::mcp::session_manager::SessionManager;
 use crate::mcp::tools::all_tools;
 use crate::storage::db::KnoxDb;
@@ -71,12 +71,13 @@ pub const DEFAULT_SESSION_MAX_IDLE: Duration = Duration::from_secs(1800);
 /// falling back to [`DEFAULT_SESSION_MAX_IDLE`] (1800s).
 pub async fn run_mcp_server(db: KnoxDb) -> KnoxResult<()> {
     let config = crate::core::config::KnoxConfig::from_env();
+    let legacy_sqlite = crate::storage::runtime::is_legacy_sqlite_mode();
     let max_idle = if config.session_timeout.is_zero() {
         DEFAULT_SESSION_MAX_IDLE
     } else {
         config.session_timeout
     };
-    if crate::storage::runtime::is_legacy_sqlite_mode() {
+    if legacy_sqlite {
         let db_path = db
             .path()
             .map(|p| p.display().to_string())
@@ -90,16 +91,42 @@ pub async fn run_mcp_server(db: KnoxDb) -> KnoxResult<()> {
     }
     let stdin = tokio::io::BufReader::new(tokio::io::stdin());
     let stdout = tokio::io::stdout();
-    run_mcp_server_loop(db, stdin, stdout, DEFAULT_TIMEOUT_CHECK_INTERVAL, max_idle).await
+    run_server_loop(
+        db,
+        stdin,
+        stdout,
+        DEFAULT_TIMEOUT_CHECK_INTERVAL,
+        max_idle,
+        legacy_sqlite,
+    )
+    .await
 }
 
 /// Generic MCP server event loop operating over arbitrary asynchronous reader and writer streams.
 pub async fn run_mcp_server_loop<R, W>(
     db: KnoxDb,
     reader: R,
+    writer: W,
+    check_interval: Duration,
+    max_idle: Duration,
+) -> KnoxResult<()>
+where
+    R: AsyncBufRead + Unpin + Send + 'static,
+    W: AsyncWrite + Unpin + Send + 'static,
+{
+    // An embedded in-memory database is the entire store. The CLI selects
+    // RelateDB explicitly when its in-memory database is only a legacy shim.
+    let legacy_sqlite = db.path().is_none() || crate::storage::runtime::is_legacy_sqlite_mode();
+    run_server_loop(db, reader, writer, check_interval, max_idle, legacy_sqlite).await
+}
+
+async fn run_server_loop<R, W>(
+    db: KnoxDb,
+    reader: R,
     mut writer: W,
     check_interval: Duration,
     max_idle: Duration,
+    legacy_sqlite: bool,
 ) -> KnoxResult<()>
 where
     R: AsyncBufRead + Unpin + Send + 'static,
@@ -108,19 +135,13 @@ where
     let shared_db = Arc::new(Mutex::new(db));
     let session_manager = Arc::new(SessionManager::new());
 
-    let legacy_path = std::env::var("KNOX_DB_PATH")
-        .ok()
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| crate::core::config::KnoxConfig::from_env().resolve_db_path());
+    let legacy_path = crate::core::config::KnoxConfig::from_env().resolve_db_path();
     let (profile_id, ledger, span_writer): (String, Arc<dyn TokenLedger>, Option<SpanWriter>) = {
         let db_guard = shared_db.lock().unwrap_or_else(|p| p.into_inner());
         let resolved_id = db_guard
             .path()
             .map(ProfileId::from_db_path)
-            .or_else(|| {
-                (!crate::storage::runtime::is_legacy_sqlite_mode())
-                    .then(|| ProfileId::from_db_path(&legacy_path))
-            });
+            .or_else(|| (!legacy_sqlite).then(|| ProfileId::from_db_path(&legacy_path)));
         match resolved_id {
             Some(id) => {
                 let paths = ProfilePaths::resolve(id.clone());
@@ -150,14 +171,16 @@ where
         .unwrap_or(false);
     let schema_tax = compute_schema_tax_per_call();
     let pid = ProfileId::sanitize(&profile_id);
-    let kernel_store = crate::storage::runtime::open_default_store(&pid, Some(&legacy_path))?;
-    if crate::storage::runtime::is_legacy_sqlite_mode() {
-        eprintln!("[knox-mcp] warning: KNOX_STORE=sqlite active (legacy rollback mode)");
+    let kernel_store: Arc<dyn crate::storage::store::KnoxStore> = if legacy_sqlite {
+        Arc::new(crate::storage::sqlite_adapter::SqliteAdapter::from_shared(
+            shared_db.clone(),
+        ))
     } else {
         eprintln!(
             "[knox-mcp] RelateDB active (BrokeredRelateStore); set KNOX_STORE=sqlite for legacy rollback"
         );
-    }
+        crate::storage::runtime::open_default_store(&pid, Some(&legacy_path))?
+    };
     let mut kernel = KnoxKernel::new(kernel_store, ledger, profile_id, egress_enabled)
         .with_schema_tax(schema_tax);
     if let Some(writer) = span_writer {
@@ -186,7 +209,12 @@ where
                 let shared_kernel_clone = shared_kernel.clone();
                 let trimmed_owned = trimmed.to_string();
                 let resp = tokio::task::spawn_blocking(move || {
-                    handle_line(&trimmed_owned, &shared_db_clone, &shared_kernel_clone)
+                    handle_line(
+                        &trimmed_owned,
+                        &shared_db_clone,
+                        &shared_kernel_clone,
+                        legacy_sqlite,
+                    )
                 })
                 .await
                 .map_err(|e| {
@@ -216,6 +244,7 @@ fn handle_line(
     line: &str,
     db: &Arc<Mutex<KnoxDb>>,
     kernel: &Arc<KnoxKernel>,
+    legacy_sqlite: bool,
 ) -> Option<McpResponse> {
     let req_result: Result<McpRequest, _> = serde_json::from_str(line);
 
@@ -257,18 +286,34 @@ fn handle_line(
                     avoided_file_tokens_est: 0,
                     error: Some(msg.to_string()),
                 });
-                return Some(McpResponse::error(
-                    req.id.clone(),
-                    McpError::invalid_params(msg.to_string()),
-                ));
+                return Some(if req.method == "tools/call" {
+                    McpResponse::success(req.id.clone(), tool_error(msg))
+                } else {
+                    McpResponse::error(req.id.clone(), McpError::invalid_params(msg.to_string()))
+                });
             }
             let start = Instant::now();
-            let use_kernel_dispatch = !crate::storage::runtime::is_legacy_sqlite_mode();
+            let git_review = tool_name.as_deref() == Some("knox_check")
+                && tool_args
+                    .and_then(|args| args.get("mode"))
+                    .and_then(serde_json::Value::as_str)
+                    .is_some_and(|mode| mode != "files");
+            let use_kernel_dispatch = git_review || !legacy_sqlite;
             let resp = if use_kernel_dispatch && let Some(ref tool) = tool_name {
                 let args_val = tool_args.cloned().unwrap_or(serde_json::Value::Null);
                 let actor = crate::core::profile::AuthorIdentity::from_active_or_env().principal;
                 match kernel.dispatch_tool(tool, &args_val, &actor) {
-                    Ok(val) => McpResponse::success(req.id.clone(), val),
+                    Ok(val) => McpResponse::success(
+                        req.id.clone(),
+                        if req.method == "tools/call" {
+                            tool_result(val)
+                        } else {
+                            val
+                        },
+                    ),
+                    Err(e) if req.method == "tools/call" => {
+                        McpResponse::success(req.id.clone(), tool_error(e))
+                    }
                     Err(e) => {
                         McpResponse::error(req.id.clone(), McpError::invalid_params(e.to_string()))
                     }

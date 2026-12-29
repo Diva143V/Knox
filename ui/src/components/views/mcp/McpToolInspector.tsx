@@ -321,7 +321,7 @@ export const McpToolInspector: React.FC<McpToolInspectorProps> = ({
                 <span>Blast Radius & Lineage</span>
               </div>
               <p className="text-muted-foreground text-xs leading-relaxed">
-                <code className="text-warning font-mono">knox_get_impact</code> and <code className="text-warning font-mono">knox_check_guardrails</code> alert agents to breaking architectural violations before code edits happen.
+                <code className="text-warning font-mono">knox_trace</code> and <code className="text-warning font-mono">knox_check</code> surface change impact and recorded Guardrails.
               </p>
             </div>
           </div>

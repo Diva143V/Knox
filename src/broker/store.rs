@@ -112,6 +112,13 @@ impl KnoxStore for BrokeredRelateStore {
         self.reader.active_code_keys()
     }
 
+    fn indexed_code_files(
+        &self,
+        project: &str,
+    ) -> KnoxResult<Vec<crate::storage::store::IndexedCodeFile>> {
+        self.reader.indexed_code_files(project)
+    }
+
     fn close_session(&self, session_id: &SessionId, budget: usize) -> KnoxResult<HandoffDigest> {
         self.writer()?.close_session(session_id.clone(), budget)
     }

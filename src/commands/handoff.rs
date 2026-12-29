@@ -17,6 +17,8 @@ use crate::storage::db::KnoxDb;
 pub struct HandoffParams {
     pub session_id: String,
     pub budget: Option<usize>,
+    pub actor: Option<String>,
+    pub project: Option<String>,
 }
 
 /// Response for `knox_handoff`.
@@ -48,6 +50,21 @@ pub fn cmd_handoff(db: &KnoxDb, input: HandoffParams) -> KnoxResult<HandoffResul
     let id = SessionId::from(session_id);
     let session = crate::storage::sessions::get_session(db, &id)?
         .ok_or_else(|| KnoxError::SessionNotFound(session_id.to_string()))?;
+    let requested_project = input
+        .project
+        .as_deref()
+        .map(|project| crate::git::resolve_project_identifier(db, project))
+        .transpose()?;
+    if input
+        .actor
+        .as_deref()
+        .is_some_and(|actor| actor.trim() != session.actor)
+        || requested_project.is_some_and(|project| {
+            project.as_deref() != session.project_id.as_ref().map(|id| id.as_str())
+        })
+    {
+        return Err(KnoxError::SessionNotFound(session_id.into()));
+    }
     let project_id_str = session.project_id.as_ref().map(|p| p.to_string());
     let digest = cmd_context_compact(
         db,

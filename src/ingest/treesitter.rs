@@ -117,13 +117,17 @@ impl TreeSitterAdapter {
             };
 
             let subsystem = derive_folder_subsystem(&rel);
+            let Ok(parsed) = parse_source_file(lang, &rel, &source, &subsystem) else {
+                continue;
+            };
             seen_keys.insert(rel.clone());
             files.push(CodeFileNode {
                 path: rel.clone(),
-                subsystem: Some(subsystem.clone()),
+                subsystem: Some(subsystem),
+                content_hash: Some(crate::git::review::content_hash(source.as_bytes())),
             });
 
-            if let Ok(parsed) = parse_source_file(lang, &rel, &source, &subsystem) {
+            {
                 for sym in parsed.symbols {
                     let key = format!("{}::{}", sym.file_path, sym.name);
                     seen_keys.insert(key.clone());
@@ -177,7 +181,7 @@ impl TreeSitterAdapter {
 
         Ok(CodeDelta {
             project: project.to_string(),
-            source_cursor: None,
+            source_cursor: crate::git::review::head_revision(root).ok().flatten(),
             files,
             symbols,
             edges,
@@ -550,14 +554,17 @@ mod tests {
             CodeFileNode {
                 path: "a.rs".to_string(),
                 subsystem: Some("alpha".to_string()),
+                content_hash: None,
             },
             CodeFileNode {
                 path: "b.rs".to_string(),
                 subsystem: Some("beta".to_string()),
+                content_hash: None,
             },
             CodeFileNode {
                 path: "c.rs".to_string(),
                 subsystem: Some("alpha".to_string()),
+                content_hash: None,
             },
         ];
         let mut symbols = Vec::new();

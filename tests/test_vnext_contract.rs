@@ -24,6 +24,7 @@ use knox::storage::store::{
 
 fn run_store_contract(store: &dyn KnoxStore) {
     let session_id = SessionId::from("s-contract");
+    store.start_session(&session_id, "alice", None).unwrap();
     let receipt = store
         .record_batch(WriteBatch {
             project_id: None,
@@ -151,6 +152,7 @@ fn test_graphify_bridge_edges_and_soft_invalidation() {
             files: vec![CodeFileNode {
                 path: "src/config.rs".to_string(),
                 subsystem: Some("core".to_string()),
+                content_hash: None,
             }],
             symbols: vec![CodeSymbolNode {
                 file_path: "src/config.rs".to_string(),
@@ -296,6 +298,7 @@ fn test_broker_four_concurrent_writers_and_follow_readers() {
                     files: vec![CodeFileNode {
                         path: format!("src/{role_name}.rs"),
                         subsystem: Some("core".to_string()),
+                        content_hash: None,
                     }],
                     ..Default::default()
                 })
